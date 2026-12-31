@@ -7,9 +7,9 @@
 //! `Payload::Object` below ports exactly those two cases, faithfully but narrowly:
 //! `Util.writeGenericStreamable`/`readSizeStreamable` (`Util.java:1893-1943`) dispatch an arbitrary
 //! `SizeStreamable` by magic id (or a class name when the magic id is `-1`, for a type
-//! `ClassConfigurator` doesn't know); this port's `ObjectPayload` is a closed enum of the two
+//! `ClassConfigurator` doesn't know); this port's `ObjectPayload` is a closed enum of the
 //! magic-id cases this crate ever sends or receives (`util::seqno_list::SeqnoList` magic 15,
-//! `wire::view::Digest` magic 9) — same rationale as `wire::header::HeaderValue`'s closed sum. A
+//! `wire::view::Digest` magic 9, and magic 10, a `MutableDigest`, with the same body) — same rationale as `wire::header::HeaderValue`'s closed sum. A
 //! `None` object (`writeGenericStreamable(null, ..)`, upstream's presence-byte-0 case) is
 //! representable but this crate never constructs one.
 
@@ -32,6 +32,9 @@ pub enum ObjectPayload {
     /// `wire::view`'s `marshal_view_digest`, which sometimes omits the addresses because they're
     /// shared with an accompanying `View`).
     Digest(Digest),
+    /// Java's `MutableDigest` (magic id 10), the same bytes as a `Digest` under its own magic id: what a
+    /// JGroups node's `STABLE` gossips. Kept apart so that it is written back as it was read.
+    MutableDigest(Digest),
 }
 
 impl ObjectPayload {
@@ -39,25 +42,26 @@ impl ObjectPayload {
         match self {
             ObjectPayload::SeqnoList(_) => MAGIC_SEQNO_LIST,
             ObjectPayload::Digest(_) => MAGIC_DIGEST,
+            ObjectPayload::MutableDigest(_) => MAGIC_MUTABLE_DIGEST,
         }
     }
     fn serialized_size(&self) -> usize {
         match self {
             ObjectPayload::SeqnoList(s) => s.serialized_size(),
-            ObjectPayload::Digest(d) => d.serialized_size(true),
+            ObjectPayload::Digest(d) | ObjectPayload::MutableDigest(d) => d.serialized_size(true),
         }
     }
     fn write_to(&self, out: &mut Vec<u8>) {
         match self {
             ObjectPayload::SeqnoList(s) => s.write_to(out),
-            ObjectPayload::Digest(d) => d.write_to(true, out),
+            ObjectPayload::Digest(d) | ObjectPayload::MutableDigest(d) => d.write_to(true, out),
         }
     }
     fn try_read_from(magic: i16, inp: &mut WireReader<'_>) -> WireResult<ObjectPayload> {
         Ok(match magic {
             MAGIC_SEQNO_LIST => ObjectPayload::SeqnoList(SeqnoList::try_read_from(inp)?),
-            // a `MutableDigest` is a `Digest` on the wire; it reads back as the plain type
-            MAGIC_DIGEST | MAGIC_MUTABLE_DIGEST => ObjectPayload::Digest(Digest::try_read_from(true, None, inp)?),
+            MAGIC_DIGEST => ObjectPayload::Digest(Digest::try_read_from(true, None, inp)?),
+            MAGIC_MUTABLE_DIGEST => ObjectPayload::MutableDigest(Digest::try_read_from(true, None, inp)?),
             other => return Err(WireError::Invalid(format!("ObjectMessage magic id {other} is not supported by this crate (closed ObjectPayload set)"))),
         })
     }
@@ -607,8 +611,8 @@ mod tests {
         }
     }
 
-    // OBJ_MSG(Digest) and OBJ_MSG(MutableDigest) as the jar writes them: the plain one is written
-    // back byte for byte; a MutableDigest (what STABLE gossips from a real JGroups node) reads as a Digest.
+    // OBJ_MSG(Digest) and OBJ_MSG(MutableDigest) as the jar writes them: each reads as its own type, with the
+    // same digest, and is written back byte for byte.
     #[test]
     fn object_message_digest_and_mutable_digest_from_the_jar() {
         let v = vectors::load();
@@ -617,10 +621,17 @@ mod tests {
         let (_, _, m1) = read_message(&mut WireReader::new(plain));
         let (_, mc, m2) = read_message(&mut WireReader::new(mutable));
         assert!(mc);
-        assert_eq!(m1.payload, m2.payload);
-        let mut out = Vec::new();
-        write_message(&m1, true, &mut out);
-        assert_eq!(&out, plain);
+        let (Payload::Object(Some(ObjectPayload::Digest(d1))), Payload::Object(Some(ObjectPayload::MutableDigest(d2)))) =
+            (&m1.payload, &m2.payload)
+        else {
+            panic!("unexpected payloads: {:?} and {:?}", m1.payload, m2.payload);
+        };
+        assert_eq!(d1, d2);
+        for (msg, bytes) in [(&m1, plain), (&m2, mutable)] {
+            let mut out = Vec::new();
+            write_message(msg, true, &mut out);
+            assert_eq!(&out, bytes);
+        }
     }
 
     // No golden vector yet for OBJ_MSG (see the module doc comment); round-tripped against this crate's own writer/reader instead, same as every other
