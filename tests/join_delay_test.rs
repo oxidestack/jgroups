@@ -34,7 +34,7 @@ use std::time::Duration;
 
 use jgroups::channel::JChannel;
 use jgroups::protocols::gms::Gms;
-use jgroups::stack::{AsyncProtocol, BoxFuture};
+use jgroups::stack::{BoxFuture, Position, Protocol, ProtocolClass};
 use jgroups::wire::address::Address;
 use jgroups::wire::header::{HeaderValue, GMS_JOIN_REQ, GMS_JOIN_REQ_WITH_STATE_TRANSFER};
 use jgroups::wire::ids::PROT_ID_GMS;
@@ -50,11 +50,7 @@ struct DelayJoinReq {
     gms: Arc<Gms>,
 }
 
-impl AsyncProtocol for DelayJoinReq {
-    fn name(&self) -> &'static str {
-        "DELAY_JOIN_REQ"
-    }
-
+impl Protocol for DelayJoinReq {
     fn up_message<'a>(&'a self, sender: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             let is_join_req = matches!(
@@ -96,13 +92,13 @@ fn physical_port(addr: &Address) -> u16 {
 /// scaled and same-cluster (see the module doc comment).
 async fn delayed_join_response(join_timeout: Duration, delay_join_req: Duration, tolerance: Duration) {
     // A's GMS join_timeout doesn't matter (A is the coordinator here, never itself joins), but the
-    // stack needs a <GMS/> element for insert_protocol_below("GMS", ..) to find something to insert
+    // stack needs a <GMS/> element for the insertion below "GMS" to find something to insert
     // below.
     let a = JChannel::new(&stack_xml(0, "", 2000)).await.unwrap();
     a.connect("DelayJoin").await.unwrap();
     let a_port = physical_port(a.physical_address());
 
-    a.insert_protocol_below("GMS", Box::new(DelayJoinReq { delay: delay_join_req, gms: a.gms() })).await.unwrap();
+    a.stack().insert(ProtocolClass::instance("DELAY_JOIN_REQ", Arc::new(DelayJoinReq { delay: delay_join_req, gms: a.gms() })), Position::Below, "GMS").await.unwrap();
 
     let b = JChannel::new(&stack_xml(0, &format!("127.0.0.1[{a_port}]"), join_timeout.as_millis() as u64)).await.unwrap();
 
@@ -163,7 +159,7 @@ async fn literal_delayed_join_response(join_timeout_ms: u64, delay_ms: u64, tole
     let b = JChannel::new(&stack_xml(0, &format!("127.0.0.1[{a_port}]"), join_timeout_ms)).await.unwrap();
     b.connect("JoinTest").await.unwrap();
 
-    a.insert_protocol_below("GMS", Box::new(DelayJoinReq { delay: Duration::from_millis(delay_ms), gms: a.gms() })).await.unwrap();
+    a.stack().insert(ProtocolClass::instance("DELAY_JOIN_REQ", Arc::new(DelayJoinReq { delay: Duration::from_millis(delay_ms), gms: a.gms() })), Position::Below, "GMS").await.unwrap();
 
     let before = b.view().await.unwrap();
     let start = tokio::time::Instant::now();

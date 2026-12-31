@@ -36,7 +36,7 @@ use tokio::sync::Mutex;
 use crate::conf::ProtocolConfig;
 use crate::protocols::gms::ViewListener;
 use crate::stack::timer::{schedule_with_fixed_delay, TaskHandle};
-use crate::stack::{AsyncProtocol, BoxFuture};
+use crate::stack::{BoxFuture, Protocol};
 use crate::transport::Transport;
 use crate::wire::address::Address;
 use crate::wire::header::HeaderValue;
@@ -393,11 +393,7 @@ impl ViewListener for FdAll3 {
     }
 }
 
-impl AsyncProtocol for FdAll3 {
-    fn name(&self) -> &'static str {
-        "FD_ALL3"
-    }
-
+impl Protocol for FdAll3 {
     /// `FailureDetection.up(Message)`, `:168-181`.
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {

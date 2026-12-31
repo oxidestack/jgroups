@@ -119,7 +119,7 @@ fn info_msg(src: &Address, view: &View) -> Message {
 }
 
 async fn inject_info(merge3_of: &JChannel, msg: &Message) {
-    use jgroups::stack::AsyncProtocol;
+    use jgroups::stack::Protocol;
     let m3 = merge3_of.merge3().unwrap();
     let _ = m3.up_message(msg.src.clone().unwrap(), msg.clone()).await;
 }

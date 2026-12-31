@@ -13,7 +13,7 @@
 //!
 //! **What's not ported**: `UFC_NB`/`MFC_NB` (the non-blocking, queueing variants — not used by
 //! MockServer's stacks), the `up(MessageBatch)` overload (no `MessageBatch` delivery path exists in
-//! this crate yet — every message here travels through `AsyncProtocol::up_message`/`down_message`
+//! this crate yet — every message here travels through `Protocol::up_message`/`down_message`
 //! one at a time), and the `@ManagedAttribute`/JMX statistics beyond `num_blockings` (nothing in
 //! this crate reads the rest).
 

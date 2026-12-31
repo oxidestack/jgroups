@@ -26,7 +26,8 @@ JGroups 并未全部移植：范围是本 crate 所针对的协议栈中的协�
 - **可靠投递、流量控制、分片**：`NAKACK2`、`UNICAST3`、`STABLE`、`UFC`、`MFC`、`FRAG2`。
 - **配置**：JGroups 协议栈 XML，并按 JGroups 的方式进行 `${VAR:default}` 替换。
 
-如果配置中包含此列表之外的协议，会被拒绝，并给出指明该协议的消息。
+如果配置中包含此列表之外的协议，会被拒绝，并给出指明该协议的消息。应用可以添加自己的协议、发现协议和消息头：实现 `stack::Protocol`，
+并用 `stack::add_protocol` 注册。
 
 ## 版本线
 

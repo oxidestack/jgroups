@@ -29,7 +29,9 @@ y dentro de ese alcance cualquier diferencia con el comportamiento de JGroups es
 - **Entrega fiable, control de flujo, fragmentación**: `NAKACK2`, `UNICAST3`, `STABLE`, `UFC`, `MFC`, `FRAG2`.
 - **Configuración**: el XML de pila de JGroups, con la sustitución `${VAR:default}` tal como la hace JGroups.
 
-Una configuración que nombra un protocolo fuera de esta lista se rechaza con un mensaje que lo nombra.
+Una configuración que nombra un protocolo fuera de esta lista se rechaza con un mensaje que lo nombra. Una aplicación
+puede añadir protocolos, protocolos de descubrimiento y cabeceras propios: implemente `stack::Protocol` y regístrelo con
+`stack::add_protocol`.
 
 ## Líneas de versiones
 

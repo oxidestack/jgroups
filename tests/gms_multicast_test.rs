@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jgroups::channel::JChannel;
-use jgroups::stack::{AsyncProtocol, BoxFuture};
+use jgroups::stack::{BoxFuture, Position, Protocol, ProtocolClass};
 use jgroups::wire::address::Address;
 use jgroups::wire::header::{HeaderValue, GMS_GET_DIGEST_REQ, GMS_VIEW, NAKACK_MSG};
 use jgroups::wire::ids::{PROT_ID_GMS, PROT_ID_NAKACK2, PROT_ID_UNICAST3};
@@ -31,11 +31,7 @@ struct Seen {
 
 struct GmsFrames(Arc<Mutex<Vec<Seen>>>);
 
-impl AsyncProtocol for GmsFrames {
-    fn name(&self) -> &'static str {
-        "GMS_FRAMES"
-    }
-
+impl Protocol for GmsFrames {
     fn up_message<'a>(&'a self, sender: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             if let Some(HeaderValue::Gms(h)) = msg.get_header(PROT_ID_GMS) {
@@ -103,7 +99,7 @@ async fn the_coordinator_multicasts_view_through_nakack2() {
     let hosts = format!("127.0.0.1[{}]", physical_port(j.physical_address()));
     let seen = Arc::new(Mutex::new(Vec::new()));
     let k = JChannel::new(&tcp_xml(&hosts)).await.unwrap();
-    k.insert_protocol_below("NAKACK2", Box::new(GmsFrames(seen.clone()))).await.unwrap();
+    k.stack().insert(ProtocolClass::instance("GMS_FRAMES", Arc::new(GmsFrames(seen.clone()))), Position::Below, "NAKACK2").await.unwrap();
     k.connect("GmsMulticastTest").await.unwrap();
     wait_for_same_view(&[&j, &k], 2, Duration::from_secs(10)).await;
     let l = JChannel::new(&tcp_xml(&hosts)).await.unwrap();
@@ -151,7 +147,7 @@ async fn a_merging_subgroup_coordinator_multicasts_get_digest_req() {
     for _ in 0..4 {
         let ch = JChannel::new(loopback_xml()).await.unwrap();
         let s = Arc::new(Mutex::new(Vec::new()));
-        ch.insert_protocol_below("NAKACK2", Box::new(GmsFrames(s.clone()))).await.unwrap();
+        ch.stack().insert(ProtocolClass::instance("GMS_FRAMES", Arc::new(GmsFrames(s.clone()))), Position::Below, "NAKACK2").await.unwrap();
         ch.connect(cluster).await.unwrap();
         chs.push(ch);
         seen.push(s);

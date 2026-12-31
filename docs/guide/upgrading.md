@@ -49,6 +49,19 @@ Code that uses the wire module or the discovery types changes with it:
   carries all its headers.
 - A discovery message carries a list: `PingData::write_streamable` and `read_streamable` give way to
   `discovery::marshal` and `discovery::unmarshal`, and `DiscoveryEvent`'s variants hold a `Vec<PingData>`.
+- `HeaderValue` has a new variant, `Application`, for headers an application registers.
+
+The protocol stack is open to an application's protocols, and its types changed for that:
+
+- `stack::Protocol` replaces `AsyncProtocol` and the unused synchronous trait. It has no `name`: the name is given to
+  `ProtocolClass`, which puts the protocol in a stack.
+- `channel.insert_protocol_below("GMS", Box::new(p))` becomes
+  `channel.stack().insert(ProtocolClass::instance("NAME", Arc::new(p)), Position::Below, "GMS")`.
+- `build_stack`, `BuiltStack`, `AsyncProtocolStack` and `DiscoveryProtocol` are no longer public; build a channel from a
+  `ProtocolStack` with `JChannel::builder`.
+- `TcpPing` and `DnsPing` take any `Transport`; `DnsPing::new` and `with_resolver` also take the bind port and the port
+  range.
+- A protocol JGroups does not know fails with JGroups's own message, `JGRP000002: unable to load protocol ...`.
 
 ### Deprecated
 

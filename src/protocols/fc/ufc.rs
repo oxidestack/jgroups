@@ -10,7 +10,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use crate::protocols::gms::ViewListener;
-use crate::stack::{AsyncProtocol, BoxFuture};
+use crate::stack::{BoxFuture, Event, Protocol};
 use crate::transport::Transport;
 use crate::util::credit::Credit;
 use crate::wire::address::Address;
@@ -132,11 +132,7 @@ impl ViewListener for Ufc {
     }
 }
 
-impl AsyncProtocol for Ufc {
-    fn name(&self) -> &'static str {
-        "UFC"
-    }
-
+impl Protocol for Ufc {
     /// `FlowControl.down(Message)`, `FlowControl.java:205-231`, narrowed to UFC's
     /// `handleMulticastMessage()=false` (a multicast message is never processed here).
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {
@@ -197,6 +193,17 @@ impl AsyncProtocol for Ufc {
                 _ => None,
             }
         })
+    }
+
+    fn event<'a>(&'a self, event: &'a Event) -> BoxFuture<'a, ()> {
+        match event {
+            Event::ViewChange { view, .. } => self.on_view_change(&view.members),
+            _ => Box::pin(std::future::ready(())),
+        }
+    }
+
+    fn stop<'a>(&'a self) -> BoxFuture<'a, ()> {
+        Box::pin(Ufc::stop(self))
     }
 }
 

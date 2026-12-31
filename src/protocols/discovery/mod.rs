@@ -16,8 +16,8 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use crate::stack::{AsyncProtocol, BoxFuture};
-use crate::transport::tcp::Tcp;
+use crate::stack::BoxFuture;
+use crate::transport::Transport;
 
 pub mod dns_ping;
 pub mod ping_data;
@@ -38,7 +38,7 @@ use crate::wire::header::{PingHeader, PING_GET_MBRS_REQ, PING_GET_MBRS_RSP};
 use crate::wire::message::{self, Message};
 
 /// What `protocols::gms::protocol::Gms` needs from a discovery protocol, object-safe so `Gms` can
-/// hold either `TcpPing` or `transport::shared_loopback::SharedLoopbackDiscovery` behind one
+/// hold a ported one or the application's own ([`ProtocolClass::discovery`](crate::stack::ProtocolClass::discovery)) behind one
 /// `Arc<dyn Discovery>`. Mirrors `transport::Transport`'s shape/reasoning exactly.
 pub trait Discovery: Send + Sync {
     /// `Discovery.findMembers`: asks the cluster `cluster_name` for its members and collects the answers until `timeout`, or the first coordinator's answer if `break_on_coord_rsp`.
@@ -53,7 +53,7 @@ pub trait Discovery: Send + Sync {
 /// not stop discovery against the rest.
 #[allow(clippy::too_many_arguments)]
 pub async fn send_discovery_requests(
-    tcp: &Tcp,
+    tcp: &dyn Transport,
     physical_targets: &[SocketAddr],
     local_logical: &Address,
     local_physical: &Address,
@@ -90,7 +90,7 @@ pub async fn send_discovery_requests(
 /// `Discovery.addDiscoveryResponseToCaches`, the address part: where each member a message describes is reached. A
 /// message describing one member describes its sender, reached where the frame came from; a longer list names each
 /// member's own physical address.
-async fn remember_members(tcp: &Tcp, data: &[PingData], sender_physical: Address) {
+async fn remember_members(tcp: &dyn Transport, data: &[PingData], sender_physical: Address) {
     if let [only] = data {
         if let Some(logical) = &only.sender {
             tcp.remember_physical(logical.clone(), sender_physical).await;
@@ -141,7 +141,7 @@ pub enum DiscoveryEvent {
 /// already known — it's who just connected to us).
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_ping_message(
-    tcp: &Tcp,
+    tcp: &dyn Transport,
     hdr: &PingHeader,
     payload: &[u8],
     sender_physical: &Address,
@@ -217,50 +217,10 @@ pub async fn handle_ping_message(
 // `SharedLoopbackDiscovery` all implement it, so `Gms` holds one `Arc<dyn Discovery>` regardless
 // of which protocol the stack XML named.
 
-/// Whichever concrete socket-based discovery protocol `stack::build_stack` assembled from the XML
-/// (`TCPPING` or `dns.DNS_PING`) — one `Box<dyn AsyncProtocol>` for the chain and one `Arc<dyn
-/// Discovery>` for `Gms`, from the same object. A hand-written enum dispatch rather than a second
-/// blanket `Arc<T>` impl: `stack::AsyncProtocol`'s existing `impl<T: AsyncProtocol + ?Sized>
-/// AsyncProtocol for Arc<T>` (in `stack/mod.rs`) already covers
-/// `Arc<TcpPing>` and `Arc<DnsPing>` individually; this type exists only so `build_stack` has one
-/// concrete type to hold and clone regardless of which variant the XML picked. `SHARED_LOOPBACK`
-/// never needs this enum — `SharedLoopbackDiscovery` goes straight into `Arc<dyn
-/// Discovery>` — because it is a single, stateless implementation, not a TCPPING-vs-DNS_PING choice.
-pub enum DiscoveryProtocol {
-    /// `TCPPING`.
-    TcpPing(std::sync::Arc<TcpPing>),
-    /// `dns.DNS_PING`.
-    DnsPing(std::sync::Arc<DnsPing>),
-}
-
-impl AsyncProtocol for DiscoveryProtocol {
-    fn name(&self) -> &'static str {
-        match self {
-            DiscoveryProtocol::TcpPing(p) => p.name(),
-            DiscoveryProtocol::DnsPing(p) => p.name(),
-        }
-    }
-    fn up_message<'a>(&'a self, sender: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
-        match self {
-            DiscoveryProtocol::TcpPing(p) => p.up_message(sender, msg),
-            DiscoveryProtocol::DnsPing(p) => p.up_message(sender, msg),
-        }
-    }
-}
-
-impl Discovery for DiscoveryProtocol {
-    fn find_members<'a>(&'a self, cluster_name: &'a str, break_on_coord_rsp: bool, timeout: Duration) -> BoxFuture<'a, Responses> {
-        match self {
-            DiscoveryProtocol::TcpPing(p) => Discovery::find_members(p.as_ref(), cluster_name, break_on_coord_rsp, timeout),
-            DiscoveryProtocol::DnsPing(p) => Discovery::find_members(p.as_ref(), cluster_name, break_on_coord_rsp, timeout),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transport::tcp::TcpConfig;
+    use crate::transport::tcp::{Tcp, TcpConfig};
     use crate::wire::header::HeaderValue;
     use crate::wire::ids::PROT_ID_TCPPING;
     use crate::wire::message::Payload;

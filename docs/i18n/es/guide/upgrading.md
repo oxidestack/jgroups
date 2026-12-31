@@ -53,6 +53,20 @@ El código que usa el módulo `wire` o los tipos de descubrimiento cambia con é
   lleva todas sus cabeceras.
 - Un mensaje de descubrimiento lleva una lista: `PingData::write_streamable` y `read_streamable` dejan paso a
   `discovery::marshal` y `discovery::unmarshal`, y las variantes de `DiscoveryEvent` contienen un `Vec<PingData>`.
+- `HeaderValue` tiene una variante nueva, `Application`, para las cabeceras que registra una aplicación.
+
+La pila de protocolos está abierta a los protocolos de una aplicación, y sus tipos han cambiado para ello:
+
+- `stack::Protocol` sustituye a `AsyncProtocol` y al trait síncrono, que no se usaba. No tiene `name`: el nombre se da a
+  `ProtocolClass`, que pone el protocolo en una pila.
+- `channel.insert_protocol_below("GMS", Box::new(p))` pasa a ser
+  `channel.stack().insert(ProtocolClass::instance("NAME", Arc::new(p)), Position::Below, "GMS")`.
+- `build_stack`, `BuiltStack`, `AsyncProtocolStack` y `DiscoveryProtocol` ya no son públicos; construya un canal a partir
+  de un `ProtocolStack` con `JChannel::builder`.
+- `TcpPing` y `DnsPing` aceptan cualquier `Transport`; `DnsPing::new` y `with_resolver` reciben además el puerto de
+  enlace y el rango de puertos.
+- Un protocolo que JGroups no conoce falla con el mensaje del propio JGroups,
+  `JGRP000002: unable to load protocol ...`.
 
 ### Deprecated
 

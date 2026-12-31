@@ -12,7 +12,7 @@ use jgroups::protocols::discovery::tcpping::TcpPingConfig;
 use jgroups::protocols::discovery::{
     DnsPing, DnsPingConfig, DnsRecordType, FixtureDnsResolver, PingData, Responses, TcpPing, marshal,
 };
-use jgroups::stack::AsyncProtocol;
+use jgroups::stack::Protocol;
 use jgroups::transport::tcp::{Tcp, TcpConfig};
 use jgroups::wire::address::Address;
 use jgroups::wire::header::HeaderValue;
@@ -49,7 +49,7 @@ async fn bound() -> Arc<Tcp> {
 /// the discovery first, so it is collecting when the request arrives.
 async fn discover_while_asked(
     discovery: impl Future<Output = Responses>,
-    protocol: &dyn AsyncProtocol,
+    protocol: &dyn Protocol,
     requester: &Tcp,
     request: Message,
 ) -> Vec<PingData> {
@@ -92,7 +92,7 @@ async fn dns_ping_counts_a_requester_as_a_response() {
     let (tcp, requester) = (bound().await, bound().await);
     let config = DnsPingConfig { dns_query: "headless".to_string(), ..Default::default() };
     let resolver = FixtureDnsResolver::new().add("headless", DnsRecordType::A, "127.0.0.1".parse().unwrap());
-    let ping = DnsPing::with_resolver(tcp.clone(), config, Address::random_uuid(), Arc::new(AtomicBool::new(false)), Box::new(resolver));
+    let ping = DnsPing::with_resolver(tcp.clone(), tcp.bind_port(), tcp.port_range(), config, Address::random_uuid(), Arc::new(AtomicBool::new(false)), Box::new(resolver));
     let found = discover_while_asked(ping.find_members("capture", true, DISCOVERY), &ping, &requester, request.clone()).await;
     assert_is_the_requester(&found, &request);
     tcp.stop().await;

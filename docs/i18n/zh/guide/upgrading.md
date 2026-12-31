@@ -43,6 +43,17 @@ JGroups 5.3 的线路格式与 5.2 不兼容：`0.2.0` 使用新格式，因此�
 - `write_message_list` 和 `Message::write_to_no_addrs` 不再接收要省略的头：批次中的每条消息都携带它的全部头。
 - 发现消息携带一个列表：`PingData::write_streamable` 和 `read_streamable` 由 `discovery::marshal` 和
   `discovery::unmarshal` 取代，`DiscoveryEvent` 的各变体持有 `Vec<PingData>`。
+- `HeaderValue` 新增变体 `Application`，用于应用注册的消息头。
+
+协议栈现在可以加入应用自己的协议，相关类型随之改变：
+
+- `stack::Protocol` 取代 `AsyncProtocol` 和未被使用的同步 trait。它没有 `name`：名称交给 `ProtocolClass`，由它把协议放入协议栈。
+- `channel.insert_protocol_below("GMS", Box::new(p))` 改为
+  `channel.stack().insert(ProtocolClass::instance("NAME", Arc::new(p)), Position::Below, "GMS")`。
+- `build_stack`、`BuiltStack`、`AsyncProtocolStack` 和 `DiscoveryProtocol` 不再公开；请用 `JChannel::builder` 从
+  `ProtocolStack` 构建通道。
+- `TcpPing` 和 `DnsPing` 接受任意 `Transport`；`DnsPing::new` 和 `with_resolver` 还需要绑定端口和端口范围。
+- JGroups 不认识的协议会以 JGroups 自己的消息失败：`JGRP000002: unable to load protocol ...`。
 
 ### Deprecated
 
