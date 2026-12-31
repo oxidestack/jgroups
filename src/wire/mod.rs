@@ -10,6 +10,7 @@ pub mod bits;
 pub mod header;
 pub mod ids;
 pub mod message;
+pub mod registry;
 pub mod stream;
 pub mod version;
 pub mod view;

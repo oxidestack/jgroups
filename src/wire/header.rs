@@ -2,9 +2,11 @@
 //!
 //! Each concrete header is a direct port of one `upstream/src/org/jgroups/...` class's
 //! `writeTo`/`readFrom`/`serializedSize` triplet; see the doc comment on each for its source file.
-//! [`HeaderValue`] is the closed sum of all of them — the Rust stand-in for upstream's open-ended
-//! `ClassConfigurator.create(magic_id)` registry, closed here because this crate only knows about
-//! the headers its protocols use.
+//! [`HeaderValue`] is the sum of all of them, plus the headers an application defines ([`ApplicationHeader`]) and
+//! registers ([`crate::wire::registry`]).
+
+use std::any::Any;
+use std::sync::Arc;
 
 use crate::wire::address::{self, Address};
 use crate::wire::bits::{
@@ -12,7 +14,7 @@ use crate::wire::bits::{
     write_int_compressed, write_long_compressed, write_string,
 };
 use crate::wire::ids::*;
-use crate::wire::stream::{WireError, WireReader, WireResult, WireWrite};
+use crate::wire::stream::{WireReader, WireResult, WireWrite};
 
 /// Common behaviour of every header: `upstream/src/org/jgroups/Header.java`. `prot_id` (which
 /// protocol instance added the header) is carried by the message's header list
@@ -845,11 +847,102 @@ fn read_request_correlator_header(inp: &mut WireReader<'_>) -> WireResult<Reques
     Ok(RequestCorrelatorHeader { kind, req_id, corr_id })
 }
 
+// ------------------------------------- ApplicationHeader -------------------------------------
+
+/// A header an application defines, a subclass of `org.jgroups.Header` in JGroups. Its id is
+/// [`MIN_CUSTOM_MAGIC`](crate::wire::registry::MIN_CUSTOM_MAGIC) or higher and the same on every node of the cluster.
+/// Register the type with [`add_header`](crate::wire::registry::add_header) before the channel starts: a node that
+/// receives a header it has not registered drops the message, as a Java node does.
+///
+/// ```
+/// use jgroups::wire::bits::{size_utf, try_read_string, write_string};
+/// use jgroups::wire::header::{ApplicationHeader, HeaderValue};
+/// use jgroups::wire::message::Message;
+/// use jgroups::wire::stream::{WireReader, WireResult};
+///
+/// #[derive(Debug)]
+/// struct Trace(String);
+///
+/// impl ApplicationHeader for Trace {
+///     const MAGIC_ID: i16 = 2048;
+///     fn serialized_size(&self) -> usize {
+///         1 + size_utf(&self.0)
+///     }
+///     fn write_to(&self, out: &mut Vec<u8>) {
+///         write_string(Some(&self.0), out);
+///     }
+///     fn try_read_from(inp: &mut WireReader<'_>) -> WireResult<Trace> {
+///         Ok(Trace(try_read_string(inp)?.unwrap_or_default()))
+///     }
+/// }
+///
+/// jgroups::wire::registry::add_header::<Trace>().unwrap();
+///
+/// const PROTOCOL_ID: i16 = 2049;
+/// let mut msg = Message::bytes(None, b"hello".to_vec());
+/// msg.put_header(PROTOCOL_ID, HeaderValue::application(Trace("span-1".into())));
+/// assert_eq!(msg.application_header::<Trace>(PROTOCOL_ID).unwrap().0, "span-1");
+/// ```
+pub trait ApplicationHeader: std::fmt::Debug + Send + Sync + Sized + 'static {
+    /// `Header.getMagicId()`.
+    const MAGIC_ID: i16;
+    /// `Header.serializedSize()`: exactly the bytes [`write_to`](Self::write_to) appends.
+    fn serialized_size(&self) -> usize;
+    /// `Header.writeTo(DataOutput)`.
+    fn write_to(&self, out: &mut Vec<u8>);
+    /// `Header.readFrom(DataInput)`: reads exactly what [`write_to`](Self::write_to) wrote. The bytes come from the
+    /// network, so it returns an error for ones it cannot read and never panics.
+    fn try_read_from(inp: &mut WireReader<'_>) -> WireResult<Self>;
+}
+
+/// [`ApplicationHeader`] without its type.
+trait ErasedHeader: Any + std::fmt::Debug + Send + Sync {
+    fn magic_id(&self) -> i16;
+    fn serialized_size(&self) -> usize;
+    fn write_to(&self, out: &mut Vec<u8>);
+}
+
+impl<H: ApplicationHeader> ErasedHeader for H {
+    fn magic_id(&self) -> i16 {
+        H::MAGIC_ID
+    }
+    fn serialized_size(&self) -> usize {
+        ApplicationHeader::serialized_size(self)
+    }
+    fn write_to(&self, out: &mut Vec<u8>) {
+        ApplicationHeader::write_to(self, out)
+    }
+}
+
+/// An [`ApplicationHeader`] on a message; see [`HeaderValue::application`]. Shared, not copied, when the message is
+/// cloned for retransmission. Two are equal when they have the same id and the same bytes.
+#[derive(Debug, Clone)]
+pub struct ErasedApplicationHeader(Arc<dyn ErasedHeader>);
+
+impl ErasedApplicationHeader {
+    /// The header, if it is an `H`.
+    pub fn downcast_ref<H: ApplicationHeader>(&self) -> Option<&H> {
+        let any: &dyn Any = &*self.0;
+        any.downcast_ref()
+    }
+}
+
+impl PartialEq for ErasedApplicationHeader {
+    fn eq(&self, other: &ErasedApplicationHeader) -> bool {
+        let bytes = |h: &ErasedApplicationHeader| {
+            let mut out = Vec::new();
+            h.0.write_to(&mut out);
+            out
+        };
+        Arc::ptr_eq(&self.0, &other.0) || (self.0.magic_id() == other.0.magic_id() && bytes(self) == bytes(other))
+    }
+}
+impl Eq for ErasedApplicationHeader {}
+
 // ------------------------------------- HeaderValue -------------------------------------
 
-/// The closed sum of every header in scope — Rust's stand-in for upstream's
-/// `ClassConfigurator.create(magic_id)` open registry (`BaseMessage.readHeader`,
-/// `BaseMessage.java:357-362`).
+/// Every header a message can carry: the ported ones, each a variant, and an application's own
+/// (`BaseMessage.readHeader`, `BaseMessage.java:357-362`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HeaderValue {
     /// The transport's header.
@@ -880,6 +973,8 @@ pub enum HeaderValue {
     /// sent by a JGroups peer whose stack has it. Only its extent is parsed so the headers after it
     /// and the payload stay readable; the bytes are kept verbatim and nothing in this crate acts on it.
     Foreign(ForeignHeader),
+    /// A header the application defines.
+    Application(ErasedApplicationHeader),
 }
 
 /// See [`HeaderValue::Foreign`].
@@ -892,6 +987,11 @@ pub struct ForeignHeader {
 }
 
 impl HeaderValue {
+    /// A message header of the application's own.
+    pub fn application<H: ApplicationHeader>(header: H) -> HeaderValue {
+        HeaderValue::Application(ErasedApplicationHeader(Arc::new(header)))
+    }
+
     /// The magic id of the header inside, as [`Header::magic_id`].
     pub fn magic_id(&self) -> i16 {
         match self {
@@ -908,6 +1008,7 @@ impl HeaderValue {
             HeaderValue::Frag(h) => h.magic_id(),
             HeaderValue::RequestCorrelator(h) => h.magic_id(),
             HeaderValue::Foreign(h) => h.magic,
+            HeaderValue::Application(h) => h.0.magic_id(),
         }
     }
 
@@ -927,6 +1028,7 @@ impl HeaderValue {
             HeaderValue::Frag(h) => h.serialized_size(),
             HeaderValue::RequestCorrelator(h) => h.serialized_size(),
             HeaderValue::Foreign(h) => h.raw.len(),
+            HeaderValue::Application(h) => h.0.serialized_size(),
         }
     }
 
@@ -946,11 +1048,12 @@ impl HeaderValue {
             HeaderValue::Frag(h) => h.write_to(out),
             HeaderValue::RequestCorrelator(h) => h.write_to(out),
             HeaderValue::Foreign(h) => out.extend_from_slice(&h.raw),
+            HeaderValue::Application(h) => h.0.write_to(out),
         }
     }
 }
 
-/// `ClassConfigurator.create(magic_id)` restricted to this crate's headers, then
+/// `ClassConfigurator.create(magic_id)`, then
 /// `hdr.readFrom(in)` — combined here into one call since Rust headers are immutable values
 /// rather than default-constructed-then-mutated objects (`BaseMessage.readHeader`,
 /// `BaseMessage.java:357-362`).
@@ -958,7 +1061,7 @@ pub fn read_header(magic_id: i16, inp: &mut WireReader<'_>) -> HeaderValue {
     try_read_header(magic_id, inp).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// [`read_header`] for bytes from the network: a truncated body, or a magic id this crate does not model, is an
+/// [`read_header`] for bytes from the network: a truncated body, or a magic id that is neither ported nor registered, is an
 /// error where upstream's `readFrom` throws (`ClassConfigurator.create` fails on an unknown magic id).
 pub fn try_read_header(magic_id: i16, inp: &mut WireReader<'_>) -> WireResult<HeaderValue> {
     Ok(match magic_id {
@@ -979,7 +1082,7 @@ pub fn try_read_header(magic_id: i16, inp: &mut WireReader<'_>) -> WireResult<He
             skip_foreign_header(magic_id, inp)?;
             HeaderValue::Foreign(ForeignHeader { magic: magic_id, raw: inp.slice_since(start).to_vec() })
         }
-        other => return Err(WireError::Invalid(format!("header magic id {other} is not supported by this crate"))),
+        other => return crate::wire::registry::read_application_header(other, inp),
     })
 }
 
