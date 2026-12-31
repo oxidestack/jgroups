@@ -552,3 +552,17 @@ async fn jgrp_1876_dan_2() {
     assert_merge_view(&all, 4, 3).await;
     close_all(&all).await;
 }
+
+/// `GMS.installView` discards a view whose id is not above the installed one (`GMS.java:613-615`, 5.2.28), so a VIEW
+/// still on its way cannot take the place of a newer one.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_view_does_not_replace_a_newer_one() {
+    let ch = create_channel("MergeTest4::an_older_view", true).await;
+    let a = ch.local_address().clone();
+    let view = |id| View::create(a.clone(), id, vec![a.clone()]);
+    for (id, installed) in [(10, 10), (4, 10), (10, 10), (11, 11)] {
+        inject_view(&view(id), &[&ch]).await;
+        assert_eq!(ch.view().await.unwrap().view_id.id, installed, "after installing id {id}");
+    }
+    ch.disconnect().await;
+}
