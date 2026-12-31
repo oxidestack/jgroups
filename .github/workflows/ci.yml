@@ -33,7 +33,7 @@ env:
 
 jobs:
   test:
-    # cargo test
+    # cargo test, tallied per upstream test class (docs/upstream-tests.md): `make tally`
     if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private }}
     runs-on: ubuntu-24.04
     permissions:
@@ -44,14 +44,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-          submodules: false
+          # The tally reads the upstream test classes (a shallow fetch).
+          submodules: true
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
             /usr/local/cargo/registry/index
             /usr/local/cargo/registry/cache
           key: cargo-${{ hashFiles('Cargo.lock') }}
-      - run: make test
+      - run: apt-get update && apt-get install -y --no-install-recommends python3
+      - run: make tally
 
   lint:
     # clippy, warnings are errors
@@ -156,6 +158,7 @@ jobs:
       - run: python3 -m unittest discover -s tools/public
       - run: python3 -m unittest discover -s tools/lint
       - run: python3 -m unittest discover -s tools/release
+      - run: python3 -m unittest discover -s tools/tally
       - run: python3 tools/lint/commits.py
       - run: make public-check PUBLIC_DENYLIST=none
 

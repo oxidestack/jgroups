@@ -16,12 +16,14 @@ Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 The measure of a change is the JGroups version the branch ports (5.3.16.Final on `v5.3`, 5.2.28.Final on `v5.2`): where this crate and JGroups disagree on the bytes or the behaviour,
 JGroups is right. New behaviour comes with a case in `tests/` whose expectation is taken from the pinned upstream
-sources under `upstream/` or recorded from a real JGroups (`upstream-tools/`), never worked out by hand.
+sources under `upstream/` or recorded from a real JGroups (`upstream-tools/`), never worked out by hand. Every test has a line in
+`tests/upstream_map.tsv` naming the upstream method it ports, or `own` ([`docs/upstream-tests.md`](docs/upstream-tests.md)).
 
 ## Build and test
 
 ```sh
 cargo test          # unit, fixture-driven and doc tests
+make tally          # cargo test tallied per upstream test class (docs/upstream-tests.md)
 make lint           # cargo clippy --all-targets -- -D warnings
 make deny           # licences, advisories, sources against deny.toml (cargo install cargo-deny --locked)
 make public-check   # no private name, local path or internal host in a tracked file
