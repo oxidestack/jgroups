@@ -25,6 +25,7 @@ use super::protocol_stack::{ProtocolStack, StackProtocol};
 use super::registry::{self, Loaded, ProtocolClass};
 use super::BuildError;
 use crate::conf::ProtocolConfig;
+use crate::protocols::discovery::file_ping::{self, FilePingConfig};
 
 /// Canonical bottom-to-top order of the four protocols that are defaulted in when absent.
 const DEFAULTED: [&str; 4] = ["NAKACK2", "UNICAST3", "STABLE", "GMS"];
@@ -62,6 +63,8 @@ impl Planned {
         let (class, id, config) = match protocol {
             StackProtocol::Class(class) => (class.clone(), registry::protocol_id(class.name()), ProtocolConfig::new(class.name())),
             StackProtocol::Config(config) => match registry::load(&config.name)? {
+                // ported as an application's protocol is made, so that it hears of views and of start and stop
+                Loaded::JGroups("FILE_PING", id) => (file_ping::class(FilePingConfig::default()), id, config.clone()),
                 Loaded::JGroups(name, id) => return Ok(Planned { name: name.to_string(), id, config: Some(config.clone()), class: None }),
                 Loaded::Application(class, id) => (class, id, config.clone()),
             },
@@ -111,8 +114,10 @@ fn required_down(p: &Planned) -> &'static [&'static str] {
 }
 
 const TRANSPORTS: [&str; 2] = ["TCP", "SHARED_LOOPBACK"];
-const KNOWN: [&str; 13] =
-    ["TCPPING", "DNS_PING", "SHARED_LOOPBACK_PING", "MERGE3", "FD_ALL3", "VERIFY_SUSPECT2", "NAKACK2", "UNICAST3", "STABLE", "GMS", "UFC", "MFC", "FRAG2"];
+const KNOWN: [&str; 14] = [
+    "TCPPING", "DNS_PING", "SHARED_LOOPBACK_PING", "MERGE3", "FD_ALL3", "VERIFY_SUSPECT2", "NAKACK2", "UNICAST3", "STABLE", "GMS", "UFC", "MFC", "FRAG2",
+    "FILE_PING",
+];
 
 /// Whether this crate runs the protocol with this short name (`TCP`, `DNS_PING`, ...): the transports and `KNOWN`,
 /// the set `reject_unsupported` admits. MockServer's `migrate` reports the others.
