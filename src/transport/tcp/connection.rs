@@ -103,13 +103,27 @@ pub async fn write_frame(out: &mut OwnedWriteHalf, data: &[u8]) -> std::io::Resu
     out.flush().await
 }
 
+/// What is reserved for a frame before any of it has arrived; covers JGroups' default `max_bundle_size` (64000).
+const MAX_UPFRONT: usize = 64 * 1024;
+
 /// `TcpConnection.Receiver.run`, `:300-306`: `int len=in.readInt()` then that many bytes.
+///
+/// The length is the peer's claim. A negative one is an error, which ends the connection: it leaves no frame boundary
+/// to go on from. A large one reserves no more than `MAX_UPFRONT` and grows only as its bytes arrive.
 pub async fn read_frame(input: &mut OwnedReadHalf) -> std::io::Result<Vec<u8>> {
-    let mut len_buf = [0u8; 4];
-    input.read_exact(&mut len_buf).await?;
-    let len = i32::from_be_bytes(len_buf) as usize;
-    let mut buf = vec![0u8; len];
-    input.read_exact(&mut buf).await?;
+    let len = input.read_i32().await?;
+    let len = usize::try_from(len)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("negative frame length {len}")))?;
+    if len <= MAX_UPFRONT {
+        let mut buf = vec![0u8; len];
+        input.read_exact(&mut buf).await?;
+        return Ok(buf);
+    }
+    let mut buf = Vec::with_capacity(MAX_UPFRONT);
+    input.take(len as u64).read_to_end(&mut buf).await?;
+    if buf.len() < len {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
     Ok(buf)
 }
 
