@@ -90,17 +90,17 @@ impl TcpPing {
             PROT_ID_TCPPING,
         )
         .await;
-        match event {
-            DiscoveryEvent::Response(list) => {
-                remember_members(&self.tcp, &list, sender_physical).await;
-                if let Some(tx) = &*self.response_tx.lock().await {
-                    for pd in list {
-                        let _ = tx.send(pd);
-                    }
-                }
+        // `Discovery.handle` adds a requester to the running discovery as it does a response (`addResponse(data, false)`),
+        // whether or not it answers: nodes that start together learn of each other from the requests alone
+        let list = match event {
+            DiscoveryEvent::Response(list) | DiscoveryEvent::RequestAnswered(list) | DiscoveryEvent::RequestIgnored(list) => list,
+            DiscoveryEvent::ClusterMismatch | DiscoveryEvent::Malformed => return,
+        };
+        remember_members(&self.tcp, &list, sender_physical).await;
+        if let Some(tx) = &*self.response_tx.lock().await {
+            for pd in list {
+                let _ = tx.send(pd);
             }
-            DiscoveryEvent::RequestAnswered(list) | DiscoveryEvent::RequestIgnored(list) => remember_members(&self.tcp, &list, sender_physical).await,
-            DiscoveryEvent::ClusterMismatch | DiscoveryEvent::Malformed => {}
         }
     }
 
