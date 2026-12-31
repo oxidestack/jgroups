@@ -1,0 +1,8 @@
+shared_loopback two_members sent=100 stalled=false received_a=100 received_b=100
+shared_loopback sole_member sent=100 stalled=false received_a=100 received_b=0
+shared_loopback dont_loopback sent=100 stalled=false received_a=0 received_b=100
+shared_loopback peer_without_mfc sent=10 stalled=true received_a=10 received_b=10
+tcp two_members sent=100 stalled=false received_a=100 received_b=100
+tcp sole_member sent=100 stalled=false received_a=100 received_b=0
+tcp dont_loopback sent=100 stalled=false received_a=0 received_b=100
+tcp peer_without_mfc sent=10 stalled=true received_a=10 received_b=10
