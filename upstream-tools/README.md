@@ -57,3 +57,15 @@ cd upstream-tools/vector-harness/capture
 
 The run fails unless every node received the other's multicasts, fragmented message and unicast. Addresses, ports and
 UUIDs differ from run to run, so this file is re-recorded as a whole and never compared byte for byte.
+
+## jdbc-ping-join
+
+A run, not a fixture: a `jgroups-rs` node and a `jgroups-5.3.16.Final` node discover each other through one
+PostgreSQL table, on upstream's `conf/jdbc-pg.xml`. Both join orders, the rows each side writes and reads, a clean
+leave, and a killed member on each side, coordinator or not.
+
+```sh
+upstream-tools/jdbc-ping-join/run.sh         # requires Docker and the upstream/ submodule
+```
+
+The `jgroups-rs` node (`rs-node/`) is also an example of an application's `PingTable` over `tokio-postgres`.
