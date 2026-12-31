@@ -1,7 +1,7 @@
 PY ?= python3
 HOOKS_DIR ?= $(shell git rev-parse --git-path hooks)
 
-.PHONY: test lint doc msrv deny public-check commits-check release-notes release-check publish-dry-run tools-test hooks site site-versions
+.PHONY: test lint doc msrv deny public-check commits-check release-notes release-check publish-dry-run tools-test tally hooks site site-versions
 
 test: ## unit and integration tests
 	cargo test
@@ -60,10 +60,16 @@ release-check: ## the release gate for TAG=v<version> (a pre-release: v<version>
 publish-dry-run: ## cargo publish --dry-run of what a tag publishes; nothing is uploaded
 	$(PY) tools/release/release.py publish --dry-run
 
+# The tally of upstream's tests (docs/upstream-tests.md): `cargo test`, then per upstream class what is ported and what
+# passed. It needs upstream/ (git submodule update --init upstream).
+tally: ## cargo test, tallied per upstream test class; fails on a test tests/upstream_map.tsv does not name
+	$(PY) tools/tally/tally.py
+
 tools-test: ## the tests of tools/
 	$(PY) -m unittest discover -s tools/public
 	$(PY) -m unittest discover -s tools/lint
 	$(PY) -m unittest discover -s tools/release
+	$(PY) -m unittest discover -s tools/tally
 
 hooks: ## install the pre-push hook: make public-check and make commits-check before every push
 	@mkdir -p '$(HOOKS_DIR)'

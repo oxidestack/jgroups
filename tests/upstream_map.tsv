@@ -1,0 +1,697 @@
+# Every test of the crate: `ported` or `adapted` with the upstream method(s) it ports, or `own`.
+# tools/tally/tally.py checks it against cargo test and upstream/tests; docs/upstream-tests.md says how to edit it.
+# test	kind	upstream methods	note
+channel_test::basic_operations	adapted	ChannelTest#testBasicOperations	a disconnected channel cannot connect again, so the re-connect half of the first channel is left out
+channel_test::is_connected_on_first_view_change	ported	ChannelTest#testIsConnectedOnFirstViewChange	-
+channel_test::no_view_is_received_after_close	ported	ChannelTest#testNoViewIsReceivedAfterClose	-
+channel_test::no_view_is_received_after_disconnect	ported	ChannelTest#testNoViewIsReceivedAfterDisconnect	-
+channel_test::ordering	ported	ChannelTest#testOrdering	-
+channel_test::send_on_a_closed_channel_fails	ported	ChannelTest#testSendOnClosedChannel	-
+channel_test::send_on_a_disconnected_channel_fails	ported	ChannelTest#testSendOnDisconnectedChannel	-
+channel_test::view_change	ported	ChannelTest#testViewChange	-
+channel_test::view_change_2	ported	ChannelTest#testViewChange2	-
+concurrent_connect_test::test_concurrent_connect	adapted	ConcurrentConnectTest#testConcurrentConnect	two bare TcpServers instead of two channels with injected singleton views
+delta_view_test::delta_view_for_a_view_we_do_not_hold_asks_for_the_full_view	adapted	DeltaViewTest#testViewCannotBeCreatedFromDeltaView	a test protocol sends a delta view with a wrong reference view
+delta_view_test::delta_view_is_applied_to_the_current_view	adapted	DeltaViewTest#testDeltaViews	a test protocol rewrites the coordinator's full view into the delta view
+delta_view_test::our_coordinator_sends_delta_views_after_its_first_view	own	-	-
+delta_view_test::use_delta_views_false_sends_full_views	own	-	-
+failure_detection_test::a_killed_node_is_suspected_and_dropped_from_the_view	own	-	-
+failure_detection_test::are_you_dead_i_am_not_dead_cancels_a_false_suspicion	own	-	-
+failure_detection_test::asymmetric_partitions_a_with_both_and_b_alone_merge	adapted	GMS_MergeTest#testMergeAsymmetricPartitions2	SHARED_LOOPBACK stack; the partitions are made by installing views
+failure_detection_test::asymmetric_partitions_a_with_the_full_view_b_and_c_without_a_merge	own	-	-
+failure_detection_test::four_partitions_of_two_merge_into_one_view_of_eight	adapted	GMS_MergeTest#testConcurrentMergeMultiplePartitions	SHARED_LOOPBACK stack; the partitions are made by installing views
+failure_detection_test::merge_asymmetric_partitions_with_discard_and_message_counts	own	-	-
+failure_detection_test::merge_of_views_with_the_same_creator_and_different_ids	adapted	OverlappingMergeTest#testSameCreatorDifferentIDs	SHARED_LOOPBACK stack; the partitions are made by installing views, without the message tables upstream also checks
+failure_detection_test::merge_with_different_partitions_ends_in_one_view_of_four	adapted	OverlappingMergeTest#testMergeWithDifferentPartitions	SHARED_LOOPBACK stack; the partitions are made by installing views, without the message tables upstream also checks
+failure_detection_test::multiple_suspect_events_do_not_wait_for_the_dead_members_view_acks	adapted	VERIFY_SUSPECT_Test#testMultipleSuspectEvents	SHARED_LOOPBACK stack of this crate
+failure_detection_test::overlapping_merge_where_b_and_c_dropped_a_and_a_did_not	adapted	OverlappingMergeTest#testOverlappingMergeWithBC	SHARED_LOOPBACK stack; the partitions are made by installing views, without the message tables upstream also checks
+failure_detection_test::overlapping_merge_where_c_missed_the_smaller_view	adapted	OverlappingMergeTest#testOverlappingMergeWithABC2	SHARED_LOOPBACK stack; the partitions are made by installing views, without the message tables upstream also checks
+failure_detection_test::overlapping_partition_where_one_node_has_a_stale_smaller_view_still_merges	adapted	OverlappingMergeTest#testOverlappingMergeWithABC	SHARED_LOOPBACK stack; the partitions are made by installing views, without the message tables upstream also checks
+failure_detection_test::several_suspects_in_one_report_produce_one_view	own	-	-
+failure_detection_test::two_independently_formed_views_of_the_same_cluster_name_merge_into_one	own	-	-
+gms_multicast_test::a_merging_subgroup_coordinator_multicasts_get_digest_req	own	-	-
+gms_multicast_test::the_coordinator_multicasts_view_through_nakack2	own	-	-
+jgroups_kubernetes_test::jgroups_kubernetes_bind_addr_resolves_to_a_site_local_or_loopback_address	own	-	-
+jgroups_kubernetes_test::jgroups_kubernetes_xml_parses_with_the_expected_protocol_list	own	-	-
+jgroups_kubernetes_test::two_nodes_discover_each_other_via_dns_ping_and_form_a_view	adapted	DNS_PINGTest#test_valid_dns_response	real resolver and localhost instead of a mocked DNS answer
+jgroups_kubernetes_test::unresolved_dns_query_stays_literal_and_the_stack_still_builds_and_connects	own	-	-
+join_delay_test::connect_to_a_second_cluster_while_connected_is_a_noop	own	-	-
+join_delay_test::delayed_join_response_retries_and_still_converges	own	-	-
+join_delay_test::delayed_join_response_with_a_much_shorter_join_timeout_still_converges	own	-	-
+join_delay_test::delayed_join_response_within_the_first_wait_needs_no_retry	own	-	-
+join_delay_test::literal_delayed_join_response_and_response2	adapted	JoinTest#testDelayedJoinResponse,JoinTest#testDelayedJoinResponse2	delays scaled down; one test covers two methods with the same arguments
+join_delay_test::literal_delayed_join_response3	adapted	JoinTest#testDelayedJoinResponse3	delays scaled down
+join_delay_test::literal_delayed_join_response4	adapted	JoinTest#testDelayedJoinResponse4	delays scaled down
+leave_test::concurrent_leaves_of_eight	adapted	BaseLeaveTest#testConcurrentLeaves8	SHARED_LOOPBACK stack without failure detection, leave_timeout raised
+leave_test::concurrent_leaves_of_two	adapted	BaseLeaveTest#testConcurrentLeaves2	SHARED_LOOPBACK stack without failure detection, leave_timeout raised
+leave_test::coordinator_leave_hands_over_to_the_next_member	adapted	BaseLeaveTest#testCoordLeave	SHARED_LOOPBACK stack without failure detection, leave_timeout raised
+leave_test::graceful_leave_of_the_first_two	adapted	BaseLeaveTest#testGracefulLeave	SHARED_LOOPBACK stack without failure detection, leave_timeout raised
+leave_test::leave_of_a_singleton_coordinator	adapted	BaseLeaveTest#testLeaveOfSingletonCoord	SHARED_LOOPBACK stack without failure detection, leave_timeout raised
+leave_test::leave_of_coord_and_next	adapted	BaseLeaveTest#testLeaveOfCoordAndNext	SHARED_LOOPBACK stack without failure detection, leave_timeout raised
+leave_test::leave_of_coord_and_next_8	adapted	BaseLeaveTest#testLeaveOfCoordAndNext8	SHARED_LOOPBACK stack without failure detection, leave_timeout raised
+leave_test::leave_of_coord_and_next_with_only_2_members	adapted	BaseLeaveTest#testLeaveOfCoordAndNextWithOnly2Members	SHARED_LOOPBACK stack without failure detection, leave_timeout raised
+leave_test::leave_of_next_8_and_coord	adapted	BaseLeaveTest#testLeaveOfNext8AndCoord	SHARED_LOOPBACK stack without failure detection, leave_timeout raised
+leave_test::leave_of_next_and_coord	adapted	BaseLeaveTest#testLeaveOfNextAndCoord	SHARED_LOOPBACK stack without failure detection, leave_timeout raised
+leave_test::leave_of_second_half_with_coord_leaving	adapted	BaseLeaveTest#testLeaveOfSecondHalfWithCoordLeaving	SHARED_LOOPBACK stack without failure detection, leave_timeout raised
+leave_test::participant_leave_keeps_the_coordinator	adapted	BaseLeaveTest#testParticipantLeave	SHARED_LOOPBACK stack without failure detection, leave_timeout raised
+leave_test::sequential_leaves_of_coordinators	adapted	BaseLeaveTest#testSequentialLeavesOfCoordinators	SHARED_LOOPBACK stack without failure detection, leave_timeout raised
+lib::channel::tests::a_message_larger_than_frag_size_is_fragmented_and_reassembled_over_real_channels	adapted	FragTest#testBytesMessage	FRAG2 only
+lib::channel::tests::a_message_under_frag_size_arrives_unfragmented_over_real_channels	own	-	-
+lib::channel::tests::a_participant_leaving_gracefully_shrinks_the_coordinators_view	own	-	-
+lib::channel::tests::a_singleton_coordinator_leaving_does_not_hang	own	-	-
+lib::channel::tests::connect_names_the_channel_and_the_address_prints_as_its_name	own	-	-
+lib::channel::tests::explicit_gms_element_in_the_stack_xml_is_honoured	own	-	-
+lib::channel::tests::mfc_credit_is_charged_on_multicast_send_and_no_fc_bypasses_it	own	-	-
+lib::channel::tests::multicast_send_reaches_every_other_member_and_loops_back_locally	own	-	-
+lib::channel::tests::single_node_becomes_a_singleton_coordinator	own	-	-
+lib::channel::tests::two_nodes_exchange_a_message_through_the_joined_channel	adapted	JoinTest#testJoinsOnTwoChannelsAndSend	one cluster; the second connect of the same channels is a no-op upstream
+lib::channel::tests::two_nodes_form_a_view_with_the_first_joiner_as_coordinator	adapted	JoinTest#testJoinsOnTwoChannels	asserts the view only
+lib::channel::tests::two_peerless_nodes_racing_to_connect_converge_on_one_coordinator	own	-	-
+lib::channel::tests::ufc_credit_is_charged_on_send_and_replenished_after_receipt	own	-	-
+lib::channel::tests::ufc_mfc_frag2_are_absent_unless_named_in_the_stack_xml	own	-	-
+lib::conf::bind_addr::tests::a_failed_scheme_falls_through_to_the_next_entry	own	-	-
+lib::conf::bind_addr::tests::first_resolving_entry_in_comma_list_wins	own	-	-
+lib::conf::bind_addr::tests::literal_ip_parses_directly	own	-	-
+lib::conf::bind_addr::tests::localhost_hostname_resolves	own	-	-
+lib::conf::bind_addr::tests::loopback_is_case_insensitive	own	-	-
+lib::conf::bind_addr::tests::loopback_keyword_resolves_to_127_0_0_1	own	-	-
+lib::conf::bind_addr::tests::match_address_matches_the_address_string	own	-	-
+lib::conf::bind_addr::tests::match_host_is_unsupported_not_silently_wrong	own	-	-
+lib::conf::bind_addr::tests::match_interface_resolves_the_loopback_interface_by_name	own	-	-
+lib::conf::bind_addr::tests::site_local_picks_a_private_address_or_falls_through	own	-	-
+lib::conf::bind_addr::tests::unresolvable_host_errors	own	-	-
+lib::conf::convert::tests::bool_anything_else_is_false	own	-	-
+lib::conf::convert::tests::bool_true_variants	own	-	-
+lib::conf::convert::tests::comma_delimited_trims_and_drops_empty	own	-	-
+lib::conf::convert::tests::fractional_numeric_part	own	-	-
+lib::conf::convert::tests::invalid_value_errors	own	-	-
+lib::conf::convert::tests::k_suffix_is_1000	own	-	-
+lib::conf::convert::tests::m_suffix_is_1_000_000	own	-	-
+lib::conf::convert::tests::plain_integer	own	-	-
+lib::conf::tests::substitutes_variables_in_attributes	own	-	-
+lib::conf::tests::unresolved_variable_without_default_stays_literal	own	-	-
+lib::conf::vars::tests::comma_delimited_alternatives_tried_in_order	own	-	-
+lib::conf::vars::tests::embedded_in_larger_string	own	-	-
+lib::conf::vars::tests::falls_back_to_default_when_unset	own	-	-
+lib::conf::vars::tests::no_variable_is_unchanged	own	-	-
+lib::conf::vars::tests::resolves_from_environment	own	-	-
+lib::conf::vars::tests::unresolved_without_default_stays_literal	own	-	-
+lib::conf::xml::tests::dotted_name_short_name_resolves_last_segment	own	-	-
+lib::conf::xml::tests::duplicate_attribute_is_a_parse_error	own	-	-
+lib::conf::xml::tests::empty_protocol_has_no_attrs	own	-	-
+lib::conf::xml::tests::parses_minimal_tcp_tcpping_stack	own	-	-
+lib::conf::xml::tests::rejects_non_config_root	own	-	-
+lib::protocols::discovery::dns_ping::tests::config_defaults_when_attributes_absent	own	-	-
+lib::protocols::discovery::dns_ping::tests::config_parses_from_xml_including_the_kubernetes_stack_shape	own	-	-
+lib::protocols::discovery::dns_ping::tests::dns_response_naming_an_unreachable_peer_finds_no_responses	adapted	DNS_PINGTest#test_not_matching_dns_response	against the resolver seam
+lib::protocols::discovery::dns_ping::tests::empty_dns_query_resolves_to_no_targets	own	-	-
+lib::protocols::discovery::dns_ping::tests::empty_dns_response_finds_no_targets	adapted	DNS_PINGTest#test_empty_dns_response	against the resolver seam
+lib::protocols::discovery::dns_ping::tests::get_members_concatenates_every_comma_separated_query_in_order	adapted	DNS_PINGTest#test_get_members	against the resolver seam
+lib::protocols::discovery::dns_ping::tests::get_members_is_empty_for_a_query_with_no_dns_entries	own	-	-
+lib::protocols::discovery::dns_ping::tests::port_range_expansion_dedups_across_queries_resolving_to_the_same_ip	own	-	-
+lib::protocols::discovery::dns_ping::tests::port_range_expansion_produces_eleven_targets_per_ip_with_the_kubernetes_defaults	own	-	-
+lib::protocols::discovery::dns_ping::tests::request_and_response_round_trip_over_real_sockets	adapted	DNS_PINGTest#test_valid_dns_response	a real exchange at the discovery layer instead of a formed view
+lib::protocols::discovery::dns_ping::tests::validate_fails_when_dns_query_is_empty	ported	DNS_PINGTest#test_failing_on_no_dns_query	-
+lib::protocols::discovery::dns_ping::tests::validate_passes_for_an_unresolved_variable_left_literal	own	-	-
+lib::protocols::discovery::dns_ping::tests::validate_rejects_srv_record_type	own	-	-
+lib::protocols::discovery::ping_data::tests::coord_implies_server	own	-	-
+lib::protocols::discovery::ping_data::tests::cross_checked_against_real_jgroups_vectors	own	-	-
+lib::protocols::discovery::ping_data::tests::roundtrip_mixed_type_mbrs_survives_the_upstream_size_quirk	own	-	-
+lib::protocols::discovery::ping_data::tests::roundtrips_every_shape	own	-	-
+lib::protocols::discovery::ping_data::tests::streamable_form_matches_discovery_marshal_from_the_jar	own	-	-
+lib::protocols::discovery::resolver::tests::fixture_resolver_distinguishes_record_type	own	-	-
+lib::protocols::discovery::resolver::tests::fixture_resolver_returns_empty_for_unregistered_query	own	-	-
+lib::protocols::discovery::resolver::tests::fixture_resolver_returns_registered_entries_in_insertion_order	own	-	-
+lib::protocols::discovery::resolver::tests::system_resolver_resolves_localhost_to_a_loopback_address	own	-	-
+lib::protocols::discovery::resolver::tests::system_resolver_returns_empty_for_an_unresolvable_host	own	-	-
+lib::protocols::discovery::resolver::tests::system_resolver_returns_empty_for_srv_record_type	own	-	-
+lib::protocols::discovery::responses::tests::a_coord_response_overwrites_a_non_coord_one_even_without_overwrite_flag	own	-	-
+lib::protocols::discovery::responses::tests::done_immediately_on_a_coord_response_when_break_on_coord_rsp	own	-	-
+lib::protocols::discovery::responses::tests::done_when_expected_count_reached	own	-	-
+lib::protocols::discovery::responses::tests::empty_when_nothing_added	own	-	-
+lib::protocols::discovery::responses::tests::is_coord_false_for_unknown_address	own	-	-
+lib::protocols::discovery::responses::tests::new_sender_is_appended_and_duplicate_is_ignored_without_overwrite	own	-	-
+lib::protocols::discovery::tcpping::tests::config_defaults_when_attributes_absent	own	-	-
+lib::protocols::discovery::tcpping::tests::config_parses_from_xml	own	-	-
+lib::protocols::discovery::tcpping::tests::empty_string_resolves_to_nothing	own	-	-
+lib::protocols::discovery::tcpping::tests::multiple_hosts_comma_separated	own	-	-
+lib::protocols::discovery::tcpping::tests::port_range_zero_probes_only_the_base_port	own	-	-
+lib::protocols::discovery::tcpping::tests::resolves_literal_ip_with_port_range_expansion	own	-	-
+lib::protocols::discovery::tcpping::tests::unresolvable_host_is_reported_not_fatal	own	-	-
+lib::protocols::discovery::tcpping::tests::whitespace_around_tokens_is_trimmed	own	-	-
+lib::protocols::discovery::tests::a_ping_teaches_the_name_cache_the_senders_logical_name	own	-	-
+lib::protocols::discovery::tests::cluster_name_mismatch_is_dropped_silently	own	-	-
+lib::protocols::discovery::tests::request_and_response_round_trip_over_real_sockets	own	-	-
+lib::protocols::discovery::tests::socket_addr_converts_to_ip_address	own	-	-
+lib::protocols::fc::mfc::tests::multicast_sender_blocks_then_unblocks_once_every_member_replenishes	adapted	FlowControlUnitTest#testMulticastBlocking	MFC alone with injected credits instead of a cluster
+lib::protocols::fc::mfc::tests::no_fc_flagged_multicast_bypasses_flow_control_entirely	own	-	-
+lib::protocols::fc::mfc::tests::receiving_a_multicast_charges_receiver_credit	own	-	-
+lib::protocols::fc::mfc::tests::unicast_message_bypasses_mfc_entirely	own	-	-
+lib::protocols::fc::mfc::tests::view_change_removing_the_low_member_unblocks_a_waiter	adapted	MFC_Test#testBlockingAndViewChange	MFC alone with an injected view
+lib::protocols::fc::ufc::tests::config_defaults_match_upstream	own	-	-
+lib::protocols::fc::ufc::tests::config_from_xml_parses_byte_sizes	own	-	-
+lib::protocols::fc::ufc::tests::multicast_message_bypasses_ufc_entirely	own	-	-
+lib::protocols::fc::ufc::tests::no_fc_flagged_message_bypasses_flow_control_entirely	own	-	-
+lib::protocols::fc::ufc::tests::receiving_a_message_charges_receiver_credit_and_eventually_replenishes	own	-	-
+lib::protocols::fc::ufc::tests::sender_blocks_then_unblocks_once_replenish_credit_arrives	own	-	-
+lib::protocols::fc::ufc::tests::view_change_removing_the_destination_unblocks_a_waiter	adapted	UFC_Test#testBlockingAndViewChange	UFC alone with an injected view
+lib::protocols::fd_all3::tests::a_heartbeat_message_sets_the_bit_and_unsuspects	own	-	-
+lib::protocols::fd_all3::tests::a_non_eligible_member_does_not_report_a_suspicion	own	-	-
+lib::protocols::fd_all3::tests::a_single_member_view_stops_the_background_tasks	own	-	-
+lib::protocols::fd_all3::tests::bitmap_index_advances	ported	BitmapTest#testIndex	-
+lib::protocols::fd_all3::tests::bitmap_needs_to_suspect_once_every_bit_clear	ported	BitmapTest#testNeedsToSuspect	-
+lib::protocols::fd_all3::tests::config_computes_ceil_bits	own	-	-
+lib::protocols::fd_all3::tests::timeout_checker_suspects_a_silent_member_and_reports_when_local_is_first_eligible	own	-	-
+lib::protocols::fd_all3::tests::view_change_seeds_bitmaps_for_new_members_without_resetting_existing_ones	own	-	-
+lib::protocols::frag2::tests::a_departed_sender_s_incomplete_reassembly_table_is_dropped_on_view_change	own	-	-
+lib::protocols::frag2::tests::a_message_over_frag_size_is_split_into_multiple_fragments	own	-	-
+lib::protocols::frag2::tests::a_message_under_frag_size_is_not_fragmented	own	-	-
+lib::protocols::frag2::tests::config_default_matches_upstream	own	-	-
+lib::protocols::frag2::tests::config_from_xml_parses_byte_size_shorthand	own	-	-
+lib::protocols::frag2::tests::empty_message_is_never_fragmented	adapted	FragTest#testEmptyMessage	FRAG2 alone, on the sending side only
+lib::protocols::frag2::tests::fragmented_message_does_not_reorder_relative_to_surrounding_messages	adapted	FragTest#testMessageOrdering	FRAG2 alone
+lib::protocols::frag2::tests::fragmented_message_reassembles_byte_identical	adapted	FragTest#testBytesMessage	FRAG2 alone
+lib::protocols::frag2::tests::new_checked_rejects_a_frag_size_not_smaller_than_the_bundler_max_size	own	-	-
+lib::protocols::gms::merger::tests::determine_merge_leader_falls_back_to_any_coord_when_no_actual_coord_exists	own	-	-
+lib::protocols::gms::merger::tests::determine_merge_leader_none_for_empty_views	own	-	-
+lib::protocols::gms::merger::tests::determine_merge_leader_picks_the_numerically_smallest_actual_coord	own	-	-
+lib::protocols::gms::merger::tests::overlapping_merge_drops_a_member_neither_side_acknowledges	adapted	MergerTest#testOverlappingMerge	the sanitizing function alone, without a Merger in a stack
+lib::protocols::gms::merger::tests::overlapping_merge1_has_one_actual_coord_and_two_participants	adapted	MergerTest#testOverlappingMerge1	the sanitizing function alone, without a Merger in a stack
+lib::protocols::gms::merger::tests::overlapping_merge2_two_disjoint_partitions	adapted	MergerTest#testOverlappingMerge2	the sanitizing function alone, without a Merger in a stack
+lib::protocols::gms::merger::tests::overlapping_merge3_chain_of_pairs	adapted	MergerTest#testOverlappingMerge3	the sanitizing function alone, without a Merger in a stack
+lib::protocols::gms::merger::tests::overlapping_merge4_jgrp_1451	adapted	MergerTest#testOverlappingMerge4	the sanitizing function alone, without a Merger in a stack
+lib::protocols::gms::merger::tests::simple_merge_sanitization_is_a_no_op_when_subviews_agree	adapted	MergerTest#testSimpleMerge	the sanitizing function alone, without a Merger in a stack
+lib::protocols::gms::queue::tests::a_batch_is_the_coalescable_prefix	own	-	-
+lib::protocols::gms::queue::tests::first_add_starts_the_consumer_and_duplicates_are_dropped	own	-	-
+lib::protocols::gms::queue::tests::suspend_clears_and_discards_until_resume	own	-	-
+lib::protocols::gms::queue::tests::the_test_hook_holds_until_max_reqs_then_sorts	own	-	-
+lib::protocols::gms::queue::tests::wait_until_complete_returns_once_the_queue_drained	own	-	-
+lib::protocols::gms::tests::first_of_all_clients_picks_the_numerically_smallest_uuid	own	-	-
+lib::protocols::gms::tests::get_coords_collects_only_coordinator_flagged_responses	own	-	-
+lib::protocols::gms::tests::get_coords_empty_when_no_coord_flagged	own	-	-
+lib::protocols::gms::tests::next_view_id_and_members_advances_ltime_and_picks_first_member_as_coord	own	-	-
+lib::protocols::gms::tests::next_view_id_and_members_falls_back_to_local_addr_when_membership_empties	own	-	-
+lib::protocols::gms::tests::request_coalescing_matches_gmsimpl_request	own	-	-
+lib::protocols::gms::view_handler::tests::add_many_drops_null_elements_but_keeps_batching	adapted	ViewHandlerTest#testAddArrayWithNullElements,ViewHandlerTest#testAddListWithNullElements	one add_many call stands for the array and the list overload
+lib::protocols::gms::view_handler::tests::add_many_where_no_adjacent_pair_matches_still_delivers_everything	ported	ViewHandlerTest#testAddNoMatches	-
+lib::protocols::gms::view_handler::tests::add_many_with_no_null_elements_delivers_everything_in_order	adapted	ViewHandlerTest#testAddArray,ViewHandlerTest#testAddList	one add_many call stands for the array and the list overload
+lib::protocols::gms::view_handler::tests::add_processes_in_order_when_matcher_allows	ported	ViewHandlerTest#testAdd	-
+lib::protocols::gms::view_handler::tests::add_processes_in_order_with_a_trailing_unmatched_value	ported	ViewHandlerTest#testAdd2	-
+lib::protocols::gms::view_handler::tests::concurrent_add_from_many_threads_processes_every_request_once	ported	ViewHandlerTest#testConcurrentAdd	-
+lib::protocols::gms::view_handler::tests::duplicate_requests_are_equal_by_type_and_member_join	adapted	ViewHandlerTest#testDuplicateRequestsJoin	no join-with-state-transfer request
+lib::protocols::gms::view_handler::tests::duplicate_requests_are_equal_by_type_and_member_leave	ported	ViewHandlerTest#testDuplicateRequestsLeave	-
+lib::protocols::gms::view_handler::tests::duplicate_requests_are_equal_by_type_and_member_suspect	ported	ViewHandlerTest#testDuplicateRequestsSuspect	-
+lib::protocols::gms::view_handler::tests::duplicate_values_in_one_batch_are_deduped_and_queue_drains	adapted	ViewHandlerTest#testCount,ViewHandlerTest#testCount2	values added one by one and in a batch
+lib::protocols::gms::view_handler::tests::null_requests_are_dropped	ported	ViewHandlerTest#testAddNullRequest	-
+lib::protocols::gms::view_handler::tests::panicking_processor_still_resets_processing_flag	ported	ViewHandlerTest#testProcessWithException	-
+lib::protocols::gms::view_handler::tests::requests_that_cannot_be_coalesced_are_processed_one_per_batch	adapted	ViewHandlerTest#testCoordLeave2	integers stand in for the requests
+lib::protocols::gms::view_handler::tests::separate_add_many_calls_stay_separate_batches	ported	ViewHandlerTest#testAddInTwoBatches	-
+lib::protocols::gms::view_handler::tests::suspend_discards_and_resume_restores_processing	ported	ViewHandlerTest#testSuspendResume	-
+lib::protocols::gms::view_handler::tests::two_coord_leave_requests_in_one_call_are_processed_in_separate_batches	ported	ViewHandlerTest#testCoordLeave	-
+lib::protocols::gms::view_handler::tests::wait_until_complete_blocks_until_every_concurrently_added_request_is_processed	ported	ViewHandlerTest#testWaitUntilComplete	-
+lib::protocols::gms::view_handler::tests::wait_until_complete_returns_immediately_when_idle	adapted	ViewHandlerTest#testWaitUntilCompleteOnEmptyQueue2	with a timeout
+lib::protocols::gms::view_handler::tests::wait_until_complete_with_timeout_on_a_never_used_handler_returns_immediately	ported	ViewHandlerTest#testWaitUntilCompleteOnEmptyQueue	-
+lib::protocols::merge3::tests::add_info_keeps_only_the_newest_view_id_per_sender	own	-	-
+lib::protocols::merge3::tests::check_interval_defaults_to_max_interval_times_1_6	own	-	-
+lib::protocols::merge3::tests::convert_views_groups_senders_by_reported_view_id	own	-	-
+lib::protocols::merge3::tests::different_view_ids_detects_a_split_and_agrees_when_identical	own	-	-
+lib::protocols::merge3::tests::merge_view_req_replies_with_the_current_view_over_shared_loopback	own	-	-
+lib::protocols::merge3::tests::next_info_interval_is_always_at_least_min_interval	own	-	-
+lib::protocols::merge3::tests::the_info_header_carries_the_local_logical_name_when_the_name_cache_has_one	own	-	-
+lib::protocols::merge3::tests::view_rsp_payload_matches_the_jar	own	-	-
+lib::protocols::nakack2::tests::a_server_discards_multicasts_from_a_sender_outside_its_view	own	-	-
+lib::protocols::nakack2::tests::a_stability_digest_ahead_of_us_requests_the_last_message	own	-	-
+lib::protocols::nakack2::tests::down_message_stamps_a_seqno_for_multicast_only	own	-	-
+lib::protocols::nakack2::tests::in_order_messages_are_delivered_immediately	own	-	-
+lib::protocols::nakack2::tests::last_seqno_is_announced_once_per_new_seqno_after_a_quiet_round	own	-	-
+lib::protocols::nakack2::tests::on_view_change_eagerly_creates_a_table_for_a_new_member	own	-	-
+lib::protocols::nakack2::tests::on_view_change_leaves_an_existing_members_table_alone	own	-	-
+lib::protocols::nakack2::tests::on_view_change_never_creates_a_table_for_the_local_address	own	-	-
+lib::protocols::nakack2::tests::on_view_change_removes_the_table_for_a_departed_member	own	-	-
+lib::protocols::nakack2::tests::oob_message_behind_a_gap_is_delivered_at_once_and_only_once	own	-	-
+lib::protocols::nakack2::tests::out_of_order_arrival_buffers_until_the_gap_fills	own	-	-
+lib::protocols::nakack2::tests::purge_up_to_trims_both_the_sent_table_and_named_received_tables	own	-	-
+lib::protocols::nakack2::tests::retransmit_rounds_only_request_what_was_already_missing_a_round_earlier	adapted	NAKACK2_RetransmissionTest#testRetransmission	NAKACK2 alone
+lib::protocols::nakack2::tests::xmit_req_recovers_a_message_never_delivered_directly	own	-	-
+lib::protocols::stable::tests::a_second_vote_from_the_same_member_in_one_round_is_ignored	own	-	-
+lib::protocols::stable::tests::an_unheard_from_members_zero_entry_correctly_constrains_the_group_minimum	own	-	-
+lib::protocols::stable::tests::coordinator_computes_the_per_member_minimum_and_purges_once_every_member_voted	own	-	-
+lib::protocols::stable::tests::fill_missing_view_members_adds_zero_for_an_unheard_from_member	own	-	-
+lib::protocols::unicast3::tests::ack_purges_the_senders_sent_table	own	-	-
+lib::protocols::unicast3::tests::closing_connection_is_removed_and_close_sent_to_a_view_member	own	-	-
+lib::protocols::unicast3::tests::closing_the_receive_window_does_not_cause_duplicate_delivery_of_an_unacked_message	adapted	UNICAST3_Test#testDuplicateMessageDelivery	UNICAST3 alone
+lib::protocols::unicast3::tests::conn_id_mismatch_without_first_triggers_send_first_seqno	own	-	-
+lib::protocols::unicast3::tests::first_message_to_a_peer_is_marked_first	own	-	-
+lib::protocols::unicast3::tests::idle_open_connection_closes_after_conn_expiry_timeout	own	-	-
+lib::protocols::unicast3::tests::in_order_unicast_messages_are_delivered_in_order	own	-	-
+lib::protocols::unicast3::tests::oob_unicast_behind_a_gap_is_delivered_at_once_and_only_once	own	-	-
+lib::protocols::unicast3::tests::out_of_order_unicast_buffers_until_the_gap_fills_once_connected	own	-	-
+lib::protocols::unicast3::tests::receiving_close_for_a_stale_conn_id_is_ignored	own	-	-
+lib::protocols::unicast3::tests::receiving_close_removes_the_matching_receive_connection	own	-	-
+lib::protocols::unicast3::tests::the_highest_sent_message_is_resent_only_after_a_full_tick_without_progress	own	-	-
+lib::protocols::unicast3::tests::view_change_closes_non_member_connections_and_reopens_rejoining_members	own	-	-
+lib::protocols::unicast3::tests::xmit_req_recovers_a_dropped_unicast_message	own	-	-
+lib::protocols::verify_suspect2::tests::a_non_suspect_message_passes_through_unchanged	own	-	-
+lib::protocols::verify_suspect2::tests::a_suspicion_of_self_is_ignored	own	-	-
+lib::protocols::verify_suspect2::tests::a_suspicion_that_is_never_answered_escalates_after_timeout	own	-	-
+lib::protocols::verify_suspect2::tests::are_you_dead_replies_i_am_not_dead	own	-	-
+lib::protocols::verify_suspect2::tests::every_reported_suspect_escalates_exactly_once	adapted	VERIFY_SUSPECT_Test#testTimer2	VERIFY_SUSPECT2 alone
+lib::protocols::verify_suspect2::tests::i_am_not_dead_cancels_the_pending_suspicion_before_it_escalates	own	-	-
+lib::protocols::verify_suspect2::tests::suspects_reported_within_one_round_escalate_together_in_one_call	adapted	VERIFY_SUSPECT_Test#testTimer	VERIFY_SUSPECT2 alone
+lib::protocols::verify_suspect2::tests::the_runner_restarts_for_a_suspect_reported_after_it_ended	own	-	-
+lib::protocols::verify_suspect2::tests::unsuspect_removes_only_that_member_and_it_never_escalates	adapted	VERIFY_SUSPECT_Test#testUnsuspect	VERIFY_SUSPECT2 alone
+lib::protocols::verify_suspect2::tests::view_change_drops_suspects_no_longer_in_the_view	own	-	-
+lib::stack::async_tests::down_fanout_lets_a_protocol_split_one_message_into_several	own	-	-
+lib::stack::async_tests::down_fanout_output_still_flows_through_protocols_below_it	own	-	-
+lib::stack::async_tests::down_message_walks_top_to_bottom_in_storage_order	own	-	-
+lib::stack::async_tests::empty_async_stack_is_a_no_op_passthrough	own	-	-
+lib::stack::async_tests::insert_below_an_unknown_name_errors	own	-	-
+lib::stack::async_tests::insert_below_places_the_new_protocol_at_a_lower_index	own	-	-
+lib::stack::async_tests::up_message_stops_when_a_protocol_consumes_it	own	-	-
+lib::stack::async_tests::up_message_walks_bottom_to_top_in_storage_order	own	-	-
+lib::stack::plan::tests::a_defaulted_layer_never_masks_the_named_offender	own	-	-
+lib::stack::plan::tests::a_protocol_this_crate_cannot_run_is_refused_not_skipped	own	-	-
+lib::stack::plan::tests::absent_defaults_go_below_the_first_later_present_protocol	own	-	-
+lib::stack::plan::tests::duplicate_protocol_is_rejected_as_upstream	own	-	-
+lib::stack::plan::tests::explicit_canonical_order_is_kept_verbatim	own	-	-
+lib::stack::plan::tests::gms_below_discovery_is_rejected_as_upstream	own	-	-
+lib::stack::plan::tests::gms_below_nakack2_is_rejected_as_upstream	own	-	-
+lib::stack::plan::tests::lowest_offender_is_reported_first	own	-	-
+lib::stack::plan::tests::qualified_names_of_the_supported_protocols_are_accepted	own	-	-
+lib::stack::plan::tests::shared_loopback_has_an_implicit_discovery_at_the_bottom	own	-	-
+lib::stack::plan::tests::stable_below_nakack2_is_rejected_as_upstream	own	-	-
+lib::stack::plan::tests::xml_order_is_never_reordered_when_valid	own	-	-
+lib::stack::tests::down_message_passes_through_every_protocol_in_order	own	-	-
+lib::stack::tests::down_message_stops_when_a_protocol_consumes_it	own	-	-
+lib::stack::tests::empty_stack_is_a_no_op_passthrough	own	-	-
+lib::stack::tests::up_message_walks_bottom_to_top	own	-	-
+lib::stack::timer::tests::dynamic_interval_can_vary_run_to_run	own	-	-
+lib::stack::timer::tests::dynamic_interval_waits_first_interval_before_first_run	own	-	-
+lib::stack::timer::tests::fixed_delay_reruns_after_each_delay	own	-	-
+lib::stack::timer::tests::fixed_delay_runs_immediately_with_zero_initial_delay	own	-	-
+lib::stack::timer::tests::fixed_delay_waits_initial_delay_before_first_run	own	-	-
+lib::stack::timer::tests::stop_aborts_future_runs	own	-	-
+lib::transport::bundler::tests::defaults_match_upstream	own	-	-
+lib::transport::discard::tests::discard_all_drops_up_messages_of_others	own	-	-
+lib::transport::discard::tests::discard_all_keeps_only_unicasts_to_self	own	-	-
+lib::transport::discard::tests::ignored_members_are_dropped_and_counted	own	-	-
+lib::transport::discard::tests::nothing_is_dropped_until_configured	own	-	-
+lib::transport::discard::tests::rates_zero_and_one	own	-	-
+lib::transport::discard::tests::the_next_n_unicasts_and_multicasts_are_dropped	own	-	-
+lib::transport::shared_loopback::discovery::tests::a_lone_registrant_sees_itself_as_coordinator	own	-	-
+lib::transport::shared_loopback::discovery::tests::a_second_registrant_is_not_coordinator_and_sees_both_members	own	-	-
+lib::transport::shared_loopback::discovery::tests::no_registered_members_is_an_empty_result	own	-	-
+lib::transport::shared_loopback::transport::tests::multicast_reaches_every_other_registered_member_only	own	-	-
+lib::transport::shared_loopback::transport::tests::send_wire_produces_byte_identical_frames_to_tcps_for_the_same_message	own	-	-
+lib::transport::shared_loopback::transport::tests::sending_to_an_unregistered_destination_is_silently_dropped	own	-	-
+lib::transport::shared_loopback::transport::tests::the_first_channel_to_register_in_a_cluster_becomes_coordinator	own	-	-
+lib::transport::shared_loopback::transport::tests::unicast_delivers_only_to_the_named_destination	own	-	-
+lib::transport::shared_loopback::transport::tests::unregister_frees_the_cluster_for_a_fresh_first_registrant	own	-	-
+lib::transport::tcp::connection::tests::ack_ok_and_fail_are_distinguished	own	-	-
+lib::transport::tcp::connection::tests::bad_cookie_is_rejected	own	-	-
+lib::transport::tcp::connection::tests::empty_frame_roundtrips	own	-	-
+lib::transport::tcp::connection::tests::frame_roundtrips	own	-	-
+lib::transport::tcp::connection::tests::handshake_roundtrips_over_a_real_loopback_socket	own	-	-
+lib::transport::tcp::connection::tests::incompatible_version_is_rejected	own	-	-
+lib::transport::tcp::server::tests::binds_an_ephemeral_port_and_reports_local_address	own	-	-
+lib::transport::tcp::server::tests::compare_by_numeric_address_then_port	own	-	-
+lib::transport::tcp::server::tests::port_range_retries_next_port_when_first_is_taken	own	-	-
+lib::transport::tcp::tests::bind_port_and_port_range_reflect_the_configured_values_not_the_actual_bind	own	-	-
+lib::transport::tcp::tests::config_from_xml_has_upstream_defaults	own	-	-
+lib::transport::tcp::tests::multicast_sends_to_every_connection_and_loops_back	own	-	-
+lib::transport::tcp::tests::send_to_self_loops_back_without_touching_the_network	own	-	-
+lib::transport::tcp::tests::send_wire_uses_a_physical_dest_separate_from_the_messages_logical_dest	own	-	-
+lib::transport::tcp::tests::two_nodes_handshake_and_exchange_one_framed_message	own	-	-
+lib::transport::tp::tests::dest_matches_local_physical_addr_even_without_src_set	own	-	-
+lib::transport::tp::tests::is_from_self_matches_physical_addr	own	-	-
+lib::transport::tp::tests::logical_unicast_to_self_with_dont_loopback_is_dropped	own	-	-
+lib::transport::tp::tests::multicast_sends_and_loops_back	own	-	-
+lib::transport::tp::tests::multicast_with_dont_loopback_only_sends	own	-	-
+lib::transport::tp::tests::unicast_to_other_sends_without_loopback	own	-	-
+lib::transport::tp::tests::unicast_to_self_loops_back_and_does_not_send	own	-	-
+lib::util::ack_collector::tests::ack_removes_a_missing_member	own	-	-
+lib::util::ack_collector::tests::reset_excludes_self	own	-	-
+lib::util::ack_collector::tests::wait_for_all_acks_returns_true_immediately_when_nothing_expected	own	-	-
+lib::util::ack_collector::tests::wait_for_all_acks_times_out_when_one_never_arrives	own	-	-
+lib::util::ack_collector::tests::wait_for_all_acks_wakes_up_as_soon_as_the_last_ack_arrives	own	-	-
+lib::util::credit_map::tests::blocking_decrement_and_replenishment	ported	CreditMapTest#testBlockingDecrementAndReplenishment	-
+lib::util::credit_map::tests::decrement_and_clear_unblocks_waiters	ported	CreditMapTest#testDecrementAndClear	-
+lib::util::credit_map::tests::decrement_and_remove_one_unblocks_all_waiters	ported	CreditMapTest#testDecrementAndRemoveOne	-
+lib::util::credit_map::tests::decrement_and_replenish	ported	CreditMapTest#testDecrementAndReplenish	-
+lib::util::credit_map::tests::decrement_and_replenish2	ported	CreditMapTest#testDecrementAndReplenish2	-
+lib::util::credit_map::tests::decrement_and_reset_unblocks_waiters_and_further_decrements_fail	ported	CreditMapTest#testDecrementAndReset	-
+lib::util::credit_map::tests::get_members_with_insufficient_credits	ported	CreditMapTest#testGetMembersWithInsufficientCredits	-
+lib::util::credit_map::tests::simple_decrement	ported	CreditMapTest#testSimpleDecrement	-
+lib::util::credit::tests::decrement_and_get_replenishes_once_below_min_credits	own	-	-
+lib::util::credit::tests::decrement_blocks_then_succeeds_once_replenished_concurrently	own	-	-
+lib::util::credit::tests::decrement_succeeds_without_blocking_when_enough_credits	own	-	-
+lib::util::credit::tests::decrement_times_out_and_fails_when_nothing_arrives	own	-	-
+lib::util::credit::tests::decrement_with_zero_timeout_fails_fast_when_insufficient	own	-	-
+lib::util::credit::tests::increment_clamps_at_max_credits	own	-	-
+lib::util::credit::tests::need_to_send_credit_request_rate_limits	own	-	-
+lib::util::credit::tests::reset_unblocks_a_waiter_and_further_decrements_fail	own	-	-
+lib::util::digest::tests::all_set_once_every_member_has_a_real_hd	own	-	-
+lib::util::digest::tests::merge_digest_folds_every_entry	own	-	-
+lib::util::digest::tests::merge_takes_the_per_field_max	own	-	-
+lib::util::digest::tests::set_from_overwrites_rather_than_maxing	own	-	-
+lib::util::digest::tests::set_updates_an_existing_member_only	own	-	-
+lib::util::digest::tests::unset_starts_every_member_at_minus_one	own	-	-
+lib::util::digest::tests::upstream_digest_all_set	ported	DigestTest#testAllSet	-
+lib::util::digest::tests::upstream_digest_constructor_and_capacity	ported	DigestTest#testConstructor1,DigestTest#testCapacity	-
+lib::util::digest::tests::upstream_digest_contains_and_contains_all	ported	DigestTest#testContains,DigestTest#testContainsAll	-
+lib::util::digest::tests::upstream_digest_equals_family	ported	DigestTest#testEquals,DigestTest#testEquals2,DigestTest#testEquals3	-
+lib::util::digest::tests::upstream_digest_increment_high_seqno	ported	DigestTest#testIncrementHighSeqno	-
+lib::util::digest::tests::upstream_digest_merge_family	ported	DigestTest#testMerge,DigestTest#testNonConflictingMerge,DigestTest#testConflictingMerge	-
+lib::util::digest::tests::upstream_digest_set_digest_ignores_non_members	ported	DigestTest#testSetDigest,DigestTest#testSetDigest2,DigestTest#testReplace,DigestTest#testMutableCopy	-
+lib::util::digest::tests::upstream_digest_set_get_and_independence	ported	DigestTest#testSet,DigestTest#testImmutablity,DigestTest#testGet,DigestTest#testHighSeqnoAt,DigestTest#testHighSeqnoSeenAt,DigestTest#testSetHighestDeliveredAndSeenSeqnoAt	-
+lib::util::digest::tests::upstream_digest_streamable_roundtrips	ported	DigestTest#testStreamable,DigestTest#testViewBasedMarshalling,DigestTest#testViewId,DigestTest#testSerializedSize,DigestTest#testViewBasedMarshallingLargeView	-
+lib::util::fixed_size_bitset::tests::cardinality_exact_word_multiple	own	-	-
+lib::util::fixed_size_bitset::tests::clear_range_out_of_bounds_is_a_noop	own	-	-
+lib::util::fixed_size_bitset::tests::clear_range_spanning_words	own	-	-
+lib::util::fixed_size_bitset::tests::flip_all_bits	own	-	-
+lib::util::fixed_size_bitset::tests::get_out_of_range_panics	own	-	-
+lib::util::fixed_size_bitset::tests::next_clear_bit_across_word_boundary	own	-	-
+lib::util::fixed_size_bitset::tests::next_set_bit_across_word_boundary	own	-	-
+lib::util::fixed_size_bitset::tests::previous_set_bit	own	-	-
+lib::util::fixed_size_bitset::tests::set_get_clear_single_bit	own	-	-
+lib::util::fixed_size_bitset::tests::set_range_spanning_words	own	-	-
+lib::util::fixed_size_bitset::tests::set_range_within_one_word	own	-	-
+lib::util::max_one_thread_per_sender::tests::a_blocked_regular_message_holds_back_only_its_own_senders_regular_queue	own	-	-
+lib::util::max_one_thread_per_sender::tests::view_change_drops_the_entries_of_departed_senders	own	-	-
+lib::util::membership::tests::add_all_after_add_dedupes	ported	MembershipTest#testAddVectorDupl	-
+lib::util::membership::tests::add_dedupes_across_calls	ported	MembershipTest#testAdd	-
+lib::util::membership::tests::compute_new_membership_appends_joiners_after_removing_leavers_and_suspects	own	-	-
+lib::util::membership::tests::compute_new_membership_never_duplicates_an_existing_joiner	own	-	-
+lib::util::membership::tests::constructor_and_add_dedupe	ported	MembershipTest#testConstructor	-
+lib::util::membership::tests::copy_is_independent	own	-	-
+lib::util::membership::tests::first_and_coord	ported	MembershipTest#testGetFirst,MembershipTest#testIsCoord	-
+lib::util::membership::tests::merge_removes_suspects_then_adds	ported	MembershipTest#testMerge	-
+lib::util::membership::tests::next_and_previous_are_circular	ported	MembershipTest#testGetNext,MembershipTest#testGetPrevious	-
+lib::util::membership::tests::remove_drops_one_member	ported	MembershipTest#testRemove	-
+lib::util::membership::tests::retain_all_and_remove_all	own	-	-
+lib::util::membership::tests::set_from_replaces_contents	ported	MembershipTest#testSet2	-
+lib::util::membership::tests::set_replaces_contents	ported	MembershipTest#testSet	-
+lib::util::membership::tests::sort_orders_by_address_compare_to	ported	MembershipTest#testSort	-
+lib::util::name_cache::tests::a_generated_name_is_host_dash_number_below_65534	own	-	-
+lib::util::name_cache::tests::a_uuid_prints_as_its_name_once_cached_and_as_the_long_form_before	own	-	-
+lib::util::name_cache::tests::an_ip_address_is_never_named	own	-	-
+lib::util::name_cache::tests::short_name_cuts_at_the_first_dot_unless_the_name_starts_with_a_digit	own	-	-
+lib::util::promise::tests::get_result_now_is_none_before_any_result	own	-	-
+lib::util::promise::tests::get_result_returns_immediately_when_already_set	own	-	-
+lib::util::promise::tests::get_result_times_out_and_returns_none_when_nothing_arrives	own	-	-
+lib::util::promise::tests::get_result_wakes_up_as_soon_as_a_concurrent_set_result_happens	own	-	-
+lib::util::promise::tests::reset_clears_a_previous_result	own	-	-
+lib::util::promise::tests::set_result_then_get_result_now_sees_it_immediately	own	-	-
+lib::util::range::tests::compare_to_orders_by_low_only	own	-	-
+lib::util::range::tests::display	own	-	-
+lib::util::range::tests::roundtrip	own	-	-
+lib::util::response_collector::tests::nothing_expected_means_all_responses	own	-	-
+lib::util::response_collector::tests::only_expected_members_are_recorded	own	-	-
+lib::util::response_collector::tests::waiting_returns_when_the_last_response_arrives	own	-	-
+lib::util::response_collector::tests::waiting_times_out_with_a_missing_member	own	-	-
+lib::util::seqno_list::tests::add_and_iterate	own	-	-
+lib::util::seqno_list::tests::add_range	own	-	-
+lib::util::seqno_list::tests::empty_list_reports_no_first_last	own	-	-
+lib::util::seqno_list::tests::first_and_last	own	-	-
+lib::util::seqno_list::tests::matches_upstream_vectors	own	-	-
+lib::util::seqno_list::tests::remove_higher_than	own	-	-
+lib::util::seqno_list::tests::remove_lower_than	own	-	-
+lib::util::seqno_list::tests::roundtrip_across_word_boundary	own	-	-
+lib::util::seqno_list::tests::roundtrip_empty	own	-	-
+lib::util::seqno_list::tests::upstream_test_add_with_offset	ported	SeqnoListTest#testAddWithOffset	-
+lib::util::seqno_list::tests::upstream_test_add2	ported	SeqnoListTest#testAdd2	-
+lib::util::seqno_list::tests::upstream_test_addition	ported	SeqnoListTest#testAddition	-
+lib::util::seqno_list::tests::upstream_test_get_first	ported	SeqnoListTest#testGetFirst	-
+lib::util::seqno_list::tests::upstream_test_get_last	ported	SeqnoListTest#testGetLast	-
+lib::util::seqno_list::tests::upstream_test_iteration_family	ported	SeqnoListTest#testIteration	-
+lib::util::seqno_list::tests::upstream_test_remove_higher_than	ported	SeqnoListTest#testRemoveHigherThan	-
+lib::util::seqno_list::tests::upstream_test_remove_higher_than_with_offset	ported	SeqnoListTest#testRemoveHigherThanWithOffset	-
+lib::util::seqno_list::tests::upstream_test_remove_higher_than2	ported	SeqnoListTest#testRemoveHigherThan2	-
+lib::util::seqno_list::tests::upstream_test_remove_lower_than	ported	SeqnoListTest#testRemoveLowerThan	-
+lib::util::seqno_list::tests::upstream_test_remove_lower_than_with_offset	ported	SeqnoListTest#testRemoveLowerThanWithOffset	-
+lib::util::seqno_list::tests::upstream_test_remove_lower_than2	ported	SeqnoListTest#testRemoveLowerThan2	-
+lib::util::seqno_list::tests::upstream_test_serialization	ported	SeqnoListTest#testSerialization	-
+lib::util::seqno_list::tests::upstream_test_serialization2	ported	SeqnoListTest#testSerialization2	-
+lib::util::seqno_list::tests::upstream_test_serialization3	ported	SeqnoListTest#testSerialization3	-
+lib::util::table::tests::add_and_remove_2_purge_after_filtered_adds_keeps_the_watermarks	ported	TableTest#testAddAndRemove2	-
+lib::util::table::tests::add_and_remove_3_out_of_order_filtered_adds_all_deliver	ported	TableTest#testAddAndRemove3	-
+lib::util::table::tests::add_and_remove_4_a_gap_stops_the_filtered_delivery	ported	TableTest#testAddAndRemove4	-
+lib::util::table::tests::add_and_remove_with_dont_loopback_messages_advances_hd_over_them	ported	TableTest#testAddAndRemove	-
+lib::util::table::tests::add_below_hd_is_rejected	own	-	-
+lib::util::table::tests::add_counts_two_elements	ported	TableTest#testAdd	-
+lib::util::table::tests::add_list	ported	TableTest#testAddList	-
+lib::util::table::tests::add_list_with_const_value	ported	TableTest#testAddListWithConstValue	-
+lib::util::table::tests::add_list_with_removal	ported	TableTest#testAddListWithRemoval	-
+lib::util::table::tests::add_list_with_resizing	ported	TableTest#testAddListWithResizing	-
+lib::util::table::tests::add_list_with_resizing_2	own	-	-
+lib::util::table::tests::add_list_with_resizing_negative_seqnos	own	-	-
+lib::util::table::tests::add_message_batch	ported	TableTest#testAddMessageBatch	-
+lib::util::table::tests::add_message_batch_with_const_value	ported	TableTest#testAddMessageBatchWithConstValue	-
+lib::util::table::tests::add_message_batch_with_removal	ported	TableTest#testAddMessageBatchWithRemoval	-
+lib::util::table::tests::add_message_batch_with_resizing	ported	TableTest#testAddMessageBatchWithResizing	-
+lib::util::table::tests::add_missing	ported	TableTest#testAddMissing	-
+lib::util::table::tests::add_past_the_initial_window_resizes_the_matrix	own	-	-
+lib::util::table::tests::add_returns_true_for_a_new_seqno_and_false_for_a_duplicate	own	-	-
+lib::util::table::tests::add_with_filter_advances_hd_past_consecutive_filtered_messages	own	-	-
+lib::util::table::tests::add_with_invalid_seqno_is_rejected	ported	TableTest#testAddWithInvalidSeqno	-
+lib::util::table::tests::add_with_wrap_around	ported	TableTest#testAddWithWrapAround	-
+lib::util::table::tests::add_with_wrap_around_and_remove_many	ported	TableTest#testAddWithWrapAroundAndRemoveMany	-
+lib::util::table::tests::addition	ported	TableTest#testAddition	-
+lib::util::table::tests::addition_list	ported	TableTest#testAdditionList	-
+lib::util::table::tests::addition_list_with_offset	ported	TableTest#testAdditionListWithOffset	-
+lib::util::table::tests::addition_message_batch	ported	TableTest#testAdditionMessageBatch	-
+lib::util::table::tests::addition_message_batch_with_offset	ported	TableTest#testAdditionMessageBatchWithOffset	-
+lib::util::table::tests::addition_with_offset	own	-	-
+lib::util::table::tests::addition_with_offset_2	own	-	-
+lib::util::table::tests::compact_2_after_removing_with_nulling_keeps_the_size	ported	TableTest#testCompact2	-
+lib::util::table::tests::compact_after_a_purge_keeps_the_watermarks_and_the_size	ported	TableTest#testCompact	-
+lib::util::table::tests::compact_shrinks_the_matrix_after_a_purge	own	-	-
+lib::util::table::tests::compute_size_2	own	-	-
+lib::util::table::tests::compute_size_recounts_after_partial_removal	ported	TableTest#testComputeSize	-
+lib::util::table::tests::concurrent_add	ported	TableTest#testConcurrentAdd	-
+lib::util::table::tests::concurrent_add_and_remove	ported	TableTest#testConcurrentAddAndRemove	-
+lib::util::table::tests::creation_starts_empty_with_all_watermarks_at_the_offset	own	-	-
+lib::util::table::tests::digest_reports_hd_and_hr	own	-	-
+lib::util::table::tests::duplicate_addition	own	-	-
+lib::util::table::tests::for_each	ported	TableTest#testForEach	-
+lib::util::table::tests::get	ported	TableTest#testGet	-
+lib::util::table::tests::get_highest_deliverable	ported	TableTest#testGetHighestDeliverable	-
+lib::util::table::tests::get_highest_deliverable_after_over_requesting_remove_many	ported	TableTest#testGetHighestDeliverable2	-
+lib::util::table::tests::get_highest_deliverable_reports_the_full_deliverable_run_regardless_of_remove_many_count	ported	TableTest#testGetHighestDeliverable3	-
+lib::util::table::tests::get_missing	own	-	-
+lib::util::table::tests::get_missing_2	own	-	-
+lib::util::table::tests::get_missing_3	own	-	-
+lib::util::table::tests::get_missing_4_lists_every_gap_up_to_hr	ported	TableTest#testGetMissing4	-
+lib::util::table::tests::get_missing_5_size_matches_num_missing_for_each_shape	ported	TableTest#testGetMissing5	-
+lib::util::table::tests::get_missing_first	own	-	-
+lib::util::table::tests::get_missing_last	own	-	-
+lib::util::table::tests::get_missing_with_max_bundle_size_2_starts_after_the_deliverable_prefix	ported	TableTest#testGetMissingWithMaxBundleSize2	-
+lib::util::table::tests::get_missing_with_max_bundle_size_fits_one_bundle	ported	TableTest#testGetMissingWithMaxBundleSize	-
+lib::util::table::tests::get_missing_with_max_size_caps_the_list	ported	TableTest#testGetMissingWithMaxSize	-
+lib::util::table::tests::get_missing_with_offset	own	-	-
+lib::util::table::tests::get_null_messages	own	-	-
+lib::util::table::tests::get_null_messages_2	own	-	-
+lib::util::table::tests::get_outside_the_window_returns_none	own	-	-
+lib::util::table::tests::highest_deliverable_and_num_deliverable_stop_at_the_first_gap	own	-	-
+lib::util::table::tests::index	ported	TableTest#testIndex	-
+lib::util::table::tests::index_with_remove_many_nulls_the_removed_cells	ported	TableTest#testIndexWithRemoveMany	-
+lib::util::table::tests::iteration	ported	TableTest#testIteration	-
+lib::util::table::tests::mass_addition	own	-	-
+lib::util::table::tests::missing_is_none_when_nothing_is_missing	own	-	-
+lib::util::table::tests::missing_lists_gaps_after_the_deliverable_prefix	own	-	-
+lib::util::table::tests::missing_respects_max_msgs	own	-	-
+lib::util::table::tests::move_2_resize_after_removal_keeps_unremoved_elements	ported	TableTest#testMove2	-
+lib::util::table::tests::move_3_resize_by_adding_the_next_seqno_keeps_unremoved_elements	ported	TableTest#testMove3	-
+lib::util::table::tests::move_after_removing_everything_keeps_the_capacity_consistent	ported	TableTest#testMove	-
+lib::util::table::tests::num_missing_counts_the_gaps_between_hd_and_hr	own	-	-
+lib::util::table::tests::purge	own	-	-
+lib::util::table::tests::purge_2_clears_everything_up_to_the_purge_seqno	ported	TableTest#testPurge2	-
+lib::util::table::tests::purge_3_remove_many_with_nulling_keeps_the_rest_readable	ported	TableTest#testPurge3	-
+lib::util::table::tests::purge_4_remove_many_then_purge_keeps_the_rest_readable	ported	TableTest#testPurge4	-
+lib::util::table::tests::purge_5_successive_purges_clear_exactly_their_prefix	ported	TableTest#testPurge5	-
+lib::util::table::tests::purge_force_moves_all_watermarks_and_recounts_the_size	ported	TableTest#testPurgeForce	-
+lib::util::table::tests::purge_force_moves_hd_and_low_to_seqno	own	-	-
+lib::util::table::tests::purge_force_removes_everything_up_to_and_including_seqno	own	-	-
+lib::util::table::tests::purge_lower_than_the_current_low_is_a_no_op	ported	TableTest#testPurgeLower	-
+lib::util::table::tests::purge_without_force_is_capped_at_hd	own	-	-
+lib::util::table::tests::remove_many_2_stops_at_a_gap_and_resumes_once_it_is_filled	ported	TableTest#testRemoveMany2	-
+lib::util::table::tests::remove_many_3_drains_everything_and_leaves_the_table_empty	ported	TableTest#testRemoveMany3	-
+lib::util::table::tests::remove_many_drains_the_deliverable_prefix_only	own	-	-
+lib::util::table::tests::remove_many_into_message_batch	ported	TableTest#testRemoveManyIntoMessageBatch	-
+lib::util::table::tests::remove_many_respects_max_results	own	-	-
+lib::util::table::tests::remove_many_up_to_max_results	own	-	-
+lib::util::table::tests::remove_many_with_filter	own	-	-
+lib::util::table::tests::remove_many_with_filter_accept_all	own	-	-
+lib::util::table::tests::remove_many_with_filter_accept_none	own	-	-
+lib::util::table::tests::remove_many_with_filter_accept_none_2	own	-	-
+lib::util::table::tests::remove_many_with_nulling_clears_every_removed_cell	ported	TableTest#testRemoveManyWithNulling	-
+lib::util::table::tests::remove_many_with_wrapping	own	-	-
+lib::util::table::tests::remove_many_with_wrapping_2	own	-	-
+lib::util::table::tests::remove_only_advances_on_a_present_contiguous_element	own	-	-
+lib::util::table::tests::remove_returns_the_next_element_whatever_the_nullify_flag	ported	TableTest#testRemove2	-
+lib::util::table::tests::remove_with_a_gap	own	-	-
+lib::util::table::tests::resize	own	-	-
+lib::util::table::tests::resize_after_purge_reclaims_purged_rows_instead_of_growing_unbounded	own	-	-
+lib::util::table::tests::resize_with_purge	ported	TableTest#testResizeWithPurge	-
+lib::util::table::tests::resize_with_purge_and_get_of_non_existing_element	ported	TableTest#testResizeWithPurgeAndGetOfNonExistingElement	-
+lib::util::table::tests::resize_with_purge_keeps_purged_seqnos_gone_after_the_resize	ported	TableTest#testResizeWithPurge2	-
+lib::util::table::tests::seqno_overflow_across_zero	own	-	-
+lib::util::table::tests::seqno_overflow_near_i64_max	own	-	-
+lib::util::table::tests::stream	ported	TableTest#testStream	-
+lib::wire::address::tests::address_list_roundtrips_and_sizes_exactly	own	-	-
+lib::wire::address::tests::compare_to_is_total_over_every_address_kind	own	-	-
+lib::wire::address::tests::compare_to_orders_by_msb_then_lsb	own	-	-
+lib::wire::address::tests::empty_address_list_roundtrips	own	-	-
+lib::wire::address::tests::inet_address_hash_code_is_the_jdk_one	own	-	-
+lib::wire::address::tests::ip4_roundtrip	own	-	-
+lib::wire::address::tests::matches_upstream_vectors	own	-	-
+lib::wire::address::tests::random_uuid_is_a_uuid_and_differs_between_calls	own	-	-
+lib::wire::address::tests::uuid_body_roundtrip	own	-	-
+lib::wire::address::tests::write_read_address_roundtrip	own	-	-
+lib::wire::batch::tests::add_and_mode	own	-	-
+lib::wire::batch::tests::all_oob_mode	own	-	-
+lib::wire::batch::tests::any_match	adapted	MessageBatchTest#testAnyMatch	predicates on a flag instead of headers
+lib::wire::batch::tests::creation_and_is_empty	own	-	-
+lib::wire::batch::tests::matches_upstream_header_vector	own	-	-
+lib::wire::batch::tests::remove_if	adapted	MessageBatchTest#testRemoveWithFilter	the remove-all-matches half, on a message flag
+lib::wire::batch::tests::resize_shrinks_and_grows	own	-	-
+lib::wire::batch::tests::transfer	adapted	MessageBatchTest#testTransfer	into a non-empty batch; the source is not checked
+lib::wire::batch::tests::write_then_read_batch_roundtrip	own	-	-
+lib::wire::bits::tests::matches_upstream_vectors	own	-	-
+lib::wire::bits::tests::size_int_boundaries	own	-	-
+lib::wire::bits::tests::size_long_boundaries	own	-	-
+lib::wire::bits::tests::write_and_read_int	ported	BitsTest#testWriteAndReadInt	-
+lib::wire::bits::tests::write_and_read_long	ported	BitsTest#testWriteAndReadLong	-
+lib::wire::bits::tests::write_and_read_long_sequence	ported	BitsTest#testWriteAndReadLongSequence	-
+lib::wire::bits::tests::write_and_read_string	own	-	-
+lib::wire::header::tests::every_header_round_trips	own	-	-
+lib::wire::header::tests::foreign_headers_are_skipped_to_their_exact_extent	own	-	-
+lib::wire::header::tests::matches_upstream_vectors	own	-	-
+lib::wire::ids::tests::ids_match_the_5_2_28_jar	own	-	-
+lib::wire::message::tests::bytes_payload_offset_and_length	own	-	-
+lib::wire::message::tests::clear_flags	adapted	MessageTest#testClearFlags	without the repeated clear and set
+lib::wire::message::tests::clone_copies_everything	adapted	MessageTest#testCopy,MessageTest#testCopy2	Clone stands for copy(true, true)
+lib::wire::message::tests::flags	adapted	MessageTest#testFlags2	other flags, one set and check each
+lib::wire::message::tests::length_is_payload_only	own	-	-
+lib::wire::message::tests::matches_upstream_vectors	own	-	-
+lib::wire::message::tests::object_message_digest_and_mutable_digest_from_the_jar	own	-	-
+lib::wire::message::tests::object_message_none_roundtrips	own	-	-
+lib::wire::message::tests::object_message_seqno_list_roundtrips	own	-	-
+lib::wire::message::tests::size_matches_writeto_length	adapted	MessageTest#testSizeNullMessage,MessageTest#testSizeWithEmptyArray,MessageTest#testSizeMessageWithDest,MessageTest#testSizeMessageWithDestAndSrc,MessageTest#testSizeMessageWithDestAndSrcAndFlags,MessageTest#testSizeMessageWithBuffer,MessageTest#testSizeMessageWithDestAndSrcAndHeaders	one table of message shapes asserts that size() is the written length
+lib::wire::message::tests::transient_flag_not_marshalled	own	-	-
+lib::wire::stream::tests::bool_roundtrip	own	-	-
+lib::wire::stream::tests::byte_roundtrip	own	-	-
+lib::wire::stream::tests::char_roundtrip	own	-	-
+lib::wire::stream::tests::f32_f64_roundtrip	own	-	-
+lib::wire::stream::tests::i16_roundtrip	own	-	-
+lib::wire::stream::tests::i32_roundtrip	own	-	-
+lib::wire::stream::tests::i64_roundtrip	own	-	-
+lib::wire::stream::tests::underflow_panics	own	-	-
+lib::wire::version::tests::binary_compatibility_defaults	own	-	-
+lib::wire::version::tests::binary_compatibility_with_micro_check	ported	VersionTest#testBinaryCompatibilityWithVersionCheckMicro	-
+lib::wire::version::tests::binary_compatibility_without_version_check	ported	VersionTest#testBinaryCompatibilityWithoutVersionCheck	-
+lib::wire::version::tests::different_and_null_version	own	-	-
+lib::wire::version::tests::matches_upstream_vectors	own	-	-
+lib::wire::version::tests::same_version	own	-	-
+lib::wire::view::tests::contains_member_for_every_member_but_not_a_stranger	ported	ViewTest#testContainsMember	-
+lib::wire::view::tests::contains_members_ignores_order_and_requires_all	ported	ViewTest#testContainsMembers	-
+lib::wire::view::tests::coordinator_delta_view_payload_matches_the_jar	own	-	-
+lib::wire::view::tests::creator_is_the_creating_member	ported	ViewTest#testEqualsCreator	-
+lib::wire::view::tests::delta_view_matches_the_jar	own	-	-
+lib::wire::view::tests::delta_view_rebuilds_the_next_view	own	-	-
+lib::wire::view::tests::diff_2_reports_joiners_in_the_new_views_order	ported	ViewTest#testDiff2	-
+lib::wire::view::tests::diff_3_reports_leavers_in_the_old_views_order	ported	ViewTest#testDiff3	-
+lib::wire::view::tests::diff_4_joiners_and_leavers_at_once	ported	ViewTest#testDiff4	-
+lib::wire::view::tests::diff_from_nothing_is_everyone_joining	ported	ViewTest#testDiff	-
+lib::wire::view::tests::diff_of_identical_views_is_empty	ported	ViewTest#testDiffSameView	-
+lib::wire::view::tests::digest_roundtrips_with_and_without_addresses	own	-	-
+lib::wire::view::tests::digest_zero_and_one	own	-	-
+lib::wire::view::tests::equality_compares_view_id_and_members	ported	ViewTest#testEquals,ViewTest#testEquals2	-
+lib::wire::view::tests::iterating_a_view_yields_its_members_in_order	ported	ViewTest#testIterator	-
+lib::wire::view::tests::join_rsp_roundtrips	own	-	-
+lib::wire::view::tests::left_members_are_the_old_members_missing_from_the_new_view	ported	ViewTest#testLeftMembers,ViewTest#testLeftMembers2	-
+lib::wire::view::tests::malformed_view_payloads_are_errors_not_panics	own	-	-
+lib::wire::view::tests::marshal_view_digest_roundtrips	own	-	-
+lib::wire::view::tests::matches_upstream_vectors	own	-	-
+lib::wire::view::tests::merge_view_matches_the_jar	own	-	-
+lib::wire::view::tests::new_members_are_the_new_views_members_missing_from_the_old_one	ported	ViewTest#testNewMembers,ViewTest#testNewMembers2	-
+lib::wire::view::tests::same_members_ignores_order_and_view_id	ported	ViewTest#testSameMembers	-
+lib::wire::view::tests::same_members_ordered_requires_the_same_order	ported	ViewTest#testSameMembersOrdered	-
+lib::wire::view::tests::same_views_compares_the_view_ids_only	ported	ViewTest#testSameViews	-
+lib::wire::view::tests::view_helpers	own	-	-
+lib::wire::view::tests::view_roundtrips	own	-	-
+malformed_input_test::an_unknown_header_magic_is_an_error	own	-	-
+malformed_input_test::huge_counts_are_errors_not_allocations	own	-	-
+malformed_input_test::no_reader_panics_on_truncated_or_mutated_vectors	own	-	-
+malformed_input_test::the_recorded_frames_still_decode	own	-	-
+merge_test4::jgrp_1876	ported	MergeTest4#testJGRP_1876	-
+merge_test4::jgrp_1876_dan	ported	MergeTest4#testJGRP_1876_Dan	-
+merge_test4::jgrp_1876_dan_2	ported	MergeTest4#testJGRP_1876_Dan2	-
+merge_test4::merge_with_asymmetric_views_coord_isolated	ported	MergeTest4#testMergeWithAsymetricViewsCoordIsolated	-
+merge_test4::merge_with_incomplete_infos	ported	MergeTest4#testMergeWithIncompleteInfos	-
+merge_test4::multiple_splits	ported	MergeTest4#testMultipleSplits	-
+merge_test4::multiple_views_by_same_members	ported	MergeTest4#testMultipleViewsBySameMembers	-
+merge_test4::split_in_the_middle	ported	MergeTest4#testSplitInTheMiddle	-
+merge_test4::split_in_the_middle_2	ported	MergeTest4#testSplitInTheMiddle2	-
+merge_test4::views_by_same_coord	ported	MergeTest4#testViewsBySameCoord	-
+mixed_cluster_frames::every_captured_frame_round_trips_through_the_message_codec	own	-	-
+mixed_cluster_frames::the_captured_handshakes_are_cookie_version_and_the_senders_address	own	-	-
+oob_test::non_blocking_multicast_oob_message	adapted	OOBTest#testNonBlockingMulticastOOBMessage	SHARED_LOOPBACK instead of udp.xml
+oob_test::non_blocking_unicast_oob_message	adapted	OOBTest#testNonBlockingUnicastOOBMessage	SHARED_LOOPBACK instead of udp.xml
+oob_test::oob_message_loss	adapted	OOBTest#testOOBMessageLoss	SHARED_LOOPBACK instead of udp.xml
+oob_test::oob_unicast_message_loss	adapted	OOBTest#testOOBUnicastMessageLoss	SHARED_LOOPBACK instead of udp.xml
+oob_test::random_regular_and_oob_multicasts	adapted	OOBTest#testRandomRegularAndOOBMulticasts	SHARED_LOOPBACK instead of udp.xml
+oob_test::regular_and_oob_multicasts	adapted	OOBTest#testRegularAndOOBMulticasts	SHARED_LOOPBACK instead of udp.xml
+oob_test::regular_and_oob_unicasts	adapted	OOBTest#testRegularAndOOBUnicasts	SHARED_LOOPBACK instead of udp.xml
+oob_test::regular_and_oob_unicasts2	adapted	OOBTest#testRegularAndOOBUnicasts2	SHARED_LOOPBACK instead of udp.xml
+oob_test::unicast_oob_test_out_of_band_messages	adapted	UNICAST_OOB_Test#testOutOfBandMessages	DISCARD drops the original once where upstream's DISCARD_PAYLOAD drops it twice
+oob_test::unicast_oob_test_regular_messages	adapted	UNICAST_OOB_Test#testRegularMessages	DISCARD drops the original once where upstream's DISCARD_PAYLOAD drops it twice
+overlapping_unicast_merge_test::with_all_views_in_sync	adapted	OverlappingUnicastMergeTest#testWithAllViewsInSync	SHARED_LOOPBACK; the injected view also replaces the GMS view
+overlapping_unicast_merge_test::with_everyone_having_a_singleton_view	adapted	OverlappingUnicastMergeTest#testWithEveryoneHavingASingletonView	SHARED_LOOPBACK; the injected view also replaces the GMS view
+overlapping_unicast_merge_test::with_view_a	adapted	OverlappingUnicastMergeTest#testWithViewA	SHARED_LOOPBACK; the injected view also replaces the GMS view
+overlapping_unicast_merge_test::with_view_bc	adapted	OverlappingUnicastMergeTest#testWithViewBC	SHARED_LOOPBACK; the injected view also replaces the GMS view
+overlapping_unicast_merge_test::with_view_c	adapted	OverlappingUnicastMergeTest#testWithViewC	SHARED_LOOPBACK; the injected view also replaces the GMS view
+reliability_test::channel_keeps_working_across_several_stable_gossip_rounds	own	-	-
+reliability_test::multicast_delivery_survives_reordering_and_loss	own	-	-
+reliability_test::unicast_delivery_survives_reordering_and_loss	own	-	-
+server_unit_test::test_connection_count_on_stop	adapted	ServerUnitTest#testConnectionCountOnStop	the TcpServer half only; there is no NioServer
+server_unit_test::test_reuse_of_connection	adapted	ServerUnitTest#testReuseOfConnection	the TcpServer half only; there is no NioServer
+server_unit_test::test_send_empty_data	adapted	ServerUnitTest#testSendEmptyData	the TcpServer half only; there is no NioServer
+server_unit_test::test_send_to_all	adapted	ServerUnitTest#testSendToAll	the TcpServer half only; there is no NioServer
+server_unit_test::test_send_to_other	adapted	ServerUnitTest#testSendToOther	the TcpServer half only; there is no NioServer
+server_unit_test::test_send_to_other_get_response	adapted	ServerUnitTest#testSendToOtherGetResponse	the TcpServer half only; there is no NioServer
+server_unit_test::test_send_to_self	adapted	ServerUnitTest#testSendToSelf	the TcpServer half only; there is no NioServer
+server_unit_test::test_setup	adapted	ServerUnitTest#testSetup	the TcpServer half only; there is no NioServer
+shared_loopback_test::a_message_larger_than_frag_size_is_fragmented_and_reassembled_on_shared_loopback	own	-	-
+shared_loopback_test::a_participant_leaving_gracefully_shrinks_the_coordinators_view	own	-	-
+shared_loopback_test::different_cluster_names_are_fully_isolated	own	-	-
+shared_loopback_test::disconnect_frees_the_cluster_name_for_reuse	own	-	-
+shared_loopback_test::explicit_gms_element_is_honoured_on_shared_loopback	own	-	-
+shared_loopback_test::joiner_receives_the_coordinators_next_multicast_without_waiting_for_history	own	-	-
+shared_loopback_test::mfc_credit_is_charged_on_multicast_send_on_shared_loopback	own	-	-
+shared_loopback_test::multicast_send_reaches_every_other_member_and_loops_back_locally	own	-	-
+shared_loopback_test::self_unicast_messages_are_delivered_in_fifo_order	own	-	-
+shared_loopback_test::single_node_becomes_a_singleton_coordinator	own	-	-
+shared_loopback_test::stable_with_dont_loopback_purges_via_max_bytes_alone	adapted	STABLE_Test#testStableWithDontLoopback	SHARED_LOOPBACK stack of this crate
+shared_loopback_test::the_real_jgroups_loopback_xml_resource_parses_and_boots	own	-	-
+shared_loopback_test::three_and_five_way_simultaneous_joins_converge_reliably	own	-	-
+shared_loopback_test::two_nodes_form_a_view_and_exchange_a_message	adapted	JoinTest#testJoinsOnTwoChannels	SHARED_LOOPBACK, two channels and one message
+shared_loopback_test::two_peerless_nodes_racing_to_connect_converge_on_one_coordinator	own	-	-
+shared_loopback_test::ufc_credit_is_charged_on_send_on_shared_loopback	own	-	-
+shared_loopback_test::ufc_credit_is_replenished_after_crossing_the_threshold_on_shared_loopback	own	-	-
+shared_loopback_test::ufc_mfc_frag2_are_wired_on_shared_loopback_when_named_in_the_xml	own	-	-
+shared_loopback_test::unicast_unit_messages_to_everybody_else_keep_per_sender_fifo_order	adapted	UnicastUnitTest#testMessagesToEverybodyElse	SHARED_LOOPBACK stack
+shared_loopback_test::unicast_unit_messages_to_other	adapted	UnicastUnitTest#testMessagesToOther	SHARED_LOOPBACK stack
+shared_loopback_test::unicast_unit_messages_to_self	adapted	UnicastUnitTest#testMessagesToSelf	SHARED_LOOPBACK stack
+shared_loopback_test::unicast_unit_messages_to_self2	adapted	UnicastUnitTest#testMessagesToSelf2	SHARED_LOOPBACK stack
+stack_config_test::a_rejected_tcp_stack_binds_nothing	own	-	-
+stack_config_test::an_unsupported_protocol_fails_startup_on_both_transports	own	-	-
+stack_config_test::duplicate_gms_fails_as_jgroups_fails	own	-	-
+stack_config_test::explicit_full_canonical_chain_delivers_unicast	own	-	-
+stack_config_test::explicit_gms_alone_gets_the_defaulted_layers_below_it	own	-	-
+stack_config_test::explicit_stable_alone_gets_the_defaulted_layers_around_it	own	-	-
+stack_config_test::gms_below_nakack2_fails_as_jgroups_fails	own	-	-
+stack_config_test::stable_below_nakack2_fails_as_jgroups_fails	own	-	-
+tcp_server_test::test_close_on_blocked_send	adapted	TcpServerTest#testCloseOnBlockedSend	asserts that stop() returns while a send is stuck; the blocked writer thread upstream guards against does not exist
+up_handler_test::a_spliced_protocol_above_the_reliable_layer_sees_both_direct_and_drain_ready_redriven_messages	own	-	-
+up_handler_test::once_an_up_handler_is_installed_receive_never_sees_anything_more	own	-	-
