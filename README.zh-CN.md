@@ -21,7 +21,7 @@
 JGroups 并未全部移植：范围是本 crate 所针对的协议栈中的协议和配置，在此范围内，任何与 JGroups 行为不一致之处都是缺陷。
 
 - **传输**：`TCP`，以及用于测试的进程内传输 `SHARED_LOOPBACK`。
-- **发现（discovery）**：`TCPPING`、`DNS_PING`。
+- **发现（discovery）**：`TCPPING`、`DNS_PING`、`FILE_PING`，以及由应用程序提供表访问的 `JDBC_PING2`。
 - **成员管理与故障检测**：`GMS`、`MERGE3`、`FD_ALL3`、`VERIFY_SUSPECT2`。
 - **可靠投递、流量控制、分片**：`NAKACK2`、`UNICAST3`、`STABLE`、`UFC`、`MFC`、`FRAG2`。
 - **配置**：JGroups 协议栈 XML，并按 JGroups 的方式进行 `${VAR:default}` 替换。
