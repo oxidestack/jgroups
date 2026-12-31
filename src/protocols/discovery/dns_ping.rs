@@ -259,21 +259,17 @@ impl DnsPing {
             PROT_ID_DNS_PING,
         )
         .await;
-        match event {
-            DiscoveryEvent::Response(pd) => {
-                if let Some(sender) = &pd.sender {
-                    self.tcp.remember_physical(sender.clone(), sender_physical).await;
-                }
-                if let Some(tx) = &*self.response_tx.lock().await {
-                    let _ = tx.send(pd);
-                }
-            }
-            DiscoveryEvent::RequestAnswered(Some(pd)) | DiscoveryEvent::RequestIgnored(Some(pd)) => {
-                if let Some(sender) = &pd.sender {
-                    self.tcp.remember_physical(sender.clone(), sender_physical).await;
-                }
-            }
-            DiscoveryEvent::RequestAnswered(None) | DiscoveryEvent::RequestIgnored(None) | DiscoveryEvent::ClusterMismatch | DiscoveryEvent::Malformed => {}
+        // `Discovery.handle` adds a requester to the running discovery as it does a response (`addResponse(data, false)`),
+        // whether or not it answers: nodes that start together learn of each other from the requests alone
+        let data = match event {
+            DiscoveryEvent::Response(data) | DiscoveryEvent::RequestAnswered(Some(data)) | DiscoveryEvent::RequestIgnored(Some(data)) => data,
+            DiscoveryEvent::RequestAnswered(None) | DiscoveryEvent::RequestIgnored(None) | DiscoveryEvent::ClusterMismatch | DiscoveryEvent::Malformed => return,
+        };
+        if let Some(sender) = &data.sender {
+            self.tcp.remember_physical(sender.clone(), sender_physical).await;
+        }
+        if let Some(tx) = &*self.response_tx.lock().await {
+            let _ = tx.send(data);
         }
     }
 }
