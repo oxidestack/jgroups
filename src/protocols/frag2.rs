@@ -267,6 +267,32 @@ mod tests {
         Address::uuid(n, n)
     }
 
+    // MessageTest#testComputeFragOffsets{,WithOffsets,2,3,4}: (start, length) of each fragment.
+    #[test]
+    fn compute_frag_offsets_of_a_whole_buffer() {
+        assert_eq!(compute_frag_offsets(0, 10, 4), [(0, 4), (4, 4), (8, 2)]);
+    }
+
+    #[test]
+    fn compute_frag_offsets_from_an_offset() {
+        assert_eq!(compute_frag_offsets(3, 10, 4), [(3, 4), (7, 4), (11, 2)]);
+    }
+
+    #[test]
+    fn compute_frag_offsets_of_a_buffer_of_the_fragment_size() {
+        assert_eq!(compute_frag_offsets(0, 10, 10), [(0, 10)]);
+    }
+
+    #[test]
+    fn compute_frag_offsets_of_a_buffer_under_the_fragment_size() {
+        assert_eq!(compute_frag_offsets(0, 10, 100), [(0, 10)]);
+    }
+
+    #[test]
+    fn compute_frag_offsets_of_two_equal_fragments() {
+        assert_eq!(compute_frag_offsets(0, 10, 5), [(0, 5), (5, 5)]);
+    }
+
     #[test]
     fn config_default_matches_upstream() {
         assert_eq!(Frag2Config::default().frag_size, 60_000);
