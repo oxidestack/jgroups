@@ -4,14 +4,13 @@
 //! straight out of `SHARED_LOOPBACK`'s own routing table (`Event.GET_PING_DATA`, answered
 //! synchronously — there is no discovery round to wait out, matching upstream's doc comment
 //! "doesn't send discovery requests and responses, but fetches discovery information directly from
-//! SHARED_LOOPBACK"). So this type is never an `stack::AsyncProtocol` chain member (nothing would
-//! ever call its `up_message`) — it only exists as the `Arc<dyn Discovery>` handle
-//! `protocols::gms::protocol::Gms` holds, built directly by `stack::build_stack`.
+//! SHARED_LOOPBACK"). It has its place in the stack, so that a protocol can be put next to it, but no message ever
+//! visits it; what `protocols::gms::protocol::Gms` uses is its `Discovery`.
 
 use std::time::Duration;
 
 use crate::protocols::discovery::{Discovery, Responses};
-use crate::stack::BoxFuture;
+use crate::stack::{BoxFuture, Protocol};
 
 use super::transport::discovery_responses_for;
 
@@ -32,6 +31,8 @@ impl Default for SharedLoopbackDiscovery {
         SharedLoopbackDiscovery::new()
     }
 }
+
+impl Protocol for SharedLoopbackDiscovery {}
 
 impl Discovery for SharedLoopbackDiscovery {
     /// `SHARED_LOOPBACK_PING.findMembers` (`:30-36`): every member currently registered under

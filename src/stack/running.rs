@@ -1,0 +1,656 @@
+//! [`RunningStack`]: the protocols of a channel in their order, and the passes messages and events make through them
+//! (`upstream/src/org/jgroups/stack/ProtocolStack.java`).
+//!
+//! JGroups links each protocol to its neighbours and a protocol calls the next one. Here the stack makes the pass and a
+//! protocol answers whether the message goes on, so that the receive task alone moves messages up, in order. The
+//! protocols are a snapshot a pass takes once: nothing is locked while a protocol runs, and one that calls back into
+//! the stack cannot deadlock with a change of the stack.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, RwLock, Weak};
+
+use tokio::sync::mpsc;
+
+use super::protocol_stack::{cannot_insert_below_transport, not_found, Position};
+use super::registry::{self, ProtocolClass};
+use super::{BoxFuture, BuildError, Event, Protocol};
+use crate::conf::ProtocolConfig;
+use crate::protocols::gms::MembershipListener;
+use crate::transport::tcp::server::Received;
+use crate::transport::Transport;
+use crate::wire::address::Address;
+use crate::wire::batch::{MessageBatch, Mode};
+use crate::wire::message::{Message, FLAG_OOB};
+use crate::wire::view::View;
+
+pub(super) struct Entry {
+    /// Tells the entries of one stack apart, whatever their names; see [`ProtocolContext`].
+    key: u64,
+    name: Box<str>,
+    /// Not one of the ported protocols: it gets batches and events.
+    application: bool,
+    fans_out: bool,
+    /// Has nothing to do with messages (`SHARED_LOOPBACK_PING`): the passes skip it.
+    silent: bool,
+    protocol: Arc<dyn Protocol>,
+}
+
+impl Entry {
+    pub(super) fn new(key: u64, name: &str, application: bool, protocol: Arc<dyn Protocol>) -> Entry {
+        let silent = !application && name == "SHARED_LOOPBACK_PING";
+        Entry { key, name: name.into(), application, fans_out: protocol.fans_out(), silent, protocol }
+    }
+}
+
+/// The protocols above the transport, bottom first: a stack configuration's own order.
+type Chain = Vec<Arc<Entry>>;
+
+/// A channel's stack: its protocols, and the transport below them.
+pub struct RunningStack {
+    chain: RwLock<Arc<Chain>>,
+    transport_name: &'static str,
+    transport: Arc<dyn Transport>,
+    local_address: Address,
+    is_coord: Arc<AtomicBool>,
+    /// Whether the chain has a protocol of the application's. Read by every message a ported protocol sends of its own
+    /// accord, which without one goes straight to the transport.
+    open: Arc<AtomicBool>,
+    started: AtomicBool,
+    next_key: AtomicU64,
+    /// Messages a protocol passes up of its own accord, for the receive task.
+    raised: mpsc::UnboundedSender<Raised>,
+}
+
+/// A message to pass up from the protocol with this key.
+type Raised = (u64, Message);
+
+/// What the receive task needs besides the stack.
+pub(crate) struct Incoming {
+    pub(crate) frames: mpsc::UnboundedReceiver<Received>,
+    raised: mpsc::UnboundedReceiver<Raised>,
+}
+
+impl RunningStack {
+    pub(super) fn new(
+        transport_name: &'static str, transport: Arc<dyn Transport>, frames: mpsc::UnboundedReceiver<Received>, local_address: Address,
+        is_coord: Arc<AtomicBool>, first_free_key: u64,
+    ) -> (Arc<RunningStack>, Incoming) {
+        let (raised, raised_rx) = mpsc::unbounded_channel();
+        let stack = RunningStack {
+            chain: RwLock::default(),
+            transport_name,
+            transport,
+            local_address,
+            is_coord,
+            open: Arc::default(),
+            started: AtomicBool::new(false),
+            next_key: AtomicU64::new(first_free_key),
+            raised,
+        };
+        (Arc::new(stack), Incoming { frames, raised: raised_rx })
+    }
+
+    pub(super) fn set_chain(&self, chain: Chain) {
+        let mut current = self.chain.write().unwrap_or_else(|e| e.into_inner());
+        self.open.store(chain.iter().any(|e| e.application), Ordering::Release);
+        *current = Arc::new(chain);
+    }
+
+    fn chain(&self) -> Arc<Chain> {
+        self.chain.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(super) fn context(self: &Arc<Self>, key: u64, id: i16) -> ProtocolContext {
+        let transport = self.transport_below(key);
+        ProtocolContext { stack: Arc::downgrade(self), key, id, local_address: self.local_address.clone(), transport, is_coord: self.is_coord.clone() }
+    }
+
+    /// The transport for the protocol with this key: what the protocol sends to it passes the application's protocols
+    /// in between, as the messages the stack sends down do.
+    pub(super) fn transport_below(self: &Arc<Self>, key: u64) -> Arc<dyn Transport> {
+        Arc::new(TransportBelow { stack: Arc::downgrade(self), key, open: self.open.clone(), transport: self.transport.clone() })
+    }
+
+    // ------------------------------- what the stack is made of -------------------------------
+
+    /// The transport's name and the protocols' above it, bottom first.
+    pub fn protocol_names(&self) -> Vec<String> {
+        std::iter::once(self.transport_name.to_string()).chain(self.chain().iter().map(|e| e.name.to_string())).collect()
+    }
+
+    /// `ProtocolStack.findProtocol(Class)`: the topmost protocol of type `P`. A subclass is found as itself, not as the
+    /// protocol it extends.
+    pub fn find<P: Protocol>(&self) -> Option<Arc<P>> {
+        self.chain().iter().rev().find_map(|e| {
+            let any: Arc<dyn std::any::Any + Send + Sync> = e.protocol.clone();
+            any.downcast().ok()
+        })
+    }
+
+    /// `ProtocolStack.insertProtocol(protocol, position, neighbor)` on a running stack. JGroups leaves starting the
+    /// protocol to the caller; here it is started when the stack is.
+    pub async fn insert(self: &Arc<Self>, class: ProtocolClass, position: Position, neighbor: &str) -> Result<(), BuildError> {
+        let entry = self.create(&class)?;
+        self.edit(|chain| {
+            let at = if neighbor == self.transport_name {
+                if position == Position::Below {
+                    return Err(cannot_insert_below_transport(&entry.name));
+                }
+                0
+            } else {
+                let at = chain.iter().rposition(|e| &*e.name == neighbor).ok_or_else(|| self.not_found(chain, neighbor))?;
+                at + usize::from(position == Position::Above)
+            };
+            chain.insert(at, entry.clone());
+            Ok(())
+        })?;
+        self.start_late(&entry).await
+    }
+
+    /// `ProtocolStack.removeProtocol(name)`: takes one of the application's protocols out and stops it; `false` if the
+    /// stack has no protocol of this name. The ported protocols are wired to each other and stay: leave one out of the
+    /// [`ProtocolStack`](super::ProtocolStack) the channel is built from instead.
+    pub async fn remove(&self, name: &str) -> Result<bool, BuildError> {
+        let removed = self.edit(|chain| match chain.iter().rposition(|e| &*e.name == name) {
+            Some(at) if chain[at].application => Ok(Some(chain.remove(at))),
+            Some(_) => Err(is_wired(name)),
+            None => Ok(None),
+        })?;
+        if let Some(entry) = &removed {
+            entry.protocol.stop().await;
+        }
+        Ok(removed.is_some())
+    }
+
+    /// `ProtocolStack.replaceProtocol(existing, protocol)`: puts a protocol in the place of one of the application's
+    /// and stops the latter.
+    pub async fn replace(self: &Arc<Self>, name: &str, class: ProtocolClass) -> Result<(), BuildError> {
+        let entry = self.create(&class)?;
+        let old = self.edit(|chain| match chain.iter().rposition(|e| &*e.name == name) {
+            Some(at) if chain[at].application => Ok(std::mem::replace(&mut chain[at], entry.clone())),
+            Some(_) => Err(is_wired(name)),
+            None => Err(self.not_found(chain, name)),
+        })?;
+        old.protocol.stop().await;
+        self.start_late(&entry).await
+    }
+
+    fn create(self: &Arc<Self>, class: &ProtocolClass) -> Result<Arc<Entry>, BuildError> {
+        let key = self.next_key.fetch_add(1, Ordering::Relaxed);
+        let config = ProtocolConfig::new(class.name());
+        let context = self.context(key, registry::protocol_id(class.name()));
+        let created = class.create(&config, &context)?;
+        Ok(Arc::new(Entry::new(key, registry::short_name(class.name()), true, created.protocol)))
+    }
+
+    fn edit<T>(&self, change: impl FnOnce(&mut Chain) -> Result<T, BuildError>) -> Result<T, BuildError> {
+        let mut current = self.chain.write().unwrap_or_else(|e| e.into_inner());
+        let mut chain = Chain::clone(&current);
+        let result = change(&mut chain)?;
+        self.open.store(chain.iter().any(|e| e.application), Ordering::Release);
+        *current = Arc::new(chain);
+        Ok(result)
+    }
+
+    fn not_found(&self, chain: &Chain, name: &str) -> BuildError {
+        not_found(name, std::iter::once(self.transport_name).chain(chain.iter().map(|e| &*e.name)))
+    }
+
+    async fn start_late(&self, entry: &Entry) -> Result<(), BuildError> {
+        if self.started.load(Ordering::SeqCst) { entry.protocol.start().await } else { Ok(()) }
+    }
+
+    // ------------------------------- life cycle and events -------------------------------
+
+    /// `ProtocolStack.startStack()`, then `Event.CONNECT`. A protocol that cannot start stops the ones below it.
+    pub(crate) async fn start(&self, cluster_name: &str) -> Result<(), BuildError> {
+        let chain = self.chain();
+        for (i, e) in chain.iter().enumerate().filter(|(_, e)| e.application) {
+            if let Err(error) = e.protocol.start().await {
+                for started in chain[..i].iter().rev().filter(|e| e.application) {
+                    started.protocol.stop().await;
+                }
+                return Err(error);
+            }
+        }
+        self.started.store(true, Ordering::SeqCst);
+        tell(chain.iter().rev(), &Event::Connect(cluster_name.to_string())).await;
+        Ok(())
+    }
+
+    /// `Event.DISCONNECT` for the protocols above `GMS`, before the member leaves.
+    pub(crate) async fn before_leave(&self) {
+        if !self.started.load(Ordering::SeqCst) {
+            return;
+        }
+        let chain = self.chain();
+        tell(chain[gms(&chain)..].iter().rev(), &Event::Disconnect).await;
+    }
+
+    /// `Event.DISCONNECT` for the protocols below `GMS`, then `ProtocolStack.stopStack()`.
+    pub(crate) async fn stop(&self) {
+        let chain = self.chain();
+        if self.started.swap(false, Ordering::SeqCst) {
+            tell(chain[..gms(&chain)].iter().rev(), &Event::Disconnect).await;
+            stop_all(&chain).await;
+        }
+    }
+
+    /// Ends what the application's protocols run, without a word of the channel leaving.
+    pub(crate) async fn kill(&self) {
+        if self.started.swap(false, Ordering::SeqCst) {
+            stop_all(&self.chain()).await;
+        }
+    }
+
+    // ------------------------------- messages -------------------------------
+
+    /// The receive task: decodes each frame, takes its messages up the stack and hands `deliver` those that come out at
+    /// the top.
+    pub(crate) async fn run(self: Arc<Self>, mut incoming: Incoming, deliver: impl Fn(Message)) {
+        loop {
+            let (from, messages) = tokio::select! {
+                biased;
+                Some((key, msg)) = incoming.raised.recv() => {
+                    let chain = self.chain();
+                    let Some(at) = chain.iter().position(|e| e.key == key) else { continue };
+                    let sender = msg.src.clone().unwrap_or_else(|| self.local_address.clone());
+                    (at + 1, vec![(sender, msg)])
+                }
+                // one frame can carry several messages (JGroups' bundler sends `LIST` frames)
+                frame = incoming.frames.recv() => match frame {
+                    Some((sender, bytes)) => (0, self.transport.decode_received_all(sender, &bytes)),
+                    None => return,
+                },
+            };
+            for (_, msg) in up(&self.chain(), from, messages).await {
+                deliver(msg);
+            }
+        }
+    }
+
+    /// Takes a message of the application's down the whole stack and sends what comes out.
+    pub(crate) async fn send(&self, msg: Message) -> std::io::Result<()> {
+        let chain = self.chain();
+        self.send_below(&chain, chain.len(), msg).await
+    }
+
+    async fn physical(&self, dest: Address) -> Option<Address> {
+        // discovery addresses a peer it knows no member of yet
+        if let Address::IpAddress { .. } = dest { Some(dest) } else { self.transport.physical_for(&dest).await }
+    }
+
+    async fn send_below(&self, chain: &Chain, below: usize, msg: Message) -> std::io::Result<()> {
+        // every fragment `FRAG2` makes keeps the destination
+        let dest = msg.dest.clone();
+        let messages = down(chain[..below].iter().rev(), msg).await;
+        let Some(dest) = dest else {
+            for msg in &messages {
+                self.transport.send_wire(None, msg).await?;
+            }
+            return Ok(());
+        };
+        if !messages.is_empty()
+            && let Some(physical) = self.physical(dest).await
+        {
+            for msg in &messages {
+                self.transport.send_wire(Some(&physical), msg).await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The index of the first protocol above `GMS`.
+fn gms(chain: &Chain) -> usize {
+    chain.iter().position(|e| &*e.name == "GMS").map_or(chain.len(), |i| i + 1)
+}
+
+fn is_wired(name: &str) -> BuildError {
+    BuildError(format!("{name} is wired into the running stack; change the ProtocolStack the channel is built from"))
+}
+
+async fn stop_all(chain: &Chain) {
+    for e in chain.iter().rev().filter(|e| e.application) {
+        e.protocol.stop().await;
+    }
+}
+
+/// Tells the application's protocols, in this order. The ported ones learn of these events from the channel and `GMS`.
+async fn tell<'a>(entries: impl Iterator<Item = &'a Arc<Entry>>, event: &Event) {
+    for e in entries.filter(|e| e.application) {
+        e.protocol.event(event).await;
+    }
+}
+
+/// Takes the messages of one frame up from `chain[from]`. At every protocol the messages it lets through go on, and
+/// after them the ones it had been holding back ([`Protocol::drain_ready`]).
+async fn up(chain: &Chain, from: usize, mut messages: Vec<(Address, Message)>) -> Vec<(Address, Message)> {
+    let mut next = Vec::new();
+    for e in chain[from..].iter().filter(|e| !e.silent) {
+        if messages.len() == 1 {
+            // most frames carry one message: it stays where it is
+            if let Some((sender, msg)) = messages.pop() {
+                messages.extend(e.protocol.up_message(sender, msg).await);
+            }
+        } else if !messages.is_empty() {
+            if e.application {
+                for (sender, batch) in batches(messages.drain(..)) {
+                    let left = e.protocol.up_batch(sender.clone(), batch).await;
+                    next.extend(left.into_messages().map(|m| (sender.clone(), m)));
+                }
+            } else {
+                for (sender, msg) in messages.drain(..) {
+                    next.extend(e.protocol.up_message(sender, msg).await);
+                }
+            }
+            std::mem::swap(&mut messages, &mut next);
+        }
+        messages.extend(e.protocol.drain_ready().await);
+    }
+    messages
+}
+
+/// Groups the messages of a frame as `TP` does: a batch has one sender, one destination and either OOB or regular
+/// messages.
+fn batches(messages: impl Iterator<Item = (Address, Message)>) -> Vec<(Address, MessageBatch)> {
+    let mut out: Vec<(Address, MessageBatch, bool)> = Vec::new();
+    for (sender, msg) in messages {
+        let oob = msg.is_flag_set(FLAG_OOB);
+        match out.last_mut() {
+            Some((s, b, o)) if *s == sender && *o == oob && b.dest == msg.dest && b.sender == msg.src => b.add(msg),
+            _ => {
+                let mut b = MessageBatch::new();
+                (b.dest, b.sender, b.multicast) = (msg.dest.clone(), msg.src.clone(), msg.dest.is_none());
+                b.mode = if oob { Mode::Oob } else { Mode::Reg };
+                b.add(msg);
+                out.push((sender, b, oob));
+            }
+        }
+    }
+    out.into_iter().map(|(s, b, _)| (s, b)).collect()
+}
+
+/// Takes a message down through `entries`, given top first; what comes out goes to the transport.
+async fn down<'a>(entries: impl Iterator<Item = &'a Arc<Entry>>, msg: Message) -> Vec<Message> {
+    let mut messages = vec![msg];
+    for e in entries.filter(|e| !e.silent) {
+        if e.fans_out {
+            let mut next = Vec::with_capacity(messages.len());
+            for msg in messages {
+                next.extend(e.protocol.down_fanout(msg).await);
+            }
+            messages = next;
+        } else if messages.len() == 1 {
+            // unless something fragments it there is one message: it stays where it is
+            if let Some(msg) = messages.pop() {
+                messages.extend(e.protocol.down_message(msg).await);
+            }
+        } else {
+            let mut next = Vec::with_capacity(messages.len());
+            for msg in messages {
+                next.extend(e.protocol.down_message(msg).await);
+            }
+            messages = next;
+        }
+        if messages.is_empty() {
+            break;
+        }
+    }
+    messages
+}
+
+/// `Event.VIEW_CHANGE` for the application's protocols: `GMS` sends it down, then up (`GMS.installView`).
+pub(super) struct ViewEvents(pub(super) Weak<RunningStack>);
+
+impl MembershipListener for ViewEvents {
+    fn view_accepted<'a>(&'a self, view: &'a View, subgroups: Option<&'a [View]>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let Some(stack) = self.0.upgrade() else { return };
+            let chain = stack.chain();
+            if !chain.iter().any(|e| e.application) {
+                return;
+            }
+            let event = Event::ViewChange { view: view.clone(), subgroups: subgroups.map(<[View]>::to_vec) };
+            let (below, above) = chain.split_at(gms(&chain));
+            tell(below.iter().rev(), &event).await;
+            tell(above.iter(), &event).await;
+        })
+    }
+}
+
+/// See [`RunningStack::transport_below`].
+struct TransportBelow {
+    stack: Weak<RunningStack>,
+    key: u64,
+    open: Arc<AtomicBool>,
+    transport: Arc<dyn Transport>,
+}
+
+impl TransportBelow {
+    /// `None` when no protocol of the application's is below.
+    fn chain_below(&self) -> Option<(Arc<Chain>, usize)> {
+        if !self.open.load(Ordering::Acquire) {
+            return None;
+        }
+        let chain = self.stack.upgrade()?.chain();
+        let at = chain.iter().position(|e| e.key == self.key)?;
+        chain[..at].iter().any(|e| e.application).then_some((chain, at))
+    }
+}
+
+impl Transport for TransportBelow {
+    fn local_address(&self) -> &Address {
+        self.transport.local_address()
+    }
+    fn connect(&self, cluster_name: &str) {
+        self.transport.connect(cluster_name)
+    }
+    fn remember_physical<'a>(&'a self, logical: Address, physical: Address) -> BoxFuture<'a, ()> {
+        self.transport.remember_physical(logical, physical)
+    }
+    fn physical_for<'a>(&'a self, logical: &'a Address) -> BoxFuture<'a, Option<Address>> {
+        self.transport.physical_for(logical)
+    }
+    fn send_wire<'a>(&'a self, physical_dest: Option<&'a Address>, msg: &'a Message) -> BoxFuture<'a, std::io::Result<()>> {
+        let Some((chain, at)) = self.chain_below() else { return self.transport.send_wire(physical_dest, msg) };
+        Box::pin(async move {
+            for msg in down(chain[..at].iter().rev().filter(|e| e.application), msg.clone()).await {
+                self.transport.send_wire(physical_dest, &msg).await?;
+            }
+            Ok(())
+        })
+    }
+    fn decode_received(&self, sender: Address, bytes: &[u8]) -> Option<(Address, Message)> {
+        self.transport.decode_received(sender, bytes)
+    }
+    fn decode_received_all(&self, sender: Address, bytes: &[u8]) -> Vec<(Address, Message)> {
+        self.transport.decode_received_all(sender, bytes)
+    }
+    fn stop<'a>(&'a self) -> BoxFuture<'a, ()> {
+        self.transport.stop()
+    }
+}
+
+/// A protocol's place in a stack: what it sends to its neighbours through, `down_prot` and `up_prot` in JGroups, and
+/// what the stack knows. Given to the function that creates the protocol ([`ProtocolClass::new`]); keep a clone to send
+/// messages of its own.
+#[derive(Clone)]
+pub struct ProtocolContext {
+    stack: Weak<RunningStack>,
+    key: u64,
+    id: i16,
+    local_address: Address,
+    transport: Arc<dyn Transport>,
+    is_coord: Arc<AtomicBool>,
+}
+
+impl ProtocolContext {
+    /// `Protocol.getId()`: the id the protocol puts its header on a message under. It is the one the class is
+    /// registered under, or the configuration's `id` attribute; 0 for a protocol with neither.
+    pub fn id(&self) -> i16 {
+        self.id
+    }
+
+    /// `Protocol.getAddress()`: this member.
+    pub fn local_address(&self) -> &Address {
+        &self.local_address
+    }
+
+    /// `down_prot.down(msg)`: sends a message through the protocols below this one. Its destination is a member, or
+    /// `None` for every other member. Once the channel is gone it goes nowhere.
+    pub async fn down(&self, mut msg: Message) -> std::io::Result<()> {
+        let Some(stack) = self.stack.upgrade() else { return Ok(()) };
+        let chain = stack.chain();
+        let Some(at) = chain.iter().position(|e| e.key == self.key) else { return Ok(()) };
+        if msg.src.is_none() {
+            msg.src = Some(self.local_address.clone());
+        }
+        stack.send_below(&chain, at, msg).await
+    }
+
+    /// `up_prot.up(msg)`: passes a message up from this protocol, to the application if no protocol above takes it. It
+    /// waits its turn behind the message being received now, so this may be called from
+    /// [`up_message`](Protocol::up_message).
+    pub fn up(&self, msg: Message) {
+        if let Some(stack) = self.stack.upgrade() {
+            let _ = stack.raised.send((self.key, msg));
+        }
+    }
+
+    /// The transport as this protocol reaches it: for a ported protocol to extend, whose constructor asks for one, and
+    /// for the members' physical addresses.
+    pub fn transport(&self) -> &Arc<dyn Transport> {
+        &self.transport
+    }
+
+    /// Whether this member is the coordinator, kept current by `GMS`; the ported discovery protocols ask for it.
+    pub fn coordinator_flag(&self) -> &Arc<AtomicBool> {
+        &self.is_coord
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    /// Notes the payload's first byte each time a message passes, and does to it what `then` says.
+    struct Step {
+        name: &'static str,
+        then: Then,
+        log: Arc<Mutex<Vec<String>>>,
+        held: Mutex<Vec<(Address, Message)>>,
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Then {
+        Pass,
+        Consume,
+        Split,
+        /// Holds what comes up until message 1 is there, as `UNICAST3` does.
+        HoldUntil1,
+    }
+
+    fn number(msg: &Message) -> u8 {
+        match &msg.payload {
+            crate::wire::message::Payload::Bytes { array: Some(b), offset, .. } => b[*offset],
+            _ => 0,
+        }
+    }
+
+    impl Step {
+        fn log(&self, way: &str, what: impl std::fmt::Display) {
+            self.log.lock().unwrap().push(format!("{} {way} {what}", self.name));
+        }
+    }
+
+    impl Protocol for Step {
+        fn up_message<'a>(&'a self, sender: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
+            self.log("up", number(&msg));
+            let out = match self.then {
+                Then::Consume => None,
+                Then::HoldUntil1 => {
+                    self.held.lock().unwrap().push((sender, msg));
+                    None
+                }
+                _ => Some((sender, msg)),
+            };
+            Box::pin(std::future::ready(out))
+        }
+        fn up_batch<'a>(&'a self, _sender: Address, batch: MessageBatch) -> BoxFuture<'a, MessageBatch> {
+            self.log("batch", batch.size());
+            Box::pin(std::future::ready(batch))
+        }
+        fn drain_ready<'a>(&'a self) -> BoxFuture<'a, Vec<(Address, Message)>> {
+            let mut held = self.held.lock().unwrap();
+            let ready = held.iter().any(|(_, m)| number(m) == 1);
+            let mut out = if ready { std::mem::take(&mut *held) } else { Vec::new() };
+            out.sort_by_key(|(_, m)| number(m));
+            Box::pin(std::future::ready(out))
+        }
+        fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {
+            self.log("down", number(&msg));
+            Box::pin(std::future::ready((self.then != Then::Consume).then_some(msg)))
+        }
+        fn fans_out(&self) -> bool {
+            self.then == Then::Split
+        }
+        fn down_fanout<'a>(&'a self, msg: Message) -> BoxFuture<'a, Vec<Message>> {
+            Box::pin(std::future::ready(vec![msg.clone(), msg]))
+        }
+    }
+
+    fn chain(steps: &[(&'static str, Then, bool)]) -> (Chain, Arc<Mutex<Vec<String>>>) {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let step = |(i, (name, then, application)): (usize, &(&'static str, Then, bool))| {
+            let step = Step { name, then: *then, log: log.clone(), held: Mutex::default() };
+            Arc::new(Entry::new(i as u64, name, *application, Arc::new(step)))
+        };
+        (steps.iter().enumerate().map(step).collect(), log)
+    }
+
+    fn from_peer(n: u8) -> (Address, Message) {
+        let mut msg = Message::bytes(None, vec![n]);
+        msg.src = Some(Address::uuid(1, 1));
+        (Address::uuid(1, 1), msg)
+    }
+
+    fn numbers(out: &[(Address, Message)]) -> Vec<u8> {
+        out.iter().map(|(_, m)| number(m)).collect()
+    }
+
+    #[tokio::test]
+    async fn a_message_passes_up_and_down_until_a_protocol_consumes_it() {
+        let (c, log) = chain(&[("LOW", Then::Pass, false), ("MID", Then::Consume, false), ("TOP", Then::Pass, false)]);
+        assert!(up(&c, 0, vec![from_peer(5)]).await.is_empty());
+        assert!(down(c.iter().rev(), from_peer(6).1).await.is_empty());
+        assert_eq!(*log.lock().unwrap(), ["LOW up 5", "MID up 5", "TOP down 6", "MID down 6"]);
+    }
+
+    #[tokio::test]
+    async fn what_a_protocol_releases_passes_the_protocols_above_it_only() {
+        let (c, log) = chain(&[("LOW", Then::Pass, false), ("BUFFER", Then::HoldUntil1, false), ("TOP", Then::Pass, false), ("APP", Then::Pass, true)]);
+        assert!(up(&c, 0, vec![from_peer(2)]).await.is_empty());
+        assert_eq!(numbers(&up(&c, 0, vec![from_peer(1)]).await), [1, 2]);
+        assert_eq!(*log.lock().unwrap(), ["LOW up 2", "BUFFER up 2", "LOW up 1", "BUFFER up 1", "TOP up 1", "TOP up 2", "APP batch 2"]);
+    }
+
+    #[tokio::test]
+    async fn fragments_pass_the_protocols_below_one_by_one() {
+        let (c, log) = chain(&[("LOW", Then::Pass, false), ("SPLIT", Then::Split, false)]);
+        assert_eq!(down(c.iter().rev(), from_peer(9).1).await.len(), 2);
+        assert_eq!(*log.lock().unwrap(), ["LOW down 9", "LOW down 9"]);
+    }
+
+    #[test]
+    fn a_batch_has_one_sender_and_one_destination_and_oob_messages_apart() {
+        let mut oob = from_peer(3);
+        oob.1.set_flag(FLAG_OOB);
+        let mut unicast = from_peer(4);
+        unicast.1.dest = Some(Address::uuid(2, 2));
+        let sizes: Vec<_> = batches([from_peer(1), from_peer(2), oob, unicast].into_iter()).iter().map(|(_, b)| (b.size(), b.mode, b.multicast)).collect();
+        assert_eq!(sizes, [(2, Mode::Reg, true), (1, Mode::Oob, true), (1, Mode::Reg, false)]);
+    }
+}

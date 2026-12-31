@@ -7,7 +7,7 @@
 //! **Shape mirrors `tcpping.rs` + `protocol.rs`**, combined into one file (config
 //! parsing and runtime): [`DnsPingConfig`] is the `@Property` surface plus the
 //! pure `findMembers` target-resolution logic (independently unit-testable, no networking);
-//! [`DnsPing`] is the `stack::AsyncProtocol` + `discovery::Discovery` face `stack::build_stack`
+//! [`DnsPing`] is the `stack::Protocol` + `discovery::Discovery` face `stack::build_stack`
 //! assembles, wrapping the shared `send_discovery_requests`/`handle_ping_message` (`discovery/
 //! mod.rs`, the actual `Discovery.java` request/response wire behaviour TCPPING and DNS_PING both
 //! reuse unchanged — only the protocol id differs, see that module's doc comment) exactly like
@@ -41,8 +41,8 @@ use std::time::Duration;
 use tokio::sync::{mpsc, Mutex};
 
 use crate::conf::ProtocolConfig;
-use crate::stack::{AsyncProtocol, BoxFuture};
-use crate::transport::tcp::Tcp;
+use crate::stack::{BoxFuture, Protocol};
+use crate::transport::Transport;
 use crate::wire::address::Address;
 use crate::wire::header::HeaderValue;
 use crate::wire::ids::PROT_ID_DNS_PING;
@@ -164,12 +164,15 @@ pub fn get_members<R: DnsResolver + ?Sized>(dns_query: &str, resolver: &R, recor
 }
 
 // ==================================================================================
-// DnsPing: the AsyncProtocol + Discovery face (mirrors protocol.rs's TcpPing)
+// DnsPing: the Protocol + Discovery face (mirrors protocol.rs's TcpPing)
 // ==================================================================================
 
 /// `dns.DNS_PING` (`protocols/dns/DNS_PING.java`): discovery that finds the members' addresses by resolving DNS A records.
 pub struct DnsPing {
-    tcp: Arc<Tcp>,
+    tcp: Arc<dyn Transport>,
+    /// `TP.getBindPort()` and `getPortRange()` as configured: a record without a port is asked on these.
+    bind_port: u16,
+    port_range: u16,
     config: DnsPingConfig,
     resolver: Box<dyn DnsResolver>,
     local_logical: Address,
@@ -181,16 +184,20 @@ pub struct DnsPing {
 }
 
 impl DnsPing {
-    /// Builds the protocol over `tcp`, resolving names with the system resolver.
-    pub fn new(tcp: Arc<Tcp>, config: DnsPingConfig, local_logical: Address, is_coord: Arc<AtomicBool>) -> DnsPing {
-        DnsPing::with_resolver(tcp, config, local_logical, is_coord, Box::new(SystemDnsResolver))
+    /// Builds the protocol over `tcp`, which is configured with `bind_port` and `port_range`, resolving names with the
+    /// system resolver.
+    pub fn new(tcp: Arc<dyn Transport>, bind_port: u16, port_range: u16, config: DnsPingConfig, local_logical: Address, is_coord: Arc<AtomicBool>) -> DnsPing {
+        DnsPing::with_resolver(tcp, bind_port, port_range, config, local_logical, is_coord, Box::new(SystemDnsResolver))
     }
 
     /// Test-only (and, in principle, a future `DNS_PING.setDNSResolver` equivalent) constructor:
     /// inject a resolver other than the OS's (`FixtureDnsResolver`), the same role upstream's
     /// `DNS_PING.setDNSResolver` plays for `DNS_PINGTest`.
-    pub fn with_resolver(tcp: Arc<Tcp>, config: DnsPingConfig, local_logical: Address, is_coord: Arc<AtomicBool>, resolver: Box<dyn DnsResolver>) -> DnsPing {
-        DnsPing { tcp, config, resolver, local_logical, cluster_name: Mutex::new(None), is_coord, response_tx: Mutex::new(None) }
+    pub fn with_resolver(
+        tcp: Arc<dyn Transport>, bind_port: u16, port_range: u16, config: DnsPingConfig, local_logical: Address, is_coord: Arc<AtomicBool>,
+        resolver: Box<dyn DnsResolver>,
+    ) -> DnsPing {
+        DnsPing { tcp, bind_port, port_range, config, resolver, local_logical, cluster_name: Mutex::new(None), is_coord, response_tx: Mutex::new(None) }
     }
 
     /// Sets the cluster name its discovery requests carry and incoming ones are filtered on.
@@ -218,7 +225,7 @@ impl DnsPing {
         // the query resolves to nothing, keep resolving for one more `timeout` before the runs start.
         let settle_until = tokio::time::Instant::now() + timeout;
         while tokio::time::Instant::now() < settle_until
-            && self.config.resolve_targets(self.resolver.as_ref(), self.tcp.bind_port(), self.tcp.port_range()).is_empty()
+            && self.config.resolve_targets(self.resolver.as_ref(), self.bind_port, self.port_range).is_empty()
         {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
@@ -227,8 +234,8 @@ impl DnsPing {
         let start = tokio::time::Instant::now();
         let deadline = start + timeout;
         'runs: for run in 0..runs {
-            let targets = self.config.resolve_targets(self.resolver.as_ref(), self.tcp.bind_port(), self.tcp.port_range());
-            send_discovery_requests(&self.tcp, &targets, &self.local_logical, &local_physical, cluster_name, true, None, PROT_ID_DNS_PING).await;
+            let targets = self.config.resolve_targets(self.resolver.as_ref(), self.bind_port, self.port_range);
+            send_discovery_requests(&*self.tcp, &targets, &self.local_logical, &local_physical, cluster_name, true, None, PROT_ID_DNS_PING).await;
             let run_end = if run + 1 == runs { deadline } else { start + timeout * (run + 1) / runs };
             while let Ok(Some(pd)) = tokio::time::timeout_at(run_end, rx.recv()).await {
                 if responses.add_response(pd, false) {
@@ -248,7 +255,7 @@ impl DnsPing {
         let cluster_name = self.cluster_name.lock().await.clone().unwrap_or_default();
         let is_coord = self.is_coord.load(Ordering::SeqCst);
         let event = handle_ping_message(
-            &self.tcp,
+            &*self.tcp,
             &hdr,
             payload,
             &sender_physical,
@@ -261,24 +268,20 @@ impl DnsPing {
         .await;
         match event {
             DiscoveryEvent::Response(list) => {
-                remember_members(&self.tcp, &list, sender_physical).await;
+                remember_members(&*self.tcp, &list, sender_physical).await;
                 if let Some(tx) = &*self.response_tx.lock().await {
                     for pd in list {
                         let _ = tx.send(pd);
                     }
                 }
             }
-            DiscoveryEvent::RequestAnswered(list) | DiscoveryEvent::RequestIgnored(list) => remember_members(&self.tcp, &list, sender_physical).await,
+            DiscoveryEvent::RequestAnswered(list) | DiscoveryEvent::RequestIgnored(list) => remember_members(&*self.tcp, &list, sender_physical).await,
             DiscoveryEvent::ClusterMismatch | DiscoveryEvent::Malformed => {}
         }
     }
 }
 
-impl AsyncProtocol for DnsPing {
-    fn name(&self) -> &'static str {
-        "dns.DNS_PING"
-    }
-
+impl Protocol for DnsPing {
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             if let Some(HeaderValue::Ping(hdr)) = msg.get_header(PROT_ID_DNS_PING) {
@@ -302,7 +305,7 @@ impl Discovery for DnsPing {
 mod tests {
     use super::*;
     use crate::protocols::discovery::resolver::FixtureDnsResolver;
-    use crate::transport::tcp::TcpConfig;
+    use crate::transport::tcp::{Tcp, TcpConfig};
 
     // ---------------------------- pure DnsPingConfig tests ----------------------------
     // Ports of dns.DNS_PINGTest's non-networking methods.
@@ -420,7 +423,7 @@ mod tests {
 
     fn dns_ping_for(tcp: Arc<Tcp>, dns_query: &str, resolver: FixtureDnsResolver) -> DnsPing {
         let config = DnsPingConfig { dns_query: dns_query.to_string(), ..Default::default() };
-        DnsPing::with_resolver(tcp, config, Address::random_uuid(), Arc::new(AtomicBool::new(false)), Box::new(resolver))
+        DnsPing::with_resolver(tcp.clone(), tcp.bind_port(), tcp.port_range(), config, Address::random_uuid(), Arc::new(AtomicBool::new(false)), Box::new(resolver))
     }
 
     /// Picks a base port unlikely to collide with another concurrently-running test or process,
@@ -485,7 +488,7 @@ mod tests {
             let targets = a_ping.config.resolve_targets(a_ping.resolver.as_ref(), a.bind_port(), a.port_range());
             assert_eq!(targets, vec![SocketAddr::new("127.0.0.1".parse().unwrap(), base_port), SocketAddr::new("127.0.0.1".parse().unwrap(), base_port + 1)]);
 
-            send_discovery_requests(&a, &targets, &a_logical, &a_physical, "cluster", true, None, PROT_ID_DNS_PING).await;
+            send_discovery_requests(&*a, &targets, &a_logical, &a_physical, "cluster", true, None, PROT_ID_DNS_PING).await;
 
             let (sender_physical, bytes) = b_rx.recv().await.expect("B should receive A's discovery request");
             let (_ignored, msg) = b.decode_received(sender_physical.clone(), &bytes).unwrap();
@@ -498,7 +501,7 @@ mod tests {
                 other => panic!("expected a Bytes payload, got {other:?}"),
             };
             let b_logical = Address::random_uuid();
-            let event = handle_ping_message(&b, &hdr, &payload, &sender_physical, &b_logical, &b_physical, "cluster", true, PROT_ID_DNS_PING).await;
+            let event = handle_ping_message(&*b, &hdr, &payload, &sender_physical, &b_logical, &b_physical, "cluster", true, PROT_ID_DNS_PING).await;
             assert!(matches!(event, DiscoveryEvent::RequestAnswered(_)));
 
             let (sender_physical2, bytes2) = a_rx.recv().await.expect("A should receive B's discovery response");
@@ -511,7 +514,7 @@ mod tests {
                 Payload::Bytes { array: Some(a), .. } => a.clone(),
                 other => panic!("expected a Bytes payload, got {other:?}"),
             };
-            let event2 = handle_ping_message(&a, &hdr2, &payload2, &sender_physical2, &a_logical, &a_physical, "cluster", false, PROT_ID_DNS_PING).await;
+            let event2 = handle_ping_message(&*a, &hdr2, &payload2, &sender_physical2, &a_logical, &a_physical, "cluster", false, PROT_ID_DNS_PING).await;
             match event2 {
                 DiscoveryEvent::Response(list) => assert_eq!(list.iter().map(|d| d.sender.clone()).collect::<Vec<_>>(), [Some(b_logical)]),
                 other => panic!("expected Response(..), got {other:?}"),
@@ -551,7 +554,7 @@ mod tests {
         let resolver = FixtureDnsResolver::new().add("test", DnsRecordType::A, "127.0.0.1".parse().unwrap());
         let config = DnsPingConfig { dns_query: "test".to_string(), ..Default::default() };
         // Force the window to land exactly on the unreachable port and nowhere near a's own.
-        let a_ping = DnsPing::with_resolver(a.clone(), config, Address::random_uuid(), Arc::new(AtomicBool::new(false)), Box::new(resolver));
+        let a_ping = DnsPing::with_resolver(a.clone(), a.bind_port(), a.port_range(), config, Address::random_uuid(), Arc::new(AtomicBool::new(false)), Box::new(resolver));
         let targets = a_ping.config.resolve_targets(a_ping.resolver.as_ref(), unreachable_port, 0);
         assert_eq!(targets, vec![SocketAddr::new("127.0.0.1".parse().unwrap(), unreachable_port)]);
         // Sending to a target nothing listens on must not panic or hang; a real response never
@@ -559,7 +562,7 @@ mod tests {
         // rather than through find_members (which derives the port window from a's *own*
         // bind_port/port_range, not this test's deliberately-mismatched window) to keep the
         // scenario this test actually names true to its title.
-        send_discovery_requests(&a, &targets, &Address::random_uuid(), a.local_address(), "cluster", true, None, PROT_ID_DNS_PING).await;
+        send_discovery_requests(&*a, &targets, &Address::random_uuid(), a.local_address(), "cluster", true, None, PROT_ID_DNS_PING).await;
         a.stop().await;
     }
 }

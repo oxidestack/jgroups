@@ -4,8 +4,8 @@
 //!
 //! **Wire-level fan-out.** `FRAG2.down(Message)` calls `down_prot.down(frag_msg)` once per
 //! fragment and returns `null` — a genuine one-input, N-output shape the rest of this crate's
-//! `AsyncProtocol::down_message` (0-or-1 output) can't express, so this is the one protocol that
-//! overrides [`AsyncProtocol::down_fanout`] instead (see that method's doc comment in
+//! `Protocol::down_message` (0-or-1 output) can't express, so this is the one protocol that
+//! overrides [`Protocol::down_fanout`] instead (see that method's doc comment in
 //! `stack/mod.rs` for why it exists). Every fragment still flows through every protocol *below*
 //! `FRAG2` in the chain individually (`MFC`/`UFC` charge credits per fragment, matching upstream:
 //! `FlowControl.start()` warns when `frag_size >= min_credits`, `FlowControl.java:178-181`, exactly
@@ -33,7 +33,7 @@ use tokio::sync::Mutex;
 use crate::conf::convert::read_bytes_i32;
 use crate::conf::ProtocolConfig;
 use crate::protocols::gms::ViewListener;
-use crate::stack::{AsyncProtocol, BoxFuture};
+use crate::stack::{BoxFuture, Event, Protocol};
 use crate::wire::address::Address;
 use crate::wire::header::{FragHeader, HeaderValue};
 use crate::wire::ids::PROT_ID_FRAG2;
@@ -220,9 +220,9 @@ impl ViewListener for Frag2 {
     }
 }
 
-impl AsyncProtocol for Frag2 {
-    fn name(&self) -> &'static str {
-        "FRAG2"
+impl Protocol for Frag2 {
+    fn fans_out(&self) -> bool {
+        true
     }
 
     /// `FRAG2.down(Message)`, `FRAG2.java:106-114`.
@@ -256,6 +256,13 @@ impl AsyncProtocol for Frag2 {
                 None => None,
             }
         })
+    }
+
+    fn event<'a>(&'a self, event: &'a Event) -> BoxFuture<'a, ()> {
+        match event {
+            Event::ViewChange { view, .. } => self.on_view_change(&view.members),
+            _ => Box::pin(std::future::ready(())),
+        }
     }
 }
 

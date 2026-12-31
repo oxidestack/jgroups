@@ -1,4 +1,4 @@
-//! `Stable`: the `stack::AsyncProtocol` face of STABLE (`upstream/src/org/jgroups/protocols/pbcast/STABLE.java`,
+//! `Stable`: the `stack::Protocol` face of STABLE (`upstream/src/org/jgroups/protocols/pbcast/STABLE.java`,
 //! 749 lines) — periodic digest exchange that lets `protocols::nakack2::Nakack2` reclaim memory for
 //! messages every current member has already received. Narrowed hard: STABLE's own class is mostly
 //! `@ManagedAttribute`/JMX plumbing and `max_bytes`-triggered early gossip (byte counting this
@@ -34,7 +34,7 @@ use tokio::sync::Mutex;
 use crate::conf::ProtocolConfig;
 use crate::protocols::gms::Gms;
 use crate::protocols::nakack2::Nakack2;
-use crate::stack::{AsyncProtocol, BoxFuture};
+use crate::stack::{BoxFuture, Protocol};
 use crate::transport::Transport;
 use crate::wire::address::Address;
 use crate::wire::header::{HeaderValue, StableHeader, ViewId, STABILITY, STABLE_GOSSIP};
@@ -285,11 +285,7 @@ impl Stable {
     }
 }
 
-impl AsyncProtocol for Stable {
-    fn name(&self) -> &'static str {
-        "STABLE"
-    }
-
+impl Protocol for Stable {
     /// `STABLE.down(Message)`, `STABLE.java:249-254`: a multicast sent with `DONT_LOOPBACK` is not
     /// seen by this node's own `up`, so its bytes are counted on the way down; the gossip goes out
     /// after the message has been passed on, which here means a deferred task (this protocol only

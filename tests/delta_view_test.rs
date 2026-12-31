@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jgroups::channel::JChannel;
-use jgroups::stack::{AsyncProtocol, BoxFuture};
+use jgroups::stack::{BoxFuture, Position, Protocol, ProtocolClass};
 use jgroups::wire::address::Address;
 use jgroups::wire::header::{HeaderValue, ViewId, GMS_VIEW};
 use jgroups::wire::ids::PROT_ID_GMS;
@@ -45,11 +45,7 @@ struct ViewToDelta {
     rewritten: Arc<AtomicUsize>,
 }
 
-impl AsyncProtocol for ViewToDelta {
-    fn name(&self) -> &'static str {
-        "VIEW_TO_DELTA"
-    }
-
+impl Protocol for ViewToDelta {
     fn up_message<'a>(&'a self, sender: Address, mut msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             let is_view = matches!(msg.get_header(PROT_ID_GMS), Some(HeaderValue::Gms(h)) if h.kind == GMS_VIEW);
@@ -95,11 +91,7 @@ fn stack_xml_delta(initial_hosts: &str, use_delta_views: bool) -> String {
 /// Records the kind of every `VIEW` payload a member receives.
 struct ViewKinds(Arc<std::sync::Mutex<Vec<&'static str>>>);
 
-impl AsyncProtocol for ViewKinds {
-    fn name(&self) -> &'static str {
-        "VIEW_KINDS"
-    }
-
+impl Protocol for ViewKinds {
     fn up_message<'a>(&'a self, sender: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             if matches!(msg.get_header(PROT_ID_GMS), Some(HeaderValue::Gms(h)) if h.kind == GMS_VIEW)
@@ -125,7 +117,7 @@ async fn coordinator_views(use_delta_views: bool) -> Vec<&'static str> {
     let hosts = format!("127.0.0.1[{}]", physical_port(j.physical_address()));
     let kinds = Arc::new(std::sync::Mutex::new(Vec::new()));
     let k = JChannel::new(&stack_xml_delta(&hosts, use_delta_views)).await.unwrap();
-    k.insert_protocol_below("GMS", Box::new(ViewKinds(kinds.clone()))).await.unwrap();
+    k.stack().insert(ProtocolClass::instance("VIEW_KINDS", Arc::new(ViewKinds(kinds.clone()))), Position::Below, "GMS").await.unwrap();
     k.connect("DeltaViewTest").await.unwrap();
     wait_for_same_view(&[&j, &k], 2).await;
     let l = JChannel::new(&stack_xml_delta(&hosts, use_delta_views)).await.unwrap();
@@ -195,7 +187,7 @@ async fn run(mode: Mode) -> (usize, [JChannel; 3]) {
 
     let rewritten = Arc::new(AtomicUsize::new(0));
     let current = Arc::new(std::sync::Mutex::new(k.view().await));
-    k.insert_protocol_below("GMS", Box::new(ViewToDelta { mode, current, rewritten: rewritten.clone() })).await.unwrap();
+    k.stack().insert(ProtocolClass::instance("VIEW_TO_DELTA", Arc::new(ViewToDelta { mode, current, rewritten: rewritten.clone() })), Position::Below, "GMS").await.unwrap();
 
     let l = JChannel::new(&stack_xml(&hosts)).await.unwrap();
     l.connect("DeltaViewTest").await.unwrap();

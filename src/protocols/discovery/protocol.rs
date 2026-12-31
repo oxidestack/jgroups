@@ -1,4 +1,4 @@
-//! `TcpPing`: the `stack::AsyncProtocol` face of `TCPPING`. Wraps the
+//! `TcpPing`: the `stack::Protocol` face of `TCPPING`. Wraps the
 //! free functions in `super` (`send_discovery_requests`/`handle_ping_message`) and
 //! `TcpPingConfig` (`tcpping.rs`) behind the chain-of-responsibility shape
 //! `stack::build_stack` assembles, so `crate::channel` no longer matches `PingHeader`s or threads
@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, Mutex};
 
-use crate::stack::{AsyncProtocol, BoxFuture};
-use crate::transport::tcp::Tcp;
+use crate::stack::{BoxFuture, Protocol};
+use crate::transport::Transport;
 use crate::wire::address::Address;
 use crate::wire::header::HeaderValue;
 use crate::wire::ids::PROT_ID_TCPPING;
@@ -22,7 +22,7 @@ use super::{handle_ping_message, remember_members, send_discovery_requests, tcpp
 
 /// `TCPPING` (`protocols/TCPPING.java`): discovery by asking a static list of hosts.
 pub struct TcpPing {
-    tcp: Arc<Tcp>,
+    tcp: Arc<dyn Transport>,
     config: TcpPingConfig,
     local_logical: Address,
     cluster_name: Mutex<Option<String>>,
@@ -37,7 +37,7 @@ pub struct TcpPing {
 
 impl TcpPing {
     /// Builds the protocol over `tcp`.
-    pub fn new(tcp: Arc<Tcp>, config: TcpPingConfig, local_logical: Address, is_coord: Arc<AtomicBool>) -> TcpPing {
+    pub fn new(tcp: Arc<dyn Transport>, config: TcpPingConfig, local_logical: Address, is_coord: Arc<AtomicBool>) -> TcpPing {
         TcpPing { tcp, config, local_logical, cluster_name: Mutex::new(None), is_coord, response_tx: Mutex::new(None) }
     }
 
@@ -58,7 +58,7 @@ impl TcpPing {
 
         let (tx, mut rx) = mpsc::unbounded_channel();
         *self.response_tx.lock().await = Some(tx);
-        send_discovery_requests(&self.tcp, &targets, &self.local_logical, &local_physical, cluster_name, true, None, PROT_ID_TCPPING).await;
+        send_discovery_requests(&*self.tcp, &targets, &self.local_logical, &local_physical, cluster_name, true, None, PROT_ID_TCPPING).await;
 
         let mut responses = Responses::new(0, break_on_coord_rsp);
         let deadline = tokio::time::Instant::now() + timeout;
@@ -79,7 +79,7 @@ impl TcpPing {
         let cluster_name = self.cluster_name.lock().await.clone().unwrap_or_default();
         let is_coord = self.is_coord.load(Ordering::SeqCst);
         let event = handle_ping_message(
-            &self.tcp,
+            &*self.tcp,
             &hdr,
             payload,
             &sender_physical,
@@ -92,14 +92,14 @@ impl TcpPing {
         .await;
         match event {
             DiscoveryEvent::Response(list) => {
-                remember_members(&self.tcp, &list, sender_physical).await;
+                remember_members(&*self.tcp, &list, sender_physical).await;
                 if let Some(tx) = &*self.response_tx.lock().await {
                     for pd in list {
                         let _ = tx.send(pd);
                     }
                 }
             }
-            DiscoveryEvent::RequestAnswered(list) | DiscoveryEvent::RequestIgnored(list) => remember_members(&self.tcp, &list, sender_physical).await,
+            DiscoveryEvent::RequestAnswered(list) | DiscoveryEvent::RequestIgnored(list) => remember_members(&*self.tcp, &list, sender_physical).await,
             DiscoveryEvent::ClusterMismatch | DiscoveryEvent::Malformed => {}
         }
     }
@@ -122,11 +122,7 @@ impl Discovery for TcpPing {
     }
 }
 
-impl AsyncProtocol for TcpPing {
-    fn name(&self) -> &'static str {
-        "TCPPING"
-    }
-
+impl Protocol for TcpPing {
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             if let Some(HeaderValue::Ping(hdr)) = msg.get_header(PROT_ID_TCPPING) {

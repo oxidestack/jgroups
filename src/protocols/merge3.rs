@@ -43,7 +43,7 @@ use crate::conf::ProtocolConfig;
 use crate::protocols::discovery::Discovery;
 use crate::protocols::gms::{Gms, ViewListener};
 use crate::stack::timer::{schedule_with_dynamic_interval, TaskHandle};
-use crate::stack::{AsyncProtocol, BoxFuture};
+use crate::stack::{BoxFuture, Protocol};
 use crate::transport::Transport;
 use crate::wire::address::Address;
 use crate::wire::header::{HeaderValue, MergeHeader, ViewId, MERGE_INFO, MERGE_VIEW_REQ, MERGE_VIEW_RSP};
@@ -491,11 +491,7 @@ impl ViewListener for Merge3 {
     }
 }
 
-impl AsyncProtocol for Merge3 {
-    fn name(&self) -> &'static str {
-        "MERGE3"
-    }
-
+impl Protocol for Merge3 {
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             let Some(HeaderValue::Merge(hdr)) = msg.get_header(PROT_ID_MERGE3) else {

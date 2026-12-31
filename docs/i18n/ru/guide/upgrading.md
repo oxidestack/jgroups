@@ -51,6 +51,20 @@
   сообщение пакета несёт все свои заголовки.
 - Сообщение обнаружения несёт список: вместо `PingData::write_streamable` и `read_streamable` — `discovery::marshal` и
   `discovery::unmarshal`, а варианты `DiscoveryEvent` содержат `Vec<PingData>`.
+- У `HeaderValue` новый вариант, `Application`, — для заголовков, которые регистрирует приложение.
+
+Стек протоколов открыт для протоколов приложения, и его типы изменились:
+
+- `stack::Protocol` заменяет `AsyncProtocol` и неиспользуемый синхронный трейт. Метода `name` в нём нет: имя получает
+  `ProtocolClass`, через который протокол попадает в стек.
+- `channel.insert_protocol_below("GMS", Box::new(p))` превращается в
+  `channel.stack().insert(ProtocolClass::instance("NAME", Arc::new(p)), Position::Below, "GMS")`.
+- `build_stack`, `BuiltStack`, `AsyncProtocolStack` и `DiscoveryProtocol` больше не публичны; создавайте канал из
+  `ProtocolStack` через `JChannel::builder`.
+- `TcpPing` и `DnsPing` принимают любой `Transport`; `DnsPing::new` и `with_resolver` принимают ещё порт привязки и
+  диапазон портов.
+- Протокол, которого JGroups не знает, отклоняется с сообщением самого JGroups:
+  `JGRP000002: unable to load protocol ...`.
 
 ### Deprecated
 
