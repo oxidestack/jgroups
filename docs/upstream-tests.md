@@ -53,7 +53,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/FD_SOCK2_Test` | in | not yet | FD_SOCK2 |
 | `junit-functional/protocols/FILE_PING_Test` | in | not yet | FILE_PING, the base of JDBC_PING2 |
 | `junit-functional/protocols/FlowControlUnitTest` | in | partial 1/8 | flow control: UFC, MFC |
-| `junit-functional/protocols/GMS_MergeTest` | in | partial 2/3 | merge: MERGE3 and GMS |
+| `junit-functional/protocols/GMS_MergeTest` | in | partial 3/6 | merge: MERGE3 and GMS |
 | `junit-functional/protocols/INJECT_VIEWTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/protocols/MFC_Test` | in | partial 1/3 | flow control: UFC, MFC |
 | `junit-functional/protocols/NAKACK2_NoRetransmissionTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
@@ -62,7 +62,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/NAKACK_REBROADCAST_Test` | in | not yet | NAKACK2 delivery, retransmission and digests |
 | `junit-functional/protocols/NAKACK_RetransmitTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
 | `junit-functional/protocols/NAKACK_SET_DIGEST_Test` | in | not yet | NAKACK2 delivery, retransmission and digests |
-| `junit-functional/protocols/NAKACK_StressTest` | in | no test methods | NAKACK2 delivery, retransmission and digests |
+| `junit-functional/protocols/NAKACK_StressTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
 | `junit-functional/protocols/RATE_LIMITER_Test` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/protocols/RED_Test` | in | not yet | RED |
 | `junit-functional/protocols/SSL_KEY_EXCHANGE_ReloadTest` | out | - | ENCRYPT protocols: in no cache-stack value (a custom stack file can name them) |
@@ -96,7 +96,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/BaseLeaveTest` | in | adapted | GMS: join, leave, view change |
 | `junit-functional/tests/BatchMessageTest` | out | - | message types no ported protocol creates (BatchMessage, CompositeMessage, NioMessage, ObjectWrapperSerializable) |
 | `junit-functional/tests/BitmapTest` | in | ported | failure detection: VERIFY_SUSPECT2, FD_ALL3 |
-| `junit-functional/tests/BitsTest` | in | partial 3/13 | wire: marshalled types and headers |
+| `junit-functional/tests/BitsTest` | in | partial 5/15 | wire: marshalled types and headers |
 | `junit-functional/tests/BlockingInputStreamTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/BoundedListTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/BuffersTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
@@ -156,7 +156,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/MessageCacheTest` | in | not yet | window and seqno types of NAKACK2 and UNICAST3 |
 | `junit-functional/tests/MessageDispatcherRSVPTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/tests/MessageFactoryTest` | out | - | application message factory: the ports register headers and protocols, not message types |
-| `junit-functional/tests/MessageSizeTest` | in | no test methods | wire: marshalled types and headers |
+| `junit-functional/tests/MessageSizeTest` | in | not yet | wire: marshalled types and headers |
 | `junit-functional/tests/MessageTest` | in | partial 11/33 | wire: marshalled types and headers |
 | `junit-functional/tests/MessageTestBase` | out | - | shared base or helper of other classes, no test method of its own |
 | `junit-functional/tests/MethodCallTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
@@ -175,7 +175,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/PartialOutputStreamTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/ProgrammaticApiTest` | in | not yet | application protocols and headers, programmatic stacks |
 | `junit-functional/tests/PromiseTest` | in | not yet | type the transport reaches (timer, physical address cache) |
-| `junit-functional/tests/PropertyConvertersTest` | in | no test methods | XML configuration and property conversion |
+| `junit-functional/tests/PropertyConvertersTest` | in | not yet | XML configuration and property conversion |
 | `junit-functional/tests/ProtocolConfigurationTest` | in | not yet | XML configuration and property conversion |
 | `junit-functional/tests/RSVPTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/tests/ReceiverAdapterTest` | out | - | Java API adapter class |
@@ -186,7 +186,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/RelayTests` | out | - | RELAY: cross-site replication, in no cache-stack value |
 | `junit-functional/tests/RequestTableTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/ResponseCollectorTaskTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
-| `junit-functional/tests/ResponseCollectorTest` | in | no test methods | type of the membership protocols (view, view id, membership, digest) |
+| `junit-functional/tests/ResponseCollectorTest` | in | not yet | type of the membership protocols (view, view id, membership, digest) |
 | `junit-functional/tests/ResponsesTest` | in | not yet | discovery responses and their cache |
 | `junit-functional/tests/RingBufferSeqnoTest` | out | - | RingBuffer and the ring bundlers: no cache stack configures them |
 | `junit-functional/tests/RingBufferTest` | out | - | RingBuffer and the ring bundlers: no cache stack configures them |
@@ -197,7 +197,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/RpcDispatcherAsyncInvocationTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/RspListTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/RunnerTest` | out | - | JVM threads and thread pools |
-| `junit-functional/tests/SeqnoListTest` | in | partial 15/16 | window and seqno types of NAKACK2 and UNICAST3 |
+| `junit-functional/tests/SeqnoListTest` | in | partial 20/21 | window and seqno types of NAKACK2 and UNICAST3 |
 | `junit-functional/tests/ServerTests` | in | not yet | TCP transport and its connections (BaseServer, TcpServer) |
 | `junit-functional/tests/ServerUnitTest` | in | adapted | TCP transport and its connections (BaseServer, TcpServer) |
 | `junit-functional/tests/SetPropertyTest` | in | not yet | XML configuration and property conversion |
@@ -205,9 +205,9 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/SiteUUIDTest` | out | - | RELAY: cross-site replication, in no cache-stack value |
 | `junit-functional/tests/SizeBoundedQueueTest` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/SizeTest` | in | not yet | wire: marshalled types and headers |
-| `junit-functional/tests/StreamableTest` | in | no test methods | wire: marshalled types and headers |
+| `junit-functional/tests/StreamableTest` | in | not yet | wire: marshalled types and headers |
 | `junit-functional/tests/SuppressCacheTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
-| `junit-functional/tests/TableTest` | in | partial 58/60 | window and seqno types of NAKACK2 and UNICAST3 |
+| `junit-functional/tests/TableTest` | in | partial 84/86 | window and seqno types of NAKACK2 and UNICAST3 |
 | `junit-functional/tests/TcpServerTest` | in | adapted | TCP transport and its connections (BaseServer, TcpServer) |
 | `junit-functional/tests/ThreadPoolIncreaseTest` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/TimeSchedulerTest` | in | not yet | type the transport reaches (timer, physical address cache) |
@@ -215,7 +215,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/TupleTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/UnicastUnitTest` | in | partial 4/8 | UNICAST3 delivery, connections and retransmission |
 | `junit-functional/tests/UtilTest` | in | not yet | XML configuration and property conversion |
-| `junit-functional/tests/VersionTest` | in | partial 2/5 | wire: marshalled types and headers |
+| `junit-functional/tests/VersionTest` | in | partial 6/10 | wire: marshalled types and headers |
 | `junit-functional/tests/ViewHandlerTest` | in | partial 22/23 | GMS: join, leave, view change |
 | `junit-functional/tests/ViewIdTest` | in | not yet | type of the membership protocols (view, view id, membership, digest) |
 | `junit-functional/tests/ViewTest` | in | partial 18/21 | type of the membership protocols (view, view id, membership, digest) |
@@ -447,3 +447,24 @@ needs the sources: `git submodule update --init upstream`.
 | `UtilTest#testToUUID` | Java-only helper with no counterpart on the wire or in configuration |
 | `UtilTest#testBridgeMembers` | RELAY |
 | `UtilTest#testGetSites` | RELAY |
+| `GMS_MergeTest#testMergeRequestTimeoutWithFlush` | FLUSH |
+| `GMS_MergeTest#testMergeAsymmetricPartitionsWithFlush` | FLUSH |
+| `GMS_MergeTest#testMergeAsymmetricPartitionsWithFlush2` | FLUSH |
+| `GMS_MergeTest#testConcurrentMergeTwoPartitionsWithFlush` | FLUSH |
+| `GMS_MergeTest#testConcurrentMergeMultiplePartitionsWithFlush` | FLUSH |
+| `GMS_MergeTest#testSimpleMergeWithFlush` | FLUSH |
+| `SizeTest#testAuthHeader` | header of a protocol in no cache-stack value |
+| `SizeTest#testSequencerHeader` | header of a protocol in no cache-stack value |
+| `SizeTest#testStateHeader` | header of a protocol in no cache-stack value |
+| `SizeTest#testStompHeader` | header of a protocol in no cache-stack value |
+| `UtilTest#testAllEqual` | Java-only helper with no counterpart on the wire or in configuration |
+| `UtilTest#testChanged` | Java-only helper with no counterpart on the wire or in configuration |
+| `UtilTest#testFlags` | Java-only helper with no counterpart on the wire or in configuration |
+| `UtilTest#testGetProperty` | Java-only helper with no counterpart on the wire or in configuration |
+| `UtilTest#testGetProperty2` | Java-only helper with no counterpart on the wire or in configuration |
+| `UtilTest#testWriteByteBuffer` | Java-only helper with no counterpart on the wire or in configuration |
+| `UtilTest#testObjectToByteArrayWithLargeString` | Java-only helper with no counterpart on the wire or in configuration |
+| `UtilTest#testObjectToByteArrayWithLargeString2` | Java-only helper with no counterpart on the wire or in configuration |
+| `UtilTest#testObjectToByteArrayWithLargeString3` | Java-only helper with no counterpart on the wire or in configuration |
+| `UtilTest#testObjectToByteArrayWithLargeString4` | Java-only helper with no counterpart on the wire or in configuration |
+| `UtilTest#testObjectToByteArrayWithLargeString5` | Java-only helper with no counterpart on the wire or in configuration |
