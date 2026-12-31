@@ -627,5 +627,6 @@ async fn several_generators_make_one_address() {
         .build()
         .await
         .unwrap();
-    assert_eq!(*ch.local_address(), recorded_address("generator.merged"));
+    // `Debug`, not `==`: equality looks past an `ExtendedUUID`'s flags and entries
+    assert_eq!(format!("{:?}", ch.local_address()), format!("{:?}", recorded_address("generator.merged")));
 }
