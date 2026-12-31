@@ -10,7 +10,7 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use crate::protocols::gms::ViewListener;
-use crate::stack::{AsyncProtocol, BoxFuture};
+use crate::stack::{BoxFuture, Event, Protocol};
 use crate::transport::Transport;
 use crate::util::credit_map::CreditMap;
 use crate::wire::address::Address;
@@ -138,11 +138,7 @@ impl ViewListener for Mfc {
     }
 }
 
-impl AsyncProtocol for Mfc {
-    fn name(&self) -> &'static str {
-        "MFC"
-    }
-
+impl Protocol for Mfc {
     /// `FlowControl.down(Message)`, narrowed to MFC's `handleMulticastMessage()=true`: only a
     /// multicast (`dest == null`) message is ever processed.
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {
@@ -206,6 +202,17 @@ impl AsyncProtocol for Mfc {
                 _ => None,
             }
         })
+    }
+
+    fn event<'a>(&'a self, event: &'a Event) -> BoxFuture<'a, ()> {
+        match event {
+            Event::ViewChange { view, .. } => self.on_view_change(&view.members),
+            _ => Box::pin(std::future::ready(())),
+        }
+    }
+
+    fn stop<'a>(&'a self) -> BoxFuture<'a, ()> {
+        Box::pin(Mfc::stop(self))
     }
 }
 

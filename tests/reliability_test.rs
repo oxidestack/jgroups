@@ -2,8 +2,8 @@
 //! injection) with no delivery-order violation, proved at the `JChannel` level — through `NAKACK2`
 //! (multicast) and `UNICAST3` (unicast), both part of every stack (`stack::build_stack`).
 //!
-//! `Chaos` is a test-only `AsyncProtocol`, spliced in below `NAKACK2`/`UNICAST3` via
-//! `JChannel::insert_protocol_below` (the same hook `tests/join_delay_test.rs`'s `DelayJoinReq`
+//! `Chaos` is a test-only `Protocol`, spliced in below `NAKACK2`/`UNICAST3` via
+//! `RunningStack::insert` (the same hook `tests/join_delay_test.rs`'s `DelayJoinReq`
 //! uses) — it never touches production code. It drops a deterministic subset of frames outright
 //! (simulated loss) and delays the rest by a small, index-dependent amount (simulated reordering:
 //! sending N messages back-to-back and awaiting them *concurrently*, differing per-message delays
@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jgroups::channel::JChannel;
-use jgroups::stack::{AsyncProtocol, BoxFuture};
+use jgroups::stack::{BoxFuture, Position, Protocol, ProtocolClass};
 use jgroups::wire::address::Address;
 use jgroups::wire::message::Message;
 
@@ -39,11 +39,7 @@ impl Chaos {
     }
 }
 
-impl AsyncProtocol for Chaos {
-    fn name(&self) -> &'static str {
-        "CHAOS"
-    }
-
+impl Protocol for Chaos {
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {
         Box::pin(async move {
             let index = self.counter.fetch_add(1, Ordering::SeqCst);
@@ -86,7 +82,7 @@ async fn two_joined_nodes(target: &str) -> (Arc<JChannel>, Arc<JChannel>) {
     let a_port = physical_port(a.physical_address());
     let b = JChannel::new(&stack_xml(0, &format!("127.0.0.1[{a_port}]"))).await.unwrap();
     b.connect("ReliabilityTest").await.unwrap();
-    a.insert_protocol_below(target, Box::new(Chaos::new([3usize, 7usize].into_iter().collect()))).await.unwrap();
+    a.stack().insert(ProtocolClass::instance("CHAOS", Arc::new(Chaos::new([3usize, 7usize].into_iter().collect()))), Position::Below, target).await.unwrap();
     (Arc::new(a), Arc::new(b))
 }
 

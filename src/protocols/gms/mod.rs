@@ -26,10 +26,9 @@ use crate::wire::view::View;
 /// each override `Protocol.up(Event)`/`down(Event)`'s `VIEW_CHANGE` case directly
 /// (`FlowControl.java:197,236`, `FRAG2.java:99-104,120-125`) because every upstream `Protocol` sees
 /// every `Event`, membership included, by construction (`down_prot.down(evt)`/`up_prot.up(evt)`
-/// propagate through the *entire* chain regardless of whether a given protocol cares). This crate's
-/// `AsyncProtocol`/`AsyncProtocolStack` never grew that generic event-propagation path
-/// — nothing else needs one — so `Gms`, the sole owner of "a new view was just
-/// decided", calls registered listeners directly instead. `Ufc`/`Mfc`/`Frag2` implement it;
+/// propagate through the *entire* chain regardless of whether a given protocol cares). Here `Gms`, the sole owner of
+/// "a new view was just decided", calls the ported protocols that care directly; the application's protocols get
+/// [`Event::ViewChange`](crate::stack::Event::ViewChange) after them. `Ufc`/`Mfc`/`Frag2` implement it;
 /// `stack::build_stack` constructs them before `Gms` and passes them to `Gms::new`.
 pub trait ViewListener: Send + Sync {
     /// Called with the members of each new view, before the application sees it.

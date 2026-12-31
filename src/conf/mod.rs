@@ -11,8 +11,8 @@ pub mod xml;
 
 pub use xml::{ProtocolConfig, XmlParseError};
 
-/// An ordered protocol stack configuration, `${VAR:default}`-substituted, ready to hand to
-/// `crate::stack::build_stack`.
+/// An ordered protocol stack configuration, `${VAR:default}`-substituted, ready to make a
+/// [`ProtocolStack`](crate::stack::ProtocolStack) of.
 pub type StackConfig = Vec<ProtocolConfig>;
 
 /// Parses a stack XML document and substitutes `${VAR:default}` in every attribute value

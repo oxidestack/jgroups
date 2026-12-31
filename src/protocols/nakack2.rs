@@ -1,4 +1,4 @@
-//! `Nakack2`: the `stack::AsyncProtocol` face of NAKACK2 (`upstream/src/org/jgroups/protocols/pbcast/NAKACK2.java`,
+//! `Nakack2`: the `stack::Protocol` face of NAKACK2 (`upstream/src/org/jgroups/protocols/pbcast/NAKACK2.java`,
 //! 1611 lines), narrowed to what an application-data multicast (`JChannel::send(None, ..)`) needs —
 //! in-order, gap-free delivery per originating sender, with unicast retransmission
 //! (`use_mcast_xmit=false`, the default). Of GMS's own control traffic, the messages upstream sends
@@ -32,7 +32,7 @@ use tokio::sync::Mutex;
 
 use crate::conf::ProtocolConfig;
 use crate::protocols::gms::ViewListener;
-use crate::stack::{AsyncProtocol, BoxFuture};
+use crate::stack::{BoxFuture, Protocol};
 use crate::transport::Transport;
 use crate::util::seqno_list::SeqnoList;
 use crate::util::table::Table;
@@ -97,7 +97,7 @@ struct State {
     /// `triggerXmit`'s one-round debounce.
     xmit_task_map: HashMap<Address, i64>,
     /// Messages made deliverable by the most recent `up_message`/retransmit-task pass, drained by
-    /// `AsyncProtocol::drain_ready` (see `stack::mod`'s doc comment on why this exists).
+    /// `Protocol::drain_ready` (see `stack::mod`'s doc comment on why this exists).
     ready: VecDeque<(Address, Message)>,
     /// `NAKACK2.stable_xmit_map`: per sender, the highest received seqno of the previous stability digest
     /// (`stable(Digest)`'s "last message dropped" check).
@@ -203,8 +203,8 @@ impl Nakack2 {
             st.ready.push_back((sender_physical.clone(), msg));
         }
         for m in drained {
-            // The physical sender, not the logical one — `AsyncProtocolStack::
-            // drain_ready` redrives this tuple through `up_message` on every protocol above
+            // The physical sender, not the logical one — the stack
+            // redrives this tuple through `up_message` on every protocol above
             // `Nakack2` (e.g. `Gms::up_message`'s `GMS_JOIN_REQ` handler, which calls
             // `remember_physical(logical, sender_physical)` on whatever `Address` it's handed),
             // exactly as it would for an in-order message arriving directly off the wire — so this
@@ -354,7 +354,7 @@ impl Nakack2 {
     /// `NAKACK2.down(Event.GET_DIGEST)` / `Event.GET_DIGEST_EVT`, as `protocols::stable::Stable`
     /// calls it directly rather than through a generic event (this crate's async chain has no
     /// event-passing mechanism below `up_message`/`down_message`/`drain_ready` — see
-    /// `stack::AsyncProtocol`'s doc comment; `Stable` holds a plain `Arc<Nakack2>`, the same
+    /// `stack::Protocol`'s doc comment; `Stable` holds a plain `Arc<Nakack2>`, the same
     /// concrete-reference pattern `stack::build_stack` already uses throughout, e.g. `Gms` holding
     /// `Arc<TcpPing>`). This node's own current `(hd, hr)` for itself (`sent`) plus every remote
     /// sender it has ever received from (`received`) — members it has never heard from are simply
@@ -522,11 +522,7 @@ impl ViewListener for Nakack2 {
     }
 }
 
-impl AsyncProtocol for Nakack2 {
-    fn name(&self) -> &'static str {
-        "NAKACK2"
-    }
-
+impl Protocol for Nakack2 {
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {
         Box::pin(async move { self.handle_down(msg).await })
     }
@@ -752,7 +748,7 @@ mod tests {
         let delivered = b.nakack2.drain_ready().await;
         assert_eq!(delivered.len(), 1);
         // `drain_ready`'s Address is the physical sender (matching `up_message`'s own
-        // contract, since `AsyncProtocolStack::drain_ready` redrives drained messages through
+        // contract, since the stack redrives drained messages through
         // it) — not the logical one. B received this frame from A's physical (bound socket)
         // address, not A's logical UUID.
         assert_eq!(delivered[0].0, *a.tcp.local_address());

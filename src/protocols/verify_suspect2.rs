@@ -25,7 +25,7 @@ use tokio::sync::Mutex;
 use crate::conf::ProtocolConfig;
 use crate::protocols::fd_all3::SuspectTarget;
 use crate::protocols::gms::ViewListener;
-use crate::stack::{AsyncProtocol, BoxFuture};
+use crate::stack::{BoxFuture, Protocol};
 use crate::transport::Transport;
 use crate::wire::address::Address;
 use crate::wire::header::{HeaderValue, VerifyHeader, VERIFY_ARE_YOU_DEAD, VERIFY_I_AM_NOT_DEAD};
@@ -231,11 +231,7 @@ impl ViewListener for VerifySuspect2 {
     }
 }
 
-impl AsyncProtocol for VerifySuspect2 {
-    fn name(&self) -> &'static str {
-        "VERIFY_SUSPECT2"
-    }
-
+impl Protocol for VerifySuspect2 {
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             let Some(HeaderValue::Verify(hdr)) = msg.get_header(PROT_ID_VERIFY_SUSPECT2) else {
@@ -245,7 +241,7 @@ impl AsyncProtocol for VerifySuspect2 {
             // `VERIFY_SUSPECT2.handle(VerifyHeader)`, `:162-185`: ARE_YOU_DEAD/I_AM_NOT_DEAD
             // handling spawns nothing, unlike `verify_suspect`/`start_timeout_task` (which need
             // `Arc<VerifySuspect2>` to spawn a timeout task) — inlined here directly since
-            // `AsyncProtocol::up_message` only ever gets `&self`.
+            // `Protocol::up_message` only ever gets `&self`.
             match hdr.kind {
                 VERIFY_ARE_YOU_DEAD => {
                     if let Some(from) = hdr.from {

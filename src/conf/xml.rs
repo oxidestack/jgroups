@@ -22,6 +22,17 @@ pub struct ProtocolConfig {
 }
 
 impl ProtocolConfig {
+    /// `new ProtocolConfiguration(name, properties)` without properties; add them with [`with`](Self::with).
+    pub fn new(name: &str) -> ProtocolConfig {
+        ProtocolConfig { name: name.to_string(), attrs: Vec::new() }
+    }
+
+    /// Adds an attribute.
+    pub fn with(mut self, key: &str, value: &str) -> ProtocolConfig {
+        self.attrs.push((key.to_string(), value.to_string()));
+        self
+    }
+
     /// The value of the attribute `key`, if the element has it.
     pub fn get(&self, key: &str) -> Option<&str> {
         self.attrs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())

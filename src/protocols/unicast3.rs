@@ -1,4 +1,4 @@
-//! `Unicast3`: the `stack::AsyncProtocol` face of UNICAST3 (`upstream/src/org/jgroups/protocols/UNICAST3.java`,
+//! `Unicast3`: the `stack::Protocol` face of UNICAST3 (`upstream/src/org/jgroups/protocols/UNICAST3.java`,
 //! 1488 lines) — per-peer reliable, in-order unicast delivery. Same narrowing rationale as
 //! `protocols::nakack2` (see its module doc comment): no `MessageBatch` bulk path, no JMX/stats, no
 //! delayed/batched ACKs (`ack_threshold`; this port acks every `DATA` it accepts, trading a little
@@ -43,7 +43,7 @@ use tokio::time::Instant;
 
 use crate::conf::ProtocolConfig;
 use crate::protocols::gms::ViewListener;
-use crate::stack::{AsyncProtocol, BoxFuture};
+use crate::stack::{BoxFuture, Protocol};
 use crate::transport::Transport;
 use crate::util::seqno_list::SeqnoList;
 use crate::util::table::Table;
@@ -290,7 +290,7 @@ impl Unicast3 {
         let highest_deliverable = conn.table.highest_delivered(); // == highest_deliverable() right after draining
         for m in drained {
             // The physical sender, not the logical one — see `Nakack2::handle_message`'s
-            // identical comment for why `AsyncProtocolStack::drain_ready`'s redrive needs this.
+            // identical comment for why the stack's redrive needs this.
             st.ready.push_back((sender_physical.clone(), m));
         }
         drop(st);
@@ -604,11 +604,7 @@ impl ViewListener for Unicast3 {
     }
 }
 
-impl AsyncProtocol for Unicast3 {
-    fn name(&self) -> &'static str {
-        "UNICAST3"
-    }
-
+impl Protocol for Unicast3 {
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {
         Box::pin(async move { self.handle_down(msg).await })
     }

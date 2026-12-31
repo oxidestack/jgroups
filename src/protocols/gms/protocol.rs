@@ -1,4 +1,4 @@
-//! `Gms`: the `stack::AsyncProtocol` face of GMS. Owns the coordinator/participant/client
+//! `Gms`: the `stack::Protocol` face of GMS. Owns the coordinator/participant/client
 //! state and the join/leave orchestration (`ClientGmsImpl`/`Leaver`/`CoordGmsImpl`, scoped as
 //! below). `crate::channel::JChannel` only ever calls `join`/`leave`/`view` on this type; it never
 //! matches `GmsHeader`s or builds GMS wire messages itself, so the channel holds no protocol-specific
@@ -38,7 +38,7 @@
 //! `VIEW_ACK`/`LEAVE_REQ`, `LEAVE_RSP` deliberately excepted — see `Gms::send_leave_rsp`)
 //! routes through `Unicast3` (see `Gms::send_reliable`), matching upstream's own stack shape
 //! (`GMS` sits above `UNICAST3`/`NAKACK2`); sent unreliably, a `VIEW` could be lost in a three- or
-//! five-way simultaneous join and the members never converged. This needs `AsyncProtocolStack::
+//! five-way simultaneous join and the members never converged. This needs `RunningStack::
 //! drain_ready` to redrive a drained message through the chain above whichever protocol buffered
 //! it (`stack/mod.rs`'s own doc comment) — without that, a `Unicast3`-delivered `VIEW`/`JOIN_RSP`
 //! would reach the application directly, never `Gms::up_message`.
@@ -59,7 +59,7 @@ use crate::protocols::discovery::{Discovery, PingData, Responses};
 use crate::protocols::fd_all3::SuspectTarget;
 use crate::protocols::nakack2::Nakack2;
 use crate::protocols::unicast3::Unicast3;
-use crate::stack::{AsyncProtocol, BoxFuture};
+use crate::stack::{BoxFuture, Protocol};
 use crate::transport::Transport;
 use crate::util::ack_collector::AckCollector;
 use crate::util::promise::Promise;
@@ -221,7 +221,7 @@ pub struct Gms {
     /// without a destination go through `Nakack2`, [`send_multicast`](Self::send_multicast)). A plain
     /// `Arc<Unicast3>` handle, the same concrete-reference pattern `Stable` already uses to reach
     /// `Nakack2` directly (no generic event path exists below `up_message`/`down_message`/
-    /// `drain_ready` — see `stack::AsyncProtocol`'s doc comment).
+    /// `drain_ready` — see `stack::Protocol`'s doc comment).
     unicast3: Arc<Unicast3>,
     /// The NAKACK2 whose digest a join carries: the coordinator reads it (`GMS.java:179-181`,
     /// `down(GET_DIGEST)`) and a joiner installs it (`NAKACK2.setDigest`). Set by `stack::build_stack`
@@ -306,7 +306,7 @@ impl Gms {
     /// `chain.down_message` then `tcp.send_wire` shape `crate::channel::JChannel::send` already
     /// uses for application data. On the *receiving* end, a message stamped this way is consumed by
     /// the receiver's own `Unicast3::up_message` and only resurfaces via `drain_ready` — which,
-    /// through `AsyncProtocolStack::drain_ready`, is redriven through every protocol
+    /// through the stack, is redriven through every protocol
     /// above `Unicast3` (including `Gms` itself) before being handed to the application, so
     /// `Gms::up_message`'s existing header-matching logic below runs unchanged either way.
     pub(super) async fn send_reliable(&self, physical_dest: &Address, msg: Message) {
@@ -1082,11 +1082,7 @@ fn payload_bytes(msg: &Message) -> &[u8] {
     }
 }
 
-impl AsyncProtocol for Gms {
-    fn name(&self) -> &'static str {
-        "GMS"
-    }
-
+impl Protocol for Gms {
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             let Some(HeaderValue::Gms(hdr)) = msg.get_header(PROT_ID_GMS) else {

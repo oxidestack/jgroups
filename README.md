@@ -28,7 +28,9 @@ for, and within that scope a difference from JGroups's behaviour is a bug.
 - **Reliable delivery, flow control, fragmentation**: `NAKACK2`, `UNICAST3`, `STABLE`, `UFC`, `MFC`, `FRAG2`.
 - **Configuration**: the JGroups stack XML, with `${VAR:default}` substitution as JGroups does it.
 
-A configuration that names a protocol outside this list is refused with a message naming it.
+A configuration that names a protocol outside this list is refused with a message naming it. An application can add
+protocols, discovery protocols and headers of its own: implement `stack::Protocol` and register it with
+`stack::add_protocol`.
 
 ## Version lines
 

@@ -4,8 +4,8 @@
 //! install themselves as a channel's `UpHandler` to run their own `RequestCorrelator` without going
 //! through the plain byte-payload `Receiver` callback.
 //!
-//! This also exercises the `AsyncProtocolStack::drain_ready` redrive that makes it possible at all:
-//! without it, a protocol spliced above `UNICAST3`/`NAKACK2` via `insert_protocol_below` (or an
+//! This also exercises the stack's redrive of drained messages that makes it possible at all:
+//! without it, a protocol spliced above `UNICAST3`/`NAKACK2` via `RunningStack::insert` (or an
 //! installed `UpHandler`) would only see a message that arrived *in order* — anything a buffering
 //! protocol had to hold and redeliver via `drain_ready` would bypass every protocol above it and go
 //! straight to the application. `RecordingProtocol` below is
@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jgroups::channel::{JChannel, UpHandler};
-use jgroups::stack::{AsyncProtocol, BoxFuture};
+use jgroups::stack::{BoxFuture, Position, Protocol, ProtocolClass};
 use jgroups::wire::address::Address;
 use jgroups::wire::header::{HeaderValue, RequestCorrelatorHeader, REQCORR_REQ};
 use jgroups::wire::ids::{PROT_ID_GMS, PROT_ID_REQUEST_CORRELATOR};
@@ -36,11 +36,7 @@ struct RecordingProtocol {
     saw_reliably_delivered_reqcorr_message: AtomicBool,
 }
 
-impl AsyncProtocol for RecordingProtocol {
-    fn name(&self) -> &'static str {
-        "RECORDER"
-    }
-
+impl Protocol for RecordingProtocol {
     fn up_message<'a>(&'a self, sender: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             if msg.get_header(PROT_ID_GMS).is_some() {
@@ -97,7 +93,7 @@ async fn a_spliced_protocol_above_the_reliable_layer_sees_both_direct_and_drain_
     // observe B's own JOIN_REQ/the coordinator's VIEW/JOIN_RSP traffic (the direct, never-buffered
     // path) as well as anything sent to B afterward.
     let recorder = Arc::new(RecordingProtocol::default());
-    b.insert_protocol_below("GMS", Box::new(recorder.clone())).await.unwrap();
+    b.stack().insert(ProtocolClass::instance("RECORDER", recorder.clone()), Position::Below, "GMS").await.unwrap();
 
     // Install an UpHandler on B before anything is sent, so it (not the plain receive() queue)
     // gets whatever reaches the top of the chain.

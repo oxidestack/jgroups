@@ -2,25 +2,16 @@
 //! (`upstream/src/org/jgroups/JChannel.java:727-760` for `connect`, plus the send/view/name
 //! accessors `JoinTest` and friends use).
 //!
-//! This module has nothing protocol-specific in it: no `GmsHeader`/`PingHeader` matching and no
-//! GMS/TCPPING wire messages built here. `JChannel::new` calls `stack::build_stack` (which binds the
-//! transport and constructs `protocols::discovery::TcpPing`/`protocols::gms::Gms` from the parsed
-//! XML), `connect`/`disconnect` call `Gms::join`/`leave` directly, `send` builds a plain application
-//! `Message` and drives it through the generic `stack::AsyncProtocolStack::down_message`, and the
-//! single background receive task (`Shared::run`) decodes each raw frame once (`Tcp::decode_received`,
-//! the transport boundary — see `stack/mod.rs`'s doc comment for why `Tcp` itself isn't a chain
-//! member) and drives the result through `AsyncProtocolStack::up_message`; whatever comes out the
-//! top unconsumed is, by construction, an application message, delivered with no header inspection
-//! of any kind. See `protocols::gms::protocol`'s module doc comment for what's new in GMS itself
-//! (`AckCollector`, `firstOfAllClients`'s retry side, `LEAVE_REQ`/`LEAVE_RSP`, the belated-JOIN_RSP
-//! fix) — none of that logic lives here anymore.
+//! This module has nothing protocol-specific in it: `connect`/`disconnect` call `Gms::join`/`leave`, `send` builds an
+//! application `Message` and gives it to the stack ([`RunningStack`]), and the stack's receive task hands back whatever
+//! no protocol consumed, which is, by construction, an application message.
 //!
 //! **Delivery**: what comes out of the chain, and what loops back, is handed to the application through
 //! TP's processing policy (`util::max_one_thread_per_sender`): an OOB message on a task of its own, regular messages
 //! in order per `(sender, multicast)`. A receiver that blocks therefore never stalls the receive task.
 //!
 //! **Single receive task, no blocking on more network input from inside a handler** (`Gms`'s
-//! `VIEW_ACK` wait is a detached spawned task precisely so it never blocks `Shared::run`, which is what delivers the very `VIEW_ACK` frames it's waiting for).
+//! `VIEW_ACK` wait is a detached spawned task precisely so it never blocks `RunningStack::run`, which is what delivers the very `VIEW_ACK` frames it's waiting for).
 
 use std::sync::Arc;
 
@@ -29,8 +20,7 @@ use tokio::task::JoinHandle;
 
 use crate::conf;
 use crate::protocols::gms::Gms;
-use crate::stack::{self, AsyncProtocolStack};
-use crate::transport::tcp::server::Received;
+use crate::stack::{self, ProtocolStack, RunningStack};
 use crate::transport::Transport;
 use crate::util::max_one_thread_per_sender::{Deliver, MaxOneThreadPerSender};
 use crate::wire::address::Address;
@@ -123,12 +113,7 @@ pub trait UpHandler: Send + Sync {
 /// Shared between the public `JChannel` handle and the background receive task.
 struct Shared {
     tcp: Arc<dyn Transport>,
-    /// `RwLock`, not a plain field: `insert_protocol_below` (test/ops hook, see its doc comment)
-    /// needs `&self`-only mutation, matching every other `JChannel`/`Shared` method — there is no
-    /// `&mut self` anywhere in this type's public surface, and adding one just for this would force
-    /// `JChannel::new`'s caller to hold an exclusive `&mut JChannel` for the rest of the channel's
-    /// life for no other reason.
-    chain: tokio::sync::RwLock<AsyncProtocolStack>,
+    stack: Arc<RunningStack>,
     app_tx: mpsc::UnboundedSender<(Address, Vec<u8>)>,
     /// See [`UpHandler`]'s doc comment. `None` (the default) keeps every existing
     /// caller's behaviour byte-for-byte unchanged — delivery only ever goes to `app_tx`/`receive()`.
@@ -142,34 +127,6 @@ struct Shared {
 }
 
 impl Shared {
-    /// The background receive task: decode once (the transport boundary), drive the result through
-    /// the protocol chain, deliver whatever comes out the top unconsumed. No protocol-specific
-    /// knowledge — `chain` decides what it wants; this loop just moves bytes.
-    async fn run(self: Arc<Self>, mut up_rx: mpsc::UnboundedReceiver<Received>) {
-        while let Some((sender_physical, bytes)) = up_rx.recv().await {
-            // One frame can carry several messages (JGroups' bundler sends `LIST` frames).
-            for (sender_physical, msg) in self.tcp.decode_received_all(sender_physical, &bytes) {
-                let chain = self.chain.read().await;
-                let up = chain.up_message(sender_physical, msg).await;
-                if let Some((_sender, msg)) = up {
-                    self.policy.process(msg);
-                }
-                // A buffering protocol (NAKACK2/UNICAST3) may have made more than one
-                // message deliverable from this single frame (a retransmission filling a gap can
-                // unblock a whole run of already-buffered messages) — see
-                // `stack::AsyncProtocol::drain_ready`'s doc comment for why this can't just be another
-                // `up_message` return value. `AsyncProtocolStack::drain_ready` itself
-                // redrives each drained message through every protocol above the one that drained it
-                // before returning it here, so what reaches `deliver_application_message` below has
-                // already been through the same header-consuming gauntlet an in-order message would
-                // have — see that method's own doc comment.
-                for (_sender, msg) in chain.drain_ready().await {
-                    self.policy.process(msg);
-                }
-            }
-        }
-    }
-
     /// Delivers one message that reached the top of the chain unconsumed — to the installed
     /// [`UpHandler`] if there is one (headers and flags intact), otherwise (every
     /// caller that never installs one) to the plain
@@ -216,14 +173,24 @@ pub struct JChannel {
 pub use crate::wire::header::RequestCorrelatorHeader;
 
 impl JChannel {
-    /// Binds the transport and builds the protocol chain from a `<config><TCP .../><TCPPING .../>
-    /// [<GMS .../>][<UFC .../>][<MFC .../>][<FRAG2 .../>]</config>` document (`stack::build_stack`).
-    /// Does not join a cluster yet; call [`connect`](Self::connect) for that, matching upstream's
-    /// `new JChannel(config)` / `channel.connect(name)` split.
+    /// `new JChannel(config)`: a channel with the stack a `<config>` document describes, its transport bound. It is in
+    /// no cluster until [`connect`](Self::connect). [`builder`](Self::builder) takes a stack from elsewhere, a name and
+    /// address generators.
     pub async fn new(stack_xml: &str) -> Result<JChannel, ChannelError> {
-        let protocols = conf::parse(stack_xml)?;
-        let local_logical = Address::random_uuid();
-        let (built, up_rx) = stack::build_stack(&protocols, local_logical).await?;
+        JChannel::builder(ProtocolStack::from_xml(stack_xml)?).build().await
+    }
+
+    /// A channel with this stack: a [`ProtocolStack`], or the configurations of its protocols
+    /// ([`StackConfig`](crate::conf::StackConfig)).
+    pub fn builder(stack: impl Into<ProtocolStack>) -> JChannelBuilder {
+        JChannelBuilder { stack: stack.into(), name: None, address_generators: Vec::new() }
+    }
+
+    async fn build(stack: &ProtocolStack, local: Address, name: Option<String>) -> Result<JChannel, ChannelError> {
+        let (built, incoming) = stack::build::build_stack(stack, local).await?;
+        if let Some(name) = &name {
+            crate::util::name_cache::add(built.gms.local_address(), name);
+        }
 
         let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
         built.gms.add_membership_listener(Arc::new(ConnectedOnFirstView(state.clone())));
@@ -241,8 +208,8 @@ impl JChannel {
                 })
             });
             Shared {
-                tcp: built.tcp,
-                chain: tokio::sync::RwLock::new(built.chain),
+                tcp: built.transport,
+                stack: built.stack,
                 app_tx,
                 up_handler: tokio::sync::RwLock::new(None),
                 policy: MaxOneThreadPerSender::new(deliver),
@@ -251,7 +218,10 @@ impl JChannel {
             }
         });
         built.gms.add_membership_listener(Arc::new(PolicyViewChange(Arc::downgrade(&shared))));
-        let recv_task = tokio::spawn(shared.clone().run(up_rx));
+        let recv_task = tokio::spawn({
+            let shared = shared.clone();
+            shared.stack.clone().run(incoming, move |msg| shared.policy.process(msg))
+        });
 
         Ok(JChannel {
             shared,
@@ -268,7 +238,7 @@ impl JChannel {
             stable: built.stable,
             state,
             app_rx: Mutex::new(app_rx),
-            name: Mutex::new(None),
+            name: Mutex::new(name),
             recv_task,
         })
     }
@@ -325,15 +295,13 @@ impl JChannel {
         self.merge3.clone()
     }
 
-    /// Test/ops hook mirroring `ProtocolStack.insertProtocol(_, Position.BELOW, name)`: splices a
-    /// harness protocol into the running chain. Used by `tests/join_delay_test.rs` to port
-    /// `JoinTest`'s inline `DELAY_JOIN_REQ` test class; no production code path calls this.
-    pub async fn insert_protocol_below(&self, name: &str, protocol: Box<dyn stack::AsyncProtocol>) -> Result<(), String> {
-        self.shared.chain.write().await.insert_below(name, protocol)
+    /// `JChannel.getProtocolStack()`: the channel's protocols, to find one by its type, or to put one of the
+    /// application's in or take it out while the channel runs.
+    pub fn stack(&self) -> &Arc<RunningStack> {
+        &self.shared.stack
     }
 
-    /// `JChannel.getProtocolStack().findProtocol(GMS.class)`: the `Gms` handle, for a test that
-    /// needs to construct a harness protocol wired directly to it (see `insert_protocol_below`).
+    /// `JChannel.getProtocolStack().findProtocol(GMS.class)`.
     pub fn gms(&self) -> Arc<Gms> {
         self.gms.clone()
     }
@@ -443,7 +411,14 @@ impl JChannel {
         if let Some(view) = self.gms.view().await {
             return Ok(view);
         }
-        Ok(self.gms.join(cluster_name).await?)
+        self.shared.stack.start(cluster_name).await?;
+        match self.gms.join(cluster_name).await {
+            Ok(view) => Ok(view),
+            Err(e) => {
+                self.shared.stack.stop().await;
+                Err(e.into())
+            }
+        }
     }
 
     /// `JChannel.send(Message)` (data-plane send, no GMS header — `msg.getHeader(gms.id) == null`
@@ -457,22 +432,7 @@ impl JChannel {
         if decision.send {
             let mut msg = Message::bytes(dest.clone(), payload.clone());
             msg.src = Some(self.local_address().clone());
-            // However many messages actually reach the bottom — usually one, more than one when
-            // `FRAG2` fragmented it. Every fragment keeps the original `dest`, so
-            // routing still keys off the outer `dest`, not each fragment's own.
-            let down = self.shared.chain.read().await.down_message(msg).await;
-            for msg in down {
-                match &dest {
-                    None => {
-                        self.shared.tcp.send_wire(None, &msg).await?;
-                    }
-                    Some(d) => {
-                        if let Some(physical) = self.shared.tcp.physical_for(d).await {
-                            self.shared.tcp.send_wire(Some(&physical), &msg).await?;
-                        }
-                    }
-                }
-            }
+            self.shared.stack.send(msg).await?;
         }
         if decision.loop_back {
             let mut msg = Message::bytes(dest, payload);
@@ -514,12 +474,11 @@ impl JChannel {
     /// given — headers and flags intact — unlike [`send`](Self::send)'s plain byte-payload
     /// convenience wrapper, which always builds a bare `Message` of its own and therefore can never
     /// carry a caller's own header (the send-side counterpart to
-    /// [`set_up_handler`](Self::set_up_handler)/[`UpHandler`], for a protocol spliced in via
-    /// [`insert_protocol_below`](Self::insert_protocol_below) — or a direct `UpHandler` — that wants
+    /// [`set_up_handler`](Self::set_up_handler)/[`UpHandler`], for one that wants
     /// end-to-end control of its own wire format, the way `RequestCorrelator`/`MessageDispatcher`
     /// do upstream). `msg.dest`/`msg.src` and any transient flags the caller already set
     /// (`TRANSIENT_FLAG_DONT_LOOPBACK` included) are honoured exactly as
-    /// `crate::transport::tp::decide_send` and `AsyncProtocolStack::down_message` already interpret
+    /// `crate::transport::tp::decide_send` and the stack already interpret
     /// them for [`send`](Self::send)'s own plain sends.
     pub async fn send_message(&self, mut msg: Message) -> Result<(), ChannelError> {
         if msg.src.is_none() {
@@ -530,19 +489,7 @@ impl JChannel {
         let decision =
             crate::transport::tp::decide_send(dest.as_ref(), Some(self.local_address()), dont_loopback, Some(self.physical_address()));
         if decision.send {
-            let down = self.shared.chain.read().await.down_message(msg.clone()).await;
-            for m in down {
-                match &dest {
-                    None => {
-                        self.shared.tcp.send_wire(None, &m).await?;
-                    }
-                    Some(d) => {
-                        if let Some(physical) = self.shared.tcp.physical_for(d).await {
-                            self.shared.tcp.send_wire(Some(&physical), &m).await?;
-                        }
-                    }
-                }
-            }
+            self.shared.stack.send(msg.clone()).await?;
         }
         if decision.loop_back {
             self.shared.policy.process(msg); // TP.loopback
@@ -556,7 +503,9 @@ impl JChannel {
         if self.is_connected() {
             self.state.store(0, std::sync::atomic::Ordering::SeqCst);
         }
+        self.shared.stack.before_leave().await;
         self.gms.leave().await;
+        self.shared.stack.stop().await;
         self.shared.tcp.stop().await;
         self.recv_task.abort();
         self.shared.policy.destroy();
@@ -585,7 +534,81 @@ impl JChannel {
         }
         self.shared.tcp.stop().await;
         self.recv_task.abort();
+        self.shared.stack.kill().await;
     }
+}
+
+type AddressGenerator = Box<dyn Fn(&str) -> Address + Send + Sync>;
+
+/// What a channel is made with, from [`JChannel::builder`].
+///
+/// ```no_run
+/// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
+/// use jgroups::channel::JChannel;
+/// use jgroups::stack::ProtocolStack;
+/// use jgroups::wire::address::Address;
+///
+/// let stack = ProtocolStack::from_xml("<config><SHARED_LOOPBACK/><SHARED_LOOPBACK_PING/></config>")?;
+/// let channel = JChannel::builder(stack).name("node-a").address_generator(|_name| Address::random_uuid()).build().await?;
+/// channel.connect("demo").await?;
+/// # Ok(())
+/// # }
+/// ```
+#[must_use = "a builder makes no channel until build"]
+pub struct JChannelBuilder {
+    stack: ProtocolStack,
+    name: Option<String>,
+    address_generators: Vec<AddressGenerator>,
+}
+
+impl JChannelBuilder {
+    /// `JChannel.name(String)`: the logical name; without one the channel gets a generated one.
+    pub fn name(mut self, name: &str) -> JChannelBuilder {
+        self.name = Some(name.to_string());
+        self
+    }
+
+    /// `JChannel.addAddressGenerator(AddressGenerator)`: makes the channel's address from its logical name, a random
+    /// UUID otherwise. With several, their addresses are put together into the first: the entries of the later ones it
+    /// does not have yet, and all their flags; an address that is not an [`Address::ExtendedUuid`] is then left out.
+    pub fn address_generator(mut self, generator: impl Fn(&str) -> Address + Send + Sync + 'static) -> JChannelBuilder {
+        self.address_generators.push(Box::new(generator));
+        self
+    }
+
+    /// Creates the protocols and binds the transport.
+    pub async fn build(self) -> Result<JChannel, ChannelError> {
+        let mut name = self.name.filter(|n| !n.is_empty());
+        if self.address_generators.is_empty() {
+            return JChannel::build(&self.stack, Address::random_uuid(), name).await;
+        }
+        let name = name.get_or_insert_with(crate::util::name_cache::generate_local_name).clone();
+        let addresses = self.address_generators.iter().map(|generate| generate(&name)).collect();
+        JChannel::build(&self.stack, merge_addresses(addresses), Some(name)).await
+    }
+}
+
+/// `JChannel.generateAddress(String)`, given what each generator returned.
+fn merge_addresses(mut addresses: Vec<Address>) -> Address {
+    if addresses.len() == 1 {
+        return addresses.remove(0);
+    }
+    let mut extended = addresses.into_iter().filter(|a| matches!(a, Address::ExtendedUuid { .. }));
+    let Some(mut merged) = extended.next() else { return Address::random_uuid() };
+    if let Address::ExtendedUuid { flags, entries, .. } = &mut merged {
+        for other in extended {
+            // `FlagsUUID.addContents`, `ExtendedUUID.addContents`
+            if let Address::ExtendedUuid { flags: f, entries: more, .. } = other {
+                *flags |= f;
+                for (key, value) in more {
+                    if !entries.iter().any(|(k, _)| *k == key) {
+                        entries.push((key, value));
+                    }
+                }
+            }
+        }
+    }
+    merged
 }
 
 #[cfg(test)]
