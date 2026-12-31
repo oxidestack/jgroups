@@ -544,8 +544,12 @@ impl Gms {
         {
             let mut st = self.state.lock().await;
             st.ltime = st.ltime.max(view.view_id.id);
-            if st.view.is_none() {
-                self.requests.resume(); // ServerGmsImpl.init: a member with a view takes requests again
+            match &st.view {
+                // `GMS.installView`: a view whose id is not above ours is discarded. Decided under the lock that
+                // stores it: a VIEW handler's own earlier look at the view id can be overtaken.
+                Some(current) if view.view_id.compare_to_ids(&current.view_id) != std::cmp::Ordering::Greater => return,
+                Some(_) => {}
+                None => self.requests.resume(), // ServerGmsImpl.init: a member with a view takes requests again
             }
             st.view = Some(view.clone());
             st.subgroups = subgroups.clone();
