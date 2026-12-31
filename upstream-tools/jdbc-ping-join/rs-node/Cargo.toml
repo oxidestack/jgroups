@@ -1,0 +1,14 @@
+# The jgroups-rs node of the JDBC_PING2 join: its ping table is PostgreSQL through tokio-postgres, as an application's
+# would be. Built by ../run.sh, never published.
+[package]
+name = "rs-node"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+jgroups = { path = "../../.." }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+tokio-postgres = "0.7"
+
+[workspace]
