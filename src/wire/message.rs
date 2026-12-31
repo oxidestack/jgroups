@@ -319,25 +319,14 @@ impl Message {
         })
     }
 
-    fn headers_marshalled_size(&self, excluded: &[i16]) -> usize {
-        let mut retval = 0;
-        for (id, hdr) in &self.headers {
-            if excluded.contains(id) {
-                continue;
-            }
-            retval += 4; // prot_id (2) + magic_id (2)
-            retval += hdr.serialized_size();
-        }
-        retval
+    fn headers_marshalled_size(&self) -> usize {
+        // prot_id (2) + magic_id (2) + body
+        self.headers.iter().map(|(_, hdr)| 4 + hdr.serialized_size()).sum()
     }
 
-    fn write_headers(&self, out: &mut Vec<u8>, excluded: &[i16]) {
-        let count = self.headers.iter().filter(|(id, _)| !excluded.contains(id)).count();
-        out.write_i16(count as i16);
+    fn write_headers(&self, out: &mut Vec<u8>) {
+        out.write_i16(self.headers.len() as i16);
         for (id, hdr) in &self.headers {
-            if excluded.contains(id) {
-                continue;
-            }
             out.write_i16(*id);
             out.write_i16(hdr.magic_id());
             hdr.write_to(out);
@@ -370,7 +359,7 @@ impl Message {
             retval += address::size(Some(src));
         }
         retval += 2; // number of headers
-        retval += self.headers_marshalled_size(&[]);
+        retval += self.headers_marshalled_size();
         retval + self.sizeof_payload()
     }
 
@@ -392,16 +381,14 @@ impl Message {
         if let Some(src) = &self.src {
             address::write_address(Some(src), out);
         }
-        self.write_headers(out, &[]);
+        self.write_headers(out);
         self.write_payload(out);
     }
 
-    /// `BaseMessage.writeToNoAddrs(Address, DataOutput, short...)`, `BaseMessage.java:276-299`:
-    /// used by the batch frame, which carries `dest`/`src` once for the whole batch instead of per
-    /// message. `src` is written only when it differs from the batch's `src` (or when the batch's
-    /// `src` is itself absent); `excluded_headers` lets the batch framing drop the `TpHeader` every
-    /// message in a batch shares.
-    pub fn write_to_no_addrs(&self, batch_src: Option<&Address>, excluded_headers: &[i16], out: &mut Vec<u8>) {
+    /// `BaseMessage.writeToNoAddrs(Address, DataOutput)`: used by the batch frame, which carries `dest`/`src` once
+    /// for the whole batch instead of per message. `src` is written only when it differs from the batch's `src` (or
+    /// when the batch's `src` is itself absent). Every header is written, the `TpHeader` included.
+    pub fn write_to_no_addrs(&self, batch_src: Option<&Address>, out: &mut Vec<u8>) {
         let write_src_addr = batch_src.is_none() || (self.src.is_some() && self.src.as_ref() != batch_src);
         let mut leading = 0u8;
         if write_src_addr {
@@ -412,7 +399,7 @@ impl Message {
         if write_src_addr {
             address::write_address(self.src.as_ref(), out);
         }
-        self.write_headers(out, excluded_headers);
+        self.write_headers(out);
         self.write_payload(out);
     }
 
@@ -579,7 +566,7 @@ mod tests {
         assert_eq!(copy, m);
     }
 
-    // Full single-message frame, cross-checked against the real jgroups-5.2.28.Final jar.
+    // Full single-message frame, cross-checked against the real jgroups-5.3.16.Final jar.
     #[test]
     fn matches_upstream_vectors() {
         let v = vectors::load();

@@ -41,6 +41,8 @@ pub const PROT_ID_TCP: i16 = 17;
 pub const PROT_ID_FD_ALL3: i16 = 70;
 /// The protocol id of `VERIFY_SUSPECT2`, which double-checks a suspected member.
 pub const PROT_ID_VERIFY_SUSPECT2: i16 = 72;
+/// The protocol id of `JDBC_PING2`, which 5.3 adds; the protocol itself is not ported.
+pub const PROT_ID_JDBC_PING2: i16 = 75;
 /// The id `RequestCorrelator` (Infinispan's dispatcher) puts its header under.
 pub const PROT_ID_REQUEST_CORRELATOR: i16 = 200;
 
@@ -109,9 +111,9 @@ mod tests {
     use crate::wire::vectors;
 
     /// Every constant above against `ClassConfigurator.getProtocolId`/`getMagicNumber` of the real
-    /// jgroups-5.2.28.Final jar (`ids.*` lines of `tests/vectors/wire.vectors`).
+    /// jgroups-5.3.16.Final jar (`ids.*` lines of `tests/vectors/wire.vectors`).
     #[test]
-    fn ids_match_the_5_2_28_jar() {
+    fn ids_match_the_5_3_16_jar() {
         let map = vectors::load();
         let id = |k: &str| -> i16 { vectors::get_raw(&map, k).parse().unwrap() };
         for (name, v) in [
@@ -131,6 +133,7 @@ mod tests {
             ("DNS_PING", PROT_ID_DNS_PING),
             ("FD_ALL3", PROT_ID_FD_ALL3),
             ("VERIFY_SUSPECT2", PROT_ID_VERIFY_SUSPECT2),
+            ("JDBC_PING2", PROT_ID_JDBC_PING2),
         ] {
             assert_eq!(id(&format!("ids.proto.{name}")), v, "protocol id {name}");
         }

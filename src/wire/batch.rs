@@ -1,6 +1,5 @@
 //! `MessageBatch` (`upstream/src/org/jgroups/util/MessageBatch.java`) and the batch wire frame
-//! (`Util.writeMessageListHeader`/`writeMessageList`/`readMessageBatch`, `Util.java:1435-1491,
-//! 1530-1556`).
+//! (`Util.writeMessageListHeader`/`writeMessageList`/`readMessageBatch`).
 //!
 //! Upstream's message storage is `FastArray<Message>`, a manually-managed array that keeps
 //! removed slots `null` rather than shifting elements, because that's cheap for the hot
@@ -221,25 +220,21 @@ pub fn write_message_list_header(
     out.write_i32(num_msgs);
 }
 
-/// `Util.writeMessageList(Address, Address, byte[], List<Message>, DataOutput, boolean, short)`,
-/// `Util.java:1433-1443`: the header above, then `count` × (`short type` + the message without
-/// addresses, `Message::write_to_no_addrs`). `transport_id`, when given, is the protocol id whose
-/// header (normally `TpHeader`, shared by every message in the batch) is left out per message and
-/// re-added once on the receiving side.
+/// `Util.writeMessageList(Address, Address, byte[], List<Message>, DataOutput, boolean)`: the header above, then
+/// `count` × (`short type` + the message without addresses, `Message::write_to_no_addrs`). Each message keeps all
+/// its headers, its `TpHeader` among them.
 pub fn write_message_list(
     dest: Option<&Address>,
     src: Option<&Address>,
     cluster_name: Option<&[u8]>,
     msgs: &[Message],
     multicast: bool,
-    transport_id: Option<i16>,
     out: &mut Vec<u8>,
 ) {
     write_message_list_header(dest, src, cluster_name, msgs.len() as i32, multicast, out);
-    let excluded: &[i16] = transport_id.as_slice();
     for msg in msgs {
         out.write_i16(msg.get_type());
-        msg.write_to_no_addrs(src, excluded, out);
+        msg.write_to_no_addrs(src, out);
     }
 }
 
@@ -299,6 +294,8 @@ pub fn try_read_message_batch(inp: &mut WireReader<'_>) -> WireResult<(u16, bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wire::header::{HeaderValue, TpHeader};
+    use crate::wire::ids::PROT_ID_TP;
     use crate::wire::vectors;
 
     fn msg(oob: bool) -> Message {
@@ -387,7 +384,7 @@ mod tests {
         assert!(b.any_match(|m| !m.is_flag_set(message::FLAG_OOB)));
     }
 
-    // Batch header framing, cross-checked against the real jgroups-5.2.28.Final jar.
+    // Batch header framing, cross-checked against the real jgroups-5.3.16.Final jar.
     #[test]
     fn matches_upstream_header_vector() {
         let v = vectors::load();
@@ -396,6 +393,25 @@ mod tests {
         let mut out = Vec::new();
         write_message_list_header(Some(&ip4), Some(&u1), Some(b"democluster"), 2, false, &mut out);
         assert_eq!(out, vectors::get(&v, "batch.header").bytes);
+    }
+
+    // A whole bundled frame from the jar: read, then written back byte for byte.
+    #[test]
+    fn matches_upstream_list_vector() {
+        let v = vectors::load();
+        let bytes = &vectors::get(&v, "batch.list").bytes;
+        let mut r = WireReader::new(bytes);
+        let (version, multicast, reg, oob) = read_message_batch(&mut r);
+        assert!(r.is_empty());
+        assert_eq!(version, crate::wire::version::VERSION);
+        let (reg, oob) = (reg.unwrap(), oob.unwrap());
+        // the jar's frame holds the regular message first
+        let msgs: Vec<Message> = reg.iter().chain(oob.iter()).cloned().collect();
+        let tp = HeaderValue::Tp(TpHeader::new("democluster"));
+        assert!(msgs.iter().all(|m| m.get_header(PROT_ID_TP) == Some(&tp)));
+        let mut out = Vec::new();
+        write_message_list(reg.dest.as_ref(), reg.sender.as_ref(), reg.cluster_name.as_deref(), &msgs, multicast, &mut out);
+        assert_eq!(&out, bytes);
     }
 
     #[test]
@@ -408,7 +424,7 @@ mod tests {
         let msgs = vec![m1, m2];
 
         let mut out = Vec::new();
-        write_message_list(Some(&ip4), Some(&u1), Some(b"cl"), &msgs, false, None, &mut out);
+        write_message_list(Some(&ip4), Some(&u1), Some(b"cl"), &msgs, false, &mut out);
 
         let mut r = WireReader::new(&out);
         let (version, multicast, reg, oob) = read_message_batch(&mut r);

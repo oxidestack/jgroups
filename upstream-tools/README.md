@@ -8,8 +8,8 @@ because that submodule is upstream's own pinned source, read-only (see the repo 
 
 Produces `tests/vectors/wire.vectors`: byte vectors for the wire codec (`src/wire/`), captured by
 calling `ClassConfigurator` (protocol and magic ids, `ids.*` lines), `org.jgroups.util.Bits`, `Version`, `UUID`/`ExtendedUUID`/`IpAddress`, every in-scope
-concrete `Header`, and `Util.writeMessage`/`writeMessageListHeader` on the **real**
-`jgroups-5.2.28.Final` jar — not hand-derived. This is the primary reason `src/wire/`'s tests are
+concrete `Header`, `Util.writeMessage`/`writeMessageList` and `Discovery.marshal` on the **real**
+`jgroups-5.3.16.Final` jar — not hand-derived. This is the primary reason `src/wire/`'s tests are
 trustworthy: they assert against what upstream's own code actually emits, not against a
 re-implementation's idea of what it should emit.
 
@@ -21,10 +21,8 @@ cd upstream-tools/vector-harness
 ./regenerate.sh /path/to/other/output.vectors # or write elsewhere, e.g. to diff by hand
 ```
 
-Requires a JDK (17+) and Maven. The jar comes from Maven Central
-(`org.jgroups:jgroups:5.2.28.Final`) via the ordinary dependency-resolution path in
-`vector-harness/pom.xml` — the first run needs network access; afterwards it's cached under
-`~/.m2/repository/org/jgroups/jgroups/5.2.28.Final/` and every later run is offline.
+Requires Docker only: the script compiles and runs the harness in a pinned Maven container, which fetches
+`org.jgroups:jgroups:5.3.16.Final` from Maven Central (the version `vector-harness/pom.xml` names) on every run.
 
 To confirm the checked-in vectors still match:
 
@@ -35,11 +33,9 @@ cmp /tmp/wire.vectors.check ../../tests/vectors/wire.vectors && echo "byte-ident
 
 ### If the pinned JGroups version ever changes
 
-`upstream/` is pinned to `jgroups-5.3.16.Final`, while the harness and the vectors are still 5.2.28.Final's: the wire
-format has not been ported yet. Porting it moves `vector-harness/pom.xml`'s `<version>` to match, reruns
-`regenerate.sh`, and needs `src/wire/version.rs`'s `VERSION` constant (and any byte-length assertions that depend on it)
-updated to the new vectors, which are the source of truth. Until a file is ported, the `upstream/` line numbers its
-comments cite are those of 5.2.28.Final.
+Move `vector-harness/pom.xml`'s `<version>` to match `upstream/`, rerun `regenerate.sh` and `capture/capture.sh`, and
+change `src/wire/` until the tests pass against the new vectors, which are the source of truth. Until a file is ported,
+the `upstream/` line numbers its comments cite are those of the version it was ported from.
 
 ### Why a separate Maven project instead of building against `upstream/`
 
@@ -47,4 +43,17 @@ comments cite are those of 5.2.28.Final.
 license), but building it standalone pulls in its full dependency set (logging frameworks, a JMX
 bridge, etc.) for no benefit here — all this harness needs is the classes at runtime. Depending on
 the published jar from Maven Central is simpler and just as faithful: it's the same
-jgroups-5.2.28.Final bytecode either way.
+jgroups-5.3.16.Final bytecode either way.
+
+## vector-harness/capture
+
+Produces `tests/vectors/mixed_cluster_frames.vectors`: frames captured off the wire of two-node clusters over TCP, a pair
+of `jgroups-5.3.16.Final` nodes and then one of them with a `jgroups-rs` node (`rs-node/`), in both join orders.
+
+```sh
+cd upstream-tools/vector-harness/capture
+./capture.sh            # requires Docker and python3
+```
+
+The run fails unless every node received the other's multicasts, fragmented message and unicast. Addresses, ports and
+UUIDs differ from run to run, so this file is re-recorded as a whole and never compared byte for byte.

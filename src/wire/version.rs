@@ -4,7 +4,7 @@
 //! Upstream loads major/minor/micro from a `JGROUPS_VERSION.properties` resource baked into the
 //! jar at build time and exposes two `System`-property toggles (`jgroups.version_check`,
 //! `jgroups.version_check_micro`) read once into static state (`Version.java:88-96`). Neither fits
-//! a library crate with no static init magic: [`VERSION`] is the jgroups-5.2.28.Final constant
+//! a library crate with no static init magic: [`VERSION`] is the jgroups-5.3.16.Final constant
 //! (confirmed against the real jar via the harness vector `version.value`, not hand-derived), and
 //! the two checks upstream reads from system properties are parameters here
 //! (`is_binary_compatible`'s `version_check`/`version_check_micro`) rather than global mutable
@@ -16,9 +16,9 @@ const MAJOR_MASK: u16 = 0xf800; // 1111100000000000
 const MINOR_MASK: u16 = 0x07c0; //      11111000000
 const MICRO_MASK: u16 = 0x003f; //           111111
 
-/// `Version.encode(5, 2, 28)` (`Version.java:142-144`) — jgroups-5.2.28.Final's wire version.
-/// Cross-checked against the real jar: harness vector `version.value` = 10396.
-pub const VERSION: u16 = 10396;
+/// `Version.encode(5, 3, 16)` (`Version.java:142-144`) — jgroups-5.3.16.Final's wire version.
+/// Cross-checked against the real jar: harness vector `version.value` = 10448.
+pub const VERSION: u16 = 10448;
 
 /// `Version.encode(int, int, int)`, `Version.java:142-144`.
 pub fn encode(major: u16, minor: u16, micro: u16) -> u16 {
@@ -130,30 +130,21 @@ mod tests {
         assert!(!is_same(0));
     }
 
-    // Cross-check against the real jar: Version.version, Version.print(Version.version) and
-    // Version.encode(5,2,28) as computed by the actual upstream class, not hand-derived.
+    // Cross-check against the real jar: Version.version, Version.print, Version.encode and
+    // Version.isBinaryCompatible as computed by the actual upstream class, not hand-derived.
     #[test]
     fn matches_upstream_vectors() {
         let v = vectors::load();
-        let value: u16 = vectors::get_raw(&v, "version.value").parse().unwrap();
-        assert_eq!(value, VERSION);
-
-        let printed = vectors::get_raw(&v, "version.print");
-        assert_eq!(printed, print(VERSION));
-
-        let encoded_5_2_28: u16 = vectors::get_raw(&v, "version.encode.5.2.28").parse().unwrap();
-        assert_eq!(encoded_5_2_28, encode(5, 2, 28));
-        assert_eq!(encoded_5_2_28, VERSION);
-
-        let encoded_5_2_0: u16 = vectors::get_raw(&v, "version.encode.5.2.0").parse().unwrap();
-        assert_eq!(encoded_5_2_0, encode(5, 2, 0));
-
-        let same_1: bool = vectors::get_raw(&v, "version.same.1").parse().unwrap();
-        assert!(same_1);
-        assert!(is_same(encode(5, 2, 28)));
-
-        let same_0: bool = vectors::get_raw(&v, "version.same.0").parse().unwrap();
-        assert!(!same_0);
-        assert!(!is_same(0));
+        let num = |k: &str| -> u16 { vectors::get_raw(&v, k).parse().unwrap() };
+        let flag = |k: &str| -> bool { vectors::get_raw(&v, k).parse().unwrap() };
+        assert_eq!(num("version.value"), VERSION);
+        assert_eq!(vectors::get_raw(&v, "version.print"), print(VERSION));
+        assert_eq!(num("version.encode.5.3.16"), encode(5, 3, 16));
+        assert_eq!(num("version.encode.5.3.0"), encode(5, 3, 0));
+        assert_eq!(num("version.encode.5.2.28"), encode(5, 2, 28));
+        assert_eq!(flag("version.same.1"), is_same(encode(5, 3, 16)));
+        assert_eq!(flag("version.same.0"), is_same(0));
+        assert_eq!(flag("version.compatible.5.3.0"), is_binary_compatible(encode(5, 3, 0), VERSION, true, false));
+        assert_eq!(flag("version.compatible.5.2.28"), is_binary_compatible(encode(5, 2, 28), VERSION, true, false));
     }
 }

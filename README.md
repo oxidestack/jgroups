@@ -13,8 +13,9 @@ It is built to interoperate with JGroups on the wire: a Rust node and a Java nod
 cluster. [mock-server](https://github.com/oxidestack/mock-server) uses it for clustering.
 
 Status: this is the `v5.3` branch, where the port of 5.3.16.Final is in progress and nothing is released yet. The
-code here still speaks the wire format of 5.2.28.Final, so it joins clusters of 5.2.28 nodes and not of 5.3 ones. The
-released port of 5.2.28.Final is `0.1.x`, on the `v5.2` and `main` branches.
+code here speaks the wire format of 5.3.16.Final, so it joins clusters of 5.3 nodes and not of 5.2 ones; behaviour
+that 5.3 changed without changing the bytes is still 5.2.28.Final's. The released port of 5.2.28.Final is `0.1.x`, on
+the `v5.2` and `main` branches.
 
 ## What it covers
 

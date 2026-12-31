@@ -415,7 +415,7 @@ mod tests {
     }
 
     // SizeTest#testUUID / testIpAddress / testWriteAddress / testWriteAddresses, cross-checked
-    // against the real jgroups-5.2.28.Final jar.
+    // against the real jgroups-5.3.16.Final jar.
     #[test]
     fn matches_upstream_vectors() {
         let v = vectors::load();
