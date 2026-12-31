@@ -150,6 +150,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
+          # A pull request's default checkout is GitHub's merge of its head into the base, which the commit check
+          # refuses as a merge commit: check what a rebase merge lands, the head's own commits.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
           submodules: false
       - run: apt-get update && apt-get install -y --no-install-recommends ripgrep python3
