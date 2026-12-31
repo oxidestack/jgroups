@@ -21,8 +21,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const LIST: u8 = 1;
 /// `TP.MULTICAST`.
 const MULTICAST: u8 = 2;
-/// The magic ids of `Digest` and `MutableDigest`, which share their bytes.
-const MUTABLE_DIGEST_OBJECT: [u8; 3] = [1, 0, 10];
 
 fn unhex(s: &str) -> Vec<u8> {
     (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
@@ -91,20 +89,13 @@ fn the_captured_handshakes_are_cookie_version_and_the_senders_address() {
 #[test]
 fn every_captured_frame_round_trips_through_the_message_codec() {
     let (mut single, mut bundled) = (0, 0);
-    for (name, mut frame) in lines().into_iter().filter(|(k, _)| k.contains(".frame.")) {
+    for (name, frame) in lines().into_iter().filter(|(k, _)| k.contains(".frame.")) {
         if frame[2] & LIST == 0 {
             single += 1;
         } else {
             bundled += 1;
         }
         let again = round_trip(&name, &frame);
-        // STABLE gossips a `MutableDigest`, which reads as the `Digest` it is on the wire and is written back as one:
-        // the magic id is the one byte that differs.
-        if frame != again
-            && let Some(at) = frame.windows(3).position(|w| w == MUTABLE_DIGEST_OBJECT)
-        {
-            frame[at + 2] = 9;
-        }
         assert_eq!(again, frame, "{name}: re-encoded frame differs");
     }
     assert!(single >= 20 && bundled >= 1, "single {single}, bundled {bundled}");

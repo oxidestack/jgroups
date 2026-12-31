@@ -322,7 +322,7 @@ impl AsyncProtocol for Stable {
                 return Some((sender_physical, msg));
             };
             let hdr = hdr.clone();
-            let Payload::Object(Some(ObjectPayload::Digest(digest))) = msg.payload.clone() else {
+            let Payload::Object(Some(ObjectPayload::Digest(digest) | ObjectPayload::MutableDigest(digest))) = msg.payload.clone() else {
                 return None; // malformed — consumed either way, nothing to pass up
             };
             match hdr.kind {
