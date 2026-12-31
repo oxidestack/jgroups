@@ -20,7 +20,11 @@ use crate::stack::BoxFuture;
 use crate::transport::Transport;
 
 pub mod dns_ping;
+pub mod file_ping;
+pub mod jdbc_ping2;
 pub mod ping_data;
+pub mod ping_table;
+pub mod ping_text;
 pub mod protocol;
 pub mod resolver;
 pub mod responses;
