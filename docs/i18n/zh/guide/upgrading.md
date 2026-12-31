@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](../../../guide/upgrading.md) · [Русский](../../ru/guide/upgrading.md) · **中文** · [Español](../../es/guide/upgrading.md)
 <!-- languages:end -->
-<!-- translation of docs/guide/upgrading.md: ec4fcb04d2e5 -->
+<!-- translation of docs/guide/upgrading.md: 73336cfec397 -->
 
 如何把项目从它所依赖的 jgroups 版本升级到更新的版本。找到比你当前版本新的每个版本的章节，并按从旧到新的顺序逐一应用：从
 0.1.0 升级到更高版本，意味着要应用中间每个版本的章节，再应用目标版本的章节。无需任何改动的版本也会明确说明。然后一步
@@ -28,10 +28,24 @@ API；新的修订版本（从 0.1.0 到 0.1.1）不会。
 4. 集群逐个节点升级。每个版本都使用它所移植的 JGroups 版本的线路格式（wire format），因此它的节点、上一个版本的节点以及该
    JGroups 版本的 Java 节点可以组成同一个集群。移植了不同 JGroups 版本的发布会在 **Action required** 中说明，并解释这对混合集群意味着什么。
 
-## 升级到 X.Y.Z（首个版本，版本号和日期尚未确定）
+## 升级到 0.2.0
 
-<!-- Placeholder: replace "X.Y.Z" in this heading with the first release's number when it is cut (expected 0.1.0).
-     Every later release gets its own section above this one. -->
+尚未发布；本节随移植进展而补充。`0.2.x` 移植 JGroups 5.3.16.Final，`0.1.x` 移植 JGroups 5.2.28.Final。
+
+### Action required
+
+JGroups 5.3 的线路格式与 5.2 不兼容：一旦 `0.2.0` 使用新格式，集群就无法逐个节点升级。请停止所有节点（包括 Java
+节点），然后让它们全部以 JGroups 5.3 或 `0.2.x` 启动。
+
+### Deprecated
+
+无。
+
+### Removed
+
+与 JGroups 5.2 节点的互通；如需要，请继续使用 `0.1.x`。
+
+## 升级到 0.1.0
 
 jgroups 的首个版本：移植了 JGroups 5.2.28.Final 的通道、组成员管理、故障检测、可靠投递和 TCP 传输，并在线路协议层面与该版本的
 Java 节点互通。没有可以升级的旧版本。

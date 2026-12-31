@@ -3,16 +3,18 @@
 <!-- languages:begin -->
 [English](README.md) · [Русский](README.ru.md) · **中文** · [Español](README.es.md)
 <!-- languages:end -->
-<!-- translation of README.md: 6e486bef40db -->
+<!-- translation of README.md: 626c5534859d -->
 
-[JGroups](https://github.com/belaban/JGroups) 5.2.28.Final 的非官方 Rust 移植。JGroups 是用于可靠集群通信的 Java
+[JGroups](https://github.com/belaban/JGroups) 5.3.16.Final 的非官方 Rust 移植。JGroups 是用于可靠集群通信的 Java
 工具包：通道、组成员管理（GMS）、故障检测、消息可靠性以及 TCP 传输。本项目与 JGroups 项目没有关联，也未获得其认可；JGroups
 的代码采用 Apache License 2.0 许可，并固定在 `upstream/` 下以供参考。
 
 它在线路协议层面与 JGroups 互通：同一版本的 Rust 节点和 Java 节点可以加入同一个集群。
 [mock-server](https://github.com/oxidestack/mock-server) 用它实现集群功能。
 
-状态：尚未发布。该 crate 还没有在 crates.io 上发布；首个版本将是 `0.1.0`。
+状态：这是 `v5.3` 分支，5.3.16.Final 的移植正在这里进行，尚未发布任何版本。此处的代码目前仍使用 5.2.28.Final
+的线路格式，因此只能加入 5.2.28 节点的集群，不能加入 5.3 节点的集群。已发布的 5.2.28.Final 移植是 `0.1.x`，位于
+`v5.2` 和 `main` 分支。
 
 ## 涵盖范围
 
@@ -26,9 +28,21 @@ JGroups 并未全部移植：范围是本 crate 所针对的协议栈中的协�
 
 如果配置中包含此列表之外的协议，会被拒绝，并给出指明该协议的消息。
 
+## 版本线
+
+| crate 版本 | JGroups | 分支 |
+|---|---|---|
+| `0.1.x` | 5.2.28.Final | `v5.2`；在 `0.2.0` 发布之前也是 `main` |
+| `0.2.x` | 5.3.16.Final | `v5.3` |
+
+JGroups 5.3 节点会拒绝 5.2 节点的帧，因此两个移植是两条发布线：在 1.0 之前，Cargo 认为 `0.1` 与 `0.2` 不兼容，
+`jgroups = "0.1"` 的依赖要求永远不会选中 5.3 移植。在 5.3 移植可以发布之前，`main` 保持在 5.2 线上，`0.1.x`
+的版本标签打在这里；之后 `v5.3` 合并进 `main`，`0.1.x` 在 `v5.2` 上继续。按路径依赖某个检出目录的项目，必须让该目录停留在它
+要求的版本线上：处于 `v5.3` 的检出不满足 `version = "0.1"`，请为它另建一个克隆或 worktree。
+
 ## 安装
 
-尚未发布。`0.1.0` 发布到 crates.io 之后，依赖将是：
+`0.1.x` 版本线已发布在 crates.io 上：
 
 ```toml
 [dependencies]
@@ -36,7 +50,8 @@ jgroups = "0.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-在此之前，请直接依赖仓库：`jgroups = { git = "https://github.com/oxidestack/jgroups" }`。该 crate 需要 Rust 1.88
+`0.2.0` 尚未发布：要试用本分支，请依赖仓库：
+`jgroups = { git = "https://github.com/oxidestack/jgroups", branch = "v5.3" }`。该 crate 需要 Rust 1.88
 或更高版本，运行在 [Tokio](https://tokio.rs) 之上。
 
 ## 示例

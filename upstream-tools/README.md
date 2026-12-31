@@ -35,10 +35,11 @@ cmp /tmp/wire.vectors.check ../../tests/vectors/wire.vectors && echo "byte-ident
 
 ### If the pinned JGroups version ever changes
 
-`upstream/` is pinned to `jgroups-5.2.28.Final`. If that pin is ever
-bumped, update `vector-harness/pom.xml`'s `<version>` to match, rerun `regenerate.sh`, and
-expect `src/wire/version.rs`'s `VERSION` constant (and any byte-length assertions that happen to
-depend on it) to need a matching update — the vectors are the source of truth, not the constant.
+`upstream/` is pinned to `jgroups-5.3.16.Final`, while the harness and the vectors are still 5.2.28.Final's: the wire
+format has not been ported yet. Porting it moves `vector-harness/pom.xml`'s `<version>` to match, reruns
+`regenerate.sh`, and needs `src/wire/version.rs`'s `VERSION` constant (and any byte-length assertions that depend on it)
+updated to the new vectors, which are the source of truth. Until a file is ported, the `upstream/` line numbers its
+comments cite are those of 5.2.28.Final.
 
 ### Why a separate Maven project instead of building against `upstream/`
 

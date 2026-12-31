@@ -33,10 +33,24 @@ The versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
    its nodes and those of the release before it, and Java nodes of that JGroups version, form one cluster. A release
    that ports a different JGroups version says so under **Action required**, with what that means for a mixed cluster.
 
-## Upgrading to X.Y.Z (first release, version and date not yet set)
+## Upgrading to 0.2.0
 
-<!-- Placeholder: replace "X.Y.Z" in this heading and the Unreleased heading of CHANGELOG.md with the first release's
-     number when it is cut (expected 0.1.0). Every later release gets its own section above this one. -->
+Not released yet; this section grows with the port. `0.2.x` ports JGroups 5.3.16.Final, `0.1.x` JGroups 5.2.28.Final.
+
+### Action required
+
+The wire format of JGroups 5.3 is not compatible with 5.2's: once `0.2.0` speaks it, a cluster cannot be upgraded one
+node at a time. Stop every node, Java nodes included, then start them all on JGroups 5.3 or `0.2.x`.
+
+### Deprecated
+
+Nothing.
+
+### Removed
+
+Interoperation with JGroups 5.2 nodes; stay on `0.1.x` for them.
+
+## Upgrading to 0.1.0
 
 The first release of jgroups: a port of JGroups 5.2.28.Final's channel, membership, failure detection, reliable
 delivery and TCP transport, interoperating with Java nodes of that version on the wire. There is nothing to upgrade

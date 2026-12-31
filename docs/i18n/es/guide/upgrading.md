@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](../../../guide/upgrading.md) · [Русский](../../ru/guide/upgrading.md) · [中文](../../zh/guide/upgrading.md) · **Español**
 <!-- languages:end -->
-<!-- translation of docs/guide/upgrading.md: ec4fcb04d2e5 -->
+<!-- translation of docs/guide/upgrading.md: 73336cfec397 -->
 
 Cómo pasar un proyecto de la versión de jgroups de la que depende a una más reciente. Busque la sección de cada
 versión posterior a la suya y aplíquelas de la más antigua a la más reciente: pasar de 0.1.0 a una versión posterior
@@ -37,10 +37,24 @@ versión menor (de 0.1 a 0.2) puede cambiar la API; una nueva versión de parche
    forman un mismo clúster. Una versión que porta otra versión de JGroups lo dice en **Action required**, con lo que
    eso significa para un clúster mixto.
 
-## Actualizar a X.Y.Z (primera versión, número y fecha aún sin fijar)
+## Actualizar a 0.2.0
 
-<!-- Placeholder: replace "X.Y.Z" in this heading with the first release's number when it is cut (expected 0.1.0).
-     Every later release gets its own section above this one. -->
+Todavía no publicada; esta sección crece con el port. `0.2.x` porta JGroups 5.3.16.Final, `0.1.x` JGroups 5.2.28.Final.
+
+### Action required
+
+El formato de transmisión de JGroups 5.3 no es compatible con el de 5.2: cuando `0.2.0` lo hable, un clúster no podrá
+actualizarse nodo a nodo. Detenga todos los nodos, incluidos los Java, y arránquelos todos con JGroups 5.3 o `0.2.x`.
+
+### Deprecated
+
+Nada.
+
+### Removed
+
+La interoperación con nodos JGroups 5.2; para ellos, siga en `0.1.x`.
+
+## Actualizar a 0.1.0
 
 La primera versión de jgroups: un port del canal, la pertenencia al grupo, la detección de fallos, la entrega fiable y
 el transporte TCP de JGroups 5.2.28.Final, interoperable a nivel de protocolo con los nodos Java de esa versión. No hay

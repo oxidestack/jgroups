@@ -1,10 +1,10 @@
 [package]
 name = "jgroups"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.88"
-description = "An unofficial Rust port of JGroups 5.2.28.Final, the Java toolkit for reliable cluster communication"
+description = "An unofficial Rust port of JGroups 5.3.16.Final, the Java toolkit for reliable cluster communication"
 repository = "https://github.com/oxidestack/jgroups"
 homepage = "https://oxidestack.github.io/jgroups/"
 documentation = "https://docs.rs/jgroups"
@@ -18,7 +18,7 @@ include = ["/src/**", "/LICENSE", "/NOTICE", "/README.md", "/CHANGELOG.md"]
 
 [package.metadata.port]
 upstream = "JGroups"
-upstream-version = "5.2.28.Final"
+upstream-version = "5.3.16.Final"
 upstream-licence = "Apache-2.0"
 
 [lib]

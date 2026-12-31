@@ -16,7 +16,7 @@ export default defineConfig({
       title: 'jgroups',
       // PLACEHOLDER: no logo or favicon yet; they go here
       // (`logo: { src: './src/assets/<mark>.svg' }`, `favicon`) once the artwork exists.
-      description: 'An unofficial Rust port of JGroups 5.2.28.Final: channels, group membership, failure detection, reliable delivery and the TCP transport, interoperable with Java nodes on the wire.',
+      description: 'An unofficial Rust port of JGroups 5.3.16.Final: channels, group membership, failure detection, reliable delivery and the TCP transport, interoperable with Java nodes on the wire.',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/oxidestack/jgroups' }],
       // Each staged page sets its own editUrl to its source file: the default would point at the staged copy,
       // which the next build deletes.

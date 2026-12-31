@@ -14,7 +14,7 @@ Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## What the project promises
 
-The measure of a change is JGroups 5.2.28.Final: where this crate and JGroups disagree on the bytes or the behaviour,
+The measure of a change is the JGroups version the branch ports (5.3.16.Final on `v5.3`, 5.2.28.Final on `v5.2`): where this crate and JGroups disagree on the bytes or the behaviour,
 JGroups is right. New behaviour comes with a case in `tests/` whose expectation is taken from the pinned upstream
 sources under `upstream/` or recorded from a real JGroups (`upstream-tools/`), never worked out by hand.
 

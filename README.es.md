@@ -3,9 +3,9 @@
 <!-- languages:begin -->
 [English](README.md) · [Русский](README.ru.md) · [中文](README.zh-CN.md) · **Español**
 <!-- languages:end -->
-<!-- translation of README.md: 6e486bef40db -->
+<!-- translation of README.md: 626c5534859d -->
 
-Un port no oficial a Rust de [JGroups](https://github.com/belaban/JGroups) 5.2.28.Final, el conjunto de herramientas
+Un port no oficial a Rust de [JGroups](https://github.com/belaban/JGroups) 5.3.16.Final, el conjunto de herramientas
 Java para la comunicación fiable en clúster: canales, pertenencia al grupo (GMS), detección de fallos, fiabilidad de
 los mensajes y el transporte TCP. No está afiliado al proyecto JGroups ni cuenta con su respaldo; el código de JGroups
 se distribuye bajo la Apache License 2.0 y está fijado en `upstream/` como referencia.
@@ -13,7 +13,9 @@ se distribuye bajo la Apache License 2.0 y está fijado en `upstream/` como refe
 Está hecho para interoperar con JGroups a nivel de protocolo: un nodo Rust y un nodo Java de la misma versión se unen
 a un mismo clúster. [mock-server](https://github.com/oxidestack/mock-server) lo usa para su modo en clúster.
 
-Estado: previo a la primera versión. El crate todavía no está publicado en crates.io; su primera versión será `0.1.0`.
+Estado: esta es la rama `v5.3`, donde el port de 5.3.16.Final está en curso y todavía no se ha publicado nada. El
+código de aquí aún habla el formato de transmisión de 5.2.28.Final, así que se une a clústeres de nodos 5.2.28 y no de
+nodos 5.3. El port publicado de 5.2.28.Final es `0.1.x`, en las ramas `v5.2` y `main`.
 
 ## Qué cubre
 
@@ -28,9 +30,23 @@ y dentro de ese alcance cualquier diferencia con el comportamiento de JGroups es
 
 Una configuración que nombra un protocolo fuera de esta lista se rechaza con un mensaje que lo nombra.
 
+## Líneas de versiones
+
+| Versión del crate | JGroups | Rama |
+|---|---|---|
+| `0.1.x` | 5.2.28.Final | `v5.2`; también `main` hasta que se publique `0.2.0` |
+| `0.2.x` | 5.3.16.Final | `v5.3` |
+
+Un nodo de JGroups 5.3 rechaza las tramas de un nodo 5.2, así que los dos ports son dos líneas de versiones: antes de
+1.0, Cargo considera incompatibles `0.1` y `0.2`, y un requisito `jgroups = "0.1"` nunca toma el port de 5.3. `main`
+se queda en la línea 5.2, donde se etiquetan las versiones `0.1.x`, hasta que el port de 5.3 esté listo para
+publicarse; entonces `v5.3` se fusiona en `main` y `0.1.x` continúa en `v5.2`. Un proyecto que depende por ruta de una
+copia de trabajo debe mantenerla en la línea que exige: una copia en `v5.3` no satisface `version = "0.1"`, así que use
+para ella otro clon o worktree.
+
 ## Instalación
 
-Todavía no publicado. Cuando `0.1.0` esté en crates.io, la dependencia será:
+La línea `0.1.x` está en crates.io:
 
 ```toml
 [dependencies]
@@ -38,7 +54,8 @@ jgroups = "0.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-Hasta entonces, dependa del repositorio: `jgroups = { git = "https://github.com/oxidestack/jgroups" }`. El crate
+`0.2.0` no está publicada: para probar esta rama, dependa del repositorio,
+`jgroups = { git = "https://github.com/oxidestack/jgroups", branch = "v5.3" }`. El crate
 necesita Rust 1.88 o posterior y funciona sobre [Tokio](https://tokio.rs).
 
 ## Ejemplo

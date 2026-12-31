@@ -4,7 +4,7 @@
 **English** · [Русский](README.ru.md) · [中文](README.zh-CN.md) · [Español](README.es.md)
 <!-- languages:end -->
 
-An unofficial Rust port of [JGroups](https://github.com/belaban/JGroups) 5.2.28.Final, the Java toolkit for reliable
+An unofficial Rust port of [JGroups](https://github.com/belaban/JGroups) 5.3.16.Final, the Java toolkit for reliable
 cluster communication: channels, group membership (GMS), failure detection, message reliability and the TCP
 transport. It is not affiliated with or endorsed by the JGroups project, whose code is licensed under the Apache
 License 2.0 and is pinned under `upstream/` for reference.
@@ -12,7 +12,9 @@ License 2.0 and is pinned under `upstream/` for reference.
 It is built to interoperate with JGroups on the wire: a Rust node and a Java node of the same version join one
 cluster. [mock-server](https://github.com/oxidestack/mock-server) uses it for clustering.
 
-Status: pre-release. The crate is not published on crates.io yet; its first release will be `0.1.0`.
+Status: this is the `v5.3` branch, where the port of 5.3.16.Final is in progress and nothing is released yet. The
+code here still speaks the wire format of 5.2.28.Final, so it joins clusters of 5.2.28 nodes and not of 5.3 ones. The
+released port of 5.2.28.Final is `0.1.x`, on the `v5.2` and `main` branches.
 
 ## What it covers
 
@@ -27,9 +29,22 @@ for, and within that scope a difference from JGroups's behaviour is a bug.
 
 A configuration that names a protocol outside this list is refused with a message naming it.
 
+## Version lines
+
+| Crate version | JGroups | Branch |
+|---|---|---|
+| `0.1.x` | 5.2.28.Final | `v5.2`; also `main` until `0.2.0` is released |
+| `0.2.x` | 5.3.16.Final | `v5.3` |
+
+A node of JGroups 5.3 refuses the frames of a 5.2 node, so the two ports are two release lines: before 1.0, Cargo treats
+`0.1` and `0.2` as incompatible, and a `jgroups = "0.1"` requirement never picks up the 5.3 port. `main` stays on the
+5.2 line, where `0.1.x` releases are tagged, until the 5.3 port is ready to release; `v5.3` is then merged into `main`
+and `0.1.x` continues on `v5.2`. A project that depends on a checkout by path must keep that checkout on the line it
+requires: a `v5.3` checkout does not satisfy `version = "0.1"`, so use a second clone or worktree for it.
+
 ## Install
 
-Not published yet. Once `0.1.0` is on crates.io, the dependency will be:
+The `0.1.x` line is on crates.io:
 
 ```toml
 [dependencies]
@@ -37,7 +52,8 @@ jgroups = "0.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-Until then, depend on the repository: `jgroups = { git = "https://github.com/oxidestack/jgroups" }`. The crate needs
+`0.2.0` is not published: to try this branch, depend on the repository,
+`jgroups = { git = "https://github.com/oxidestack/jgroups", branch = "v5.3" }`. The crate needs
 Rust 1.88 or later and runs on [Tokio](https://tokio.rs).
 
 ## Example
