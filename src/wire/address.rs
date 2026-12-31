@@ -17,11 +17,10 @@ use crate::wire::stream::{WireError, WireReader, WireResult, WireWrite};
 /// One JGroups address. `UUID`/`ExtendedUUID`/`IpAddress` are the three concrete `Address`
 /// implementations in scope.
 ///
-/// `Hash`: every field it derives over is already part of `PartialEq`, so
-/// this is the ordinary structural hash — added because `transport::tcp::TcpServer` keys its
-/// connection map by peer `Address`, matching upstream's `Map<Address,Connection> conns`
-/// (`blocks/cs/BaseServer.java:39`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// Equality and hash are `UUID.equals` and `hashCode`: a `UUID` and an `ExtendedUUID` with the same 128 bits are the
+/// same address, whatever flags and entries the latter carries. `transport::tcp::TcpServer` keys its connection map by
+/// peer `Address`, matching upstream's `Map<Address,Connection> conns` (`blocks/cs/BaseServer.java:39`).
+#[derive(Debug, Clone)]
 pub enum Address {
     /// `org.jgroups.util.UUID`: a 128-bit logical address (16 bytes: `lsb` then `msb`,
     /// `UUID.java:207-210`).
@@ -54,6 +53,28 @@ pub enum Address {
         /// The port.
         port: u16,
     },
+}
+
+impl PartialEq for Address {
+    fn eq(&self, other: &Address) -> bool {
+        match (self, other) {
+            (Address::IpAddress { ip: a, scope_id: x, port: p }, Address::IpAddress { ip: b, scope_id: y, port: q }) => {
+                a == b && x == y && p == q
+            }
+            _ => self.uuid_bits().is_some_and(|bits| other.uuid_bits() == Some(bits)),
+        }
+    }
+}
+
+impl Eq for Address {}
+
+impl std::hash::Hash for Address {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self {
+            Address::IpAddress { ip, scope_id, port } => (ip, scope_id, port).hash(state),
+            _ => self.uuid_bits().hash(state),
+        }
+    }
 }
 
 impl Address {
@@ -410,7 +431,8 @@ mod tests {
             write_address(a.as_ref(), &mut out);
             assert_eq!(out.len(), size(a.as_ref()), "{a:?}");
             let mut r = WireReader::new(&out);
-            assert_eq!(read_address(&mut r), a);
+            // `Debug`, not `==`: equality looks past an `ExtendedUUID`'s flags and entries
+            assert_eq!(format!("{:?}", read_address(&mut r)), format!("{a:?}"));
         }
     }
 
