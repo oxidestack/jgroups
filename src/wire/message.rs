@@ -239,6 +239,15 @@ impl Message {
         self.headers.iter().find(|(id, _)| *id == prot_id).map(|(_, h)| h)
     }
 
+    /// [`get_header`](Self::get_header) for a header of the application's own type; `None` too when the header is of
+    /// another type.
+    pub fn application_header<H: header::ApplicationHeader>(&self, prot_id: i16) -> Option<&H> {
+        match self.get_header(prot_id)? {
+            HeaderValue::Application(h) => h.downcast_ref(),
+            _ => None,
+        }
+    }
+
     /// `Message.getLength()` per subtype (`BytesMessage.java:113`, `EmptyMessage.java:30`,
     /// `LongMessage.java:32`) — the payload's own length, used by flow control to
     /// charge credits and by FRAG2 to decide whether to fragment. Distinct from
