@@ -101,25 +101,6 @@ impl PingData {
         write_mbrs(self.mbrs.as_deref(), out);
     }
 
-    /// `Util.writeStreamable(obj, out)` (`Util.java:1873`): a presence byte (1) then `writeTo`. This is
-    /// the form `Discovery.marshal` puts in a discovery message's array (`Discovery.java:614-621`);
-    /// a bare `writeTo` is not what a JGroups peer expects on the wire.
-    pub fn write_streamable(&self, out: &mut Vec<u8>) {
-        out.write_byte(1);
-        self.write_to(out);
-    }
-
-    /// `Util.readStreamable(PingData::new, in)` (`Discovery.readPingData`, `:623-631`): `None` for
-    /// a zero presence byte (null object).
-    pub fn read_streamable(inp: &mut WireReader<'_>) -> Option<PingData> {
-        PingData::try_read_streamable(inp).unwrap_or_else(|e| panic!("{e}"))
-    }
-
-    /// [`PingData::read_streamable`] for bytes from the network.
-    pub fn try_read_streamable(inp: &mut WireReader<'_>) -> WireResult<Option<PingData>> {
-        if inp.try_read_byte()? == 0 { Ok(None) } else { PingData::try_read_from(inp).map(Some) }
-    }
-
     /// `PingData.readFrom(DataInput)`, `:147-153`.
     pub fn read_from(inp: &mut WireReader<'_>) -> PingData {
         PingData::try_read_from(inp).unwrap_or_else(|e| panic!("{e}"))
@@ -134,6 +115,28 @@ impl PingData {
         let mbrs = read_mbrs(inp)?;
         Ok(PingData { sender, flags, logical_name, physical_addr, mbrs })
     }
+}
+
+/// `Discovery.marshal(List<PingData>)`: the array of a discovery request or response, an `int` count and then each
+/// [`PingData`] as [`PingData::write_to`] writes it.
+pub fn marshal(list: &[PingData], out: &mut Vec<u8>) {
+    out.write_i32(list.len() as i32);
+    for data in list {
+        data.write_to(out);
+    }
+}
+
+/// `Discovery.deserialize`: what [`marshal`] writes, from bytes off the network. An empty list is upstream's
+/// `null`.
+pub fn unmarshal(inp: &mut WireReader<'_>) -> WireResult<Vec<PingData>> {
+    let count = inp.try_read_i32()?;
+    let count = usize::try_from(count).map_err(|_| WireError::Invalid(format!("a PingData count of {count}")))?;
+    // every entry takes at least 7 bytes: never allocate past the bytes left
+    let mut list = Vec::with_capacity(count.min(inp.remaining() / 7));
+    for _ in 0..count {
+        list.push(PingData::try_read_from(inp)?);
+    }
+    Ok(list)
 }
 
 // `Util.writeAddresses`/`readAddresses` (`Util.java:1801-1846`): a `short` count (-1 for null),
@@ -260,15 +263,24 @@ mod tests {
     }
 
     #[test]
-    fn streamable_form_matches_discovery_marshal_from_the_jar() {
+    fn discovery_payload_matches_discovery_marshal_from_the_jar() {
         let map = vectors::load();
-        let v = vectors::get(&map, "pingdata.streamable.coord");
-        let pd = PingData::full(Some(u1()), true, Some("nodeA"), Some(ip4())).coord(true);
-        let mut out = Vec::new();
-        pd.write_streamable(&mut out);
-        assert_eq!(out, v.bytes);
-        assert_eq!(PingData::read_streamable(&mut WireReader::new(&v.bytes)), Some(pd));
-        assert_eq!(PingData::read_streamable(&mut WireReader::new(&[0])), None);
+        let first = PingData::full(Some(u1()), true, Some("nodeA"), Some(ip4())).coord(true);
+        let second = PingData::full(Some(Address::uuid(0, 0)), true, Some("nodeB"), Some(Address::ip4(10, 0, 0, 1, 65535)));
+        for (name, list) in [
+            ("discovery.marshal.one", vec![first.clone()]),
+            ("discovery.marshal.two", vec![first, second]),
+            ("discovery.marshal.none", vec![]),
+        ] {
+            let bytes = &vectors::get(&map, name).bytes;
+            let mut out = Vec::new();
+            marshal(&list, &mut out);
+            assert_eq!(&out, bytes, "{name}");
+            let mut r = WireReader::new(bytes);
+            assert_eq!(unmarshal(&mut r).unwrap(), list, "{name}");
+            assert!(r.is_empty(), "{name}");
+        }
+        assert!(unmarshal(&mut WireReader::new(&[0xff, 0xff, 0xff, 0xff])).is_err());
     }
 
     #[test]

@@ -34,8 +34,15 @@ API；新的修订版本（从 0.1.0 到 0.1.1）不会。
 
 ### Action required
 
-JGroups 5.3 的线路格式与 5.2 不兼容：一旦 `0.2.0` 使用新格式，集群就无法逐个节点升级。请停止所有节点（包括 Java
+JGroups 5.3 的线路格式与 5.2 不兼容：`0.2.0` 使用新格式，因此集群就无法逐个节点升级。请停止所有节点（包括 Java
 节点），然后让它们全部以 JGroups 5.3 或 `0.2.x` 启动。
+
+使用 `wire` 模块或发现类型的代码需要随之修改：
+
+- `TpHeader` 新增两个字段 `flag` 和 `index`；请用 `TpHeader::new` 构造。
+- `write_message_list` 和 `Message::write_to_no_addrs` 不再接收要省略的头：批次中的每条消息都携带它的全部头。
+- 发现消息携带一个列表：`PingData::write_streamable` 和 `read_streamable` 由 `discovery::marshal` 和
+  `discovery::unmarshal` 取代，`DiscoveryEvent` 的各变体持有 `Vec<PingData>`。
 
 ### Deprecated
 

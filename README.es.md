@@ -14,8 +14,9 @@ Está hecho para interoperar con JGroups a nivel de protocolo: un nodo Rust y un
 a un mismo clúster. [mock-server](https://github.com/oxidestack/mock-server) lo usa para su modo en clúster.
 
 Estado: esta es la rama `v5.3`, donde el port de 5.3.16.Final está en curso y todavía no se ha publicado nada. El
-código de aquí aún habla el formato de transmisión de 5.2.28.Final, así que se une a clústeres de nodos 5.2.28 y no de
-nodos 5.3. El port publicado de 5.2.28.Final es `0.1.x`, en las ramas `v5.2` y `main`.
+código de aquí habla el formato de transmisión de 5.3.16.Final, así que se une a clústeres de nodos 5.3 y no de nodos
+5.2; el comportamiento que 5.3 cambió sin cambiar los bytes sigue siendo el de 5.2.28.Final. El port publicado de
+5.2.28.Final es `0.1.x`, en las ramas `v5.2` y `main`.
 
 ## Qué cubre
 

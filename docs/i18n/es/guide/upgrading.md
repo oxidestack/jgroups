@@ -43,8 +43,16 @@ Todavía no publicada; esta sección crece con el port. `0.2.x` porta JGroups 5.
 
 ### Action required
 
-El formato de transmisión de JGroups 5.3 no es compatible con el de 5.2: cuando `0.2.0` lo hable, un clúster no podrá
+El formato de transmisión de JGroups 5.3 no es compatible con el de 5.2; `0.2.0` lo habla, así que un clúster no podrá
 actualizarse nodo a nodo. Detenga todos los nodos, incluidos los Java, y arránquelos todos con JGroups 5.3 o `0.2.x`.
+
+El código que usa el módulo `wire` o los tipos de descubrimiento cambia con él:
+
+- `TpHeader` tiene dos campos nuevos, `flag` e `index`; constrúyalo con `TpHeader::new`.
+- `write_message_list` y `Message::write_to_no_addrs` ya no reciben una cabecera que omitir: cada mensaje de un lote
+  lleva todas sus cabeceras.
+- Un mensaje de descubrimiento lleva una lista: `PingData::write_streamable` y `read_streamable` dejan paso a
+  `discovery::marshal` y `discovery::unmarshal`, y las variantes de `DiscoveryEvent` contienen un `Vec<PingData>`.
 
 ### Deprecated
 

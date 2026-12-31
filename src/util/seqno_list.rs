@@ -241,7 +241,7 @@ mod tests {
         assert_eq!(SeqnoList::read_from(&mut inp), l);
     }
 
-    // Cross-checked against the real jgroups-5.2.28.Final jar (the vector harness's
+    // Cross-checked against the real jgroups-5.3.16.Final jar (the vector harness's
     // `upstream-tools/vector-harness/src/main/java/Main.java`'s `seqnolist.*` cases) —
     // not hand-derived: wire formats are always recorded from a real JGroups.
     #[test]

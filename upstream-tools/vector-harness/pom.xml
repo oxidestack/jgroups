@@ -12,7 +12,7 @@
     <dependency>
       <groupId>org.jgroups</groupId>
       <artifactId>jgroups</artifactId>
-      <version>5.2.28.Final</version>
+      <version>5.3.16.Final</version>
     </dependency>
   </dependencies>
 </project>

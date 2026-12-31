@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
-# Regenerates tests/vectors/wire.vectors from the real jgroups-5.2.28.Final jar.
+# Regenerates tests/vectors/wire.vectors from the real jgroups-5.3.16.Final jar.
 #
-# Requires: a JDK (17+), Maven, and network access to Maven Central the first time (to pull
-# org.jgroups:jgroups:5.2.28.Final into ~/.m2 — it stays cached after that, so later runs are
-# offline). See README.md for details and for what to do if the upstream/
-# submodule's JGroups version is ever bumped.
+# Requires Docker only: the harness is compiled and run by Maven in a container, which fetches the jar from Maven
+# Central. See ../README.md.
 set -euo pipefail
 
 cd "$(dirname "$0")"
 
-mvn -q compile
-
-CP_FILE="$(mktemp)"
-trap 'rm -f "$CP_FILE"' EXIT
-mvn -q dependency:build-classpath -Dmdep.outputFile="$CP_FILE"
-
 OUT="${1:-../../tests/vectors/wire.vectors}"
+IMAGE=maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320
+TMP="$(mktemp)"
+trap 'rm -f "$TMP"' EXIT
+
+# the harness is mounted read-only and copied, so the build leaves nothing on the host
+docker run --rm --name "jgroups-vectors-$$" -v "$PWD:/harness:ro" "$IMAGE" bash -euc '
+    cp -r /harness/pom.xml /harness/src /tmp/
+    cd /tmp
+    mvn -B -q compile dependency:build-classpath -Dmdep.outputFile=/tmp/classpath >&2
+    java -cp "target/classes:$(cat /tmp/classpath)" Main /tmp/wire.vectors >&2
+    cat /tmp/wire.vectors
+' >"$TMP"
+
 mkdir -p "$(dirname "$OUT")"
-java -cp "target/classes:$(cat "$CP_FILE")" Main "$OUT"
+cp "$TMP" "$OUT"
 echo "wrote $OUT"

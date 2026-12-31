@@ -1,4 +1,4 @@
-//! An unofficial Rust port of [JGroups](https://github.com/belaban/JGroups) 5.2.28.Final, the Java toolkit for
+//! An unofficial Rust port of [JGroups](https://github.com/belaban/JGroups) 5.3.16.Final, the Java toolkit for
 //! reliable cluster communication: channels, group membership, failure detection, reliable delivery and the TCP
 //! transport.
 //!

@@ -153,12 +153,22 @@ impl MergeId {
 pub struct TpHeader {
     /// The cluster name, or `None` (written as length `-1`) when the message carries none.
     pub cluster_name: Option<Vec<u8>>,
+    /// `0` on ordinary messages; [`TP_RTT_REQ`] or [`TP_RTT_RSP`] on a round-trip time measurement. A Java
+    /// `byte`, so signed: only a positive flag is followed by an `index`.
+    pub flag: i8,
+    /// The request's number, repeated by its response; on the wire only when `flag > 0`, else `0`.
+    pub index: i32,
 }
+
+/// `TpHeader.REQ`: a round-trip time request.
+pub const TP_RTT_REQ: i8 = 1;
+/// `TpHeader.RSP`: the answer to a [`TP_RTT_REQ`].
+pub const TP_RTT_RSP: i8 = 2;
 
 impl TpHeader {
     /// A header naming `cluster_name`, as the transport puts on every message it sends.
     pub fn new(cluster_name: impl Into<Vec<u8>>) -> TpHeader {
-        TpHeader { cluster_name: Some(cluster_name.into()) }
+        TpHeader { cluster_name: Some(cluster_name.into()), flag: 0, index: 0 }
     }
 }
 
@@ -167,7 +177,7 @@ impl Header for TpHeader {
         MAGIC_HDR_TP
     }
     fn serialized_size(&self) -> usize {
-        2 + self.cluster_name.as_ref().map(|c| c.len()).unwrap_or(0)
+        2 + self.cluster_name.as_ref().map_or(0, |c| c.len()) + 1 + if self.flag > 0 { 4 } else { 0 }
     }
     fn write_to(&self, out: &mut Vec<u8>) {
         match &self.cluster_name {
@@ -177,13 +187,19 @@ impl Header for TpHeader {
                 out.extend_from_slice(c);
             }
         }
+        out.write_byte(self.flag as u8);
+        if self.flag > 0 {
+            out.write_i32(self.index);
+        }
     }
 }
 
 fn read_tp_header(inp: &mut WireReader<'_>) -> WireResult<TpHeader> {
     let len = inp.try_read_i16()?;
     let cluster_name = if len >= 0 { Some(inp.try_read_bytes(len as usize)?.to_vec()) } else { None };
-    Ok(TpHeader { cluster_name })
+    let flag = inp.try_read_byte()? as i8;
+    let index = if flag > 0 { inp.try_read_i32()? } else { 0 };
+    Ok(TpHeader { cluster_name, flag, index })
 }
 
 // ------------------------------------- PingHeader -------------------------------------
@@ -1024,7 +1040,8 @@ mod tests {
         let vid = ViewId { creator: Some(u1.clone()), id: 1 };
 
         roundtrip(&HeaderValue::Tp(TpHeader::new("DemoChannel")));
-        roundtrip(&HeaderValue::Tp(TpHeader { cluster_name: None }));
+        roundtrip(&HeaderValue::Tp(TpHeader { cluster_name: None, flag: 0, index: 0 }));
+        roundtrip(&HeaderValue::Tp(TpHeader { flag: TP_RTT_REQ, index: 7, ..TpHeader::new("DemoChannel") }));
         roundtrip(&HeaderValue::Ping(PingHeader::new(PING_GET_MBRS_REQ).cluster_name(Some("bla"))));
         roundtrip(&HeaderValue::Ping(PingHeader::new(PING_GET_MBRS_RSP)));
         roundtrip(&HeaderValue::Heartbeat(HeartbeatHeader));
@@ -1056,7 +1073,7 @@ mod tests {
         roundtrip(&HeaderValue::RequestCorrelator(RequestCorrelatorHeader { kind: REQCORR_REQ, req_id: 42, corr_id: 7 }));
     }
 
-    // SizeTest's per-header cases, cross-checked against the real jgroups-5.2.28.Final jar.
+    // SizeTest's per-header cases, cross-checked against the real jgroups-5.3.16.Final jar.
     #[test]
     fn matches_upstream_vectors() {
         let v = vectors::load();
@@ -1074,7 +1091,9 @@ mod tests {
         }
 
         check!("hdr.tp.named", TpHeader::new("DemoChannel"));
-        check!("hdr.tp.null", TpHeader { cluster_name: None });
+        check!("hdr.tp.null", TpHeader { cluster_name: None, flag: 0, index: 0 });
+        check!("hdr.tp.req", TpHeader { flag: TP_RTT_REQ, ..TpHeader::new("DemoChannel") });
+        check!("hdr.tp.rsp", TpHeader { flag: TP_RTT_RSP, index: 0x0102_0304, ..TpHeader::new("DemoChannel") });
         check!("hdr.ping.req.bla", PingHeader::new(PING_GET_MBRS_REQ).cluster_name(Some("bla")));
         check!("hdr.ping.rsp.noname", PingHeader::new(PING_GET_MBRS_RSP));
         check!("hdr.ping.rsp.nullname", PingHeader::new(PING_GET_MBRS_RSP).cluster_name(None));
