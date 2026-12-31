@@ -85,6 +85,17 @@ impl Mfc {
         msg
     }
 
+    /// The sender's own receiver-side credit. A member is in its own credit map, so it has to give itself credits back
+    /// as it does any other member. JGroups does that when its own copy comes up the stack, or here for a
+    /// `DONT_LOOPBACK` message (`FlowControl.java:223-229`). Looped back messages do not pass the protocols in this
+    /// stack, so every multicast is charged here, and the grant is applied directly: there is no self to send it to.
+    async fn charge_own_copy(&self, length: i64) {
+        let grant = self.received.adjust_credit(&self.local_logical, length, self.config.min_credits, self.config.max_credits).await;
+        if grant > 0 {
+            self.credits.replenish(&self.local_logical, grant).await;
+        }
+    }
+
     /// `MFC.needToSendCreditRequest`, `MFC.java:137-147` — its own independent rate limiter,
     /// distinct from any per-member `Credit::need_to_send_credit_request` (`UFC` has one per
     /// destination; `MFC` has exactly one, since credit requests here go out to every
@@ -124,6 +135,8 @@ impl ViewListener for Mfc {
     /// `MFC.handleViewChange`, `MFC.java:159-165`.
     fn on_view_change<'a>(&'a self, members: &'a [Address]) -> BoxFuture<'a, ()> {
         Box::pin(async move {
+            // first, as `super.handleViewChange`: nothing may be spent from a member that is not yet charged
+            self.received.on_view_change(members, self.config.max_credits).await;
             let current = self.credits.keys().await;
             for k in current {
                 if !members.contains(&k) {
@@ -133,7 +146,6 @@ impl ViewListener for Mfc {
             for m in members {
                 self.credits.put_if_absent(m).await;
             }
-            self.received.on_view_change(members, self.config.max_credits).await;
         })
     }
 }
@@ -158,15 +170,7 @@ impl AsyncProtocol for Mfc {
                 return Some(msg);
             }
             let out = self.handle_down_message(msg, length).await;
-            // FlowControl.down(Message), FlowControl.java:223-229: a DONT_LOOPBACK multicast never
-            // comes back up through this node's own receive path, so charge our own receiver-side
-            // credit for it right here instead.
-            if out.is_transient_flag_set(message::TRANSIENT_FLAG_DONT_LOOPBACK) {
-                let new_credits = self.received.adjust_credit(&self.local_logical, length, self.config.min_credits, self.config.max_credits).await;
-                if new_credits > 0 {
-                    self.send_credit(self.local_logical.clone(), new_credits).await;
-                }
-            }
+            self.charge_own_copy(length).await;
             Some(out)
         })
     }
