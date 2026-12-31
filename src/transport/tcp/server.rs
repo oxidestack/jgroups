@@ -10,10 +10,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
-use tokio::net::tcp::OwnedWriteHalf;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
@@ -22,6 +22,8 @@ use super::connection;
 use crate::wire::address::Address;
 
 struct Conn {
+    /// Tells this connection from a later one to the same peer, as object identity does upstream.
+    id: u64,
     write: Arc<Mutex<OwnedWriteHalf>>,
     read_task: JoinHandle<()>,
 }
@@ -49,6 +51,7 @@ pub struct TcpServer {
     use_acks: bool,
     tcp_nodelay: bool,
     stopped: AtomicBool,
+    next_id: AtomicU64,
 }
 
 impl TcpServer {
@@ -77,6 +80,7 @@ impl TcpServer {
             use_acks,
             tcp_nodelay,
             stopped: AtomicBool::new(false),
+            next_id: AtomicU64::new(0),
         });
 
         let accept_server = server.clone();
@@ -146,17 +150,9 @@ impl TcpServer {
             if self.use_acks && connection::write_frame(&mut write_half, &connection::ACK_OK).await.is_err() {
                 return;
             }
-            let up_tx = self.up_tx.clone();
-            let peer_for_task = peer_addr.clone();
-            let read_task = tokio::spawn(async move {
-                while let Ok(bytes) = connection::read_frame(&mut read_half).await {
-                    if up_tx.send((peer_for_task.clone(), bytes)).is_err() {
-                        break;
-                    }
-                }
-            });
-            let old = self.conns.lock().await.insert(peer_addr, Conn { write: Arc::new(Mutex::new(write_half)), read_task });
-            if let Some(old_conn) = old {
+            let mut conns = self.conns.lock().await;
+            let conn = self.new_conn(peer_addr.clone(), read_half, Arc::new(Mutex::new(write_half)));
+            if let Some(old_conn) = conns.insert(peer_addr, conn) {
                 old_conn.read_task.abort();
             }
         } else {
@@ -167,15 +163,33 @@ impl TcpServer {
         }
     }
 
+    /// A connection with its reader (`TcpConnection.Receiver.run`). However the reading ends, the reader removes its
+    /// own connection from the table, as the `finally` there does through `BaseServer.connectionClosed`. Call it with
+    /// `self.conns` locked and insert the result before unlocking: a peer that closes at once must find it there.
+    fn new_conn(self: &Arc<Self>, peer: Address, mut read_half: OwnedReadHalf, write: Arc<Mutex<OwnedWriteHalf>>) -> Conn {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let server = self.clone();
+        let read_task = tokio::spawn(async move {
+            while let Ok(bytes) = connection::read_frame(&mut read_half).await {
+                if server.up_tx.send((peer.clone(), bytes)).is_err() {
+                    break;
+                }
+            }
+            // Dropping the entry closes the write half; its `read_task` handle is this task, so it is not aborted.
+            drop(server.take_connection(&peer, id).await);
+        });
+        Conn { id, write, read_task }
+    }
+
     /// `BaseServer.getConnection(Address)`, `:317-344`: reuse an existing connection or dial one.
     /// Like `handle_accept`, the dial and handshake (including the ack wait) run **without**
     /// holding `self.conns`'s lock — only the initial "already there?" check and the final insert
     /// take it briefly. See `handle_accept`'s doc comment for why that's required, not optional,
     /// and for why this marks `self.establishing` for the duration (an `EstablishingGuard` clears
     /// it again on every exit path, success or failure — Rust has no `finally`).
-    async fn connect_to(self: &Arc<Self>, dest: &Address) -> std::io::Result<Arc<Mutex<OwnedWriteHalf>>> {
+    async fn connect_to(self: &Arc<Self>, dest: &Address) -> std::io::Result<(u64, Arc<Mutex<OwnedWriteHalf>>)> {
         if let Some(c) = self.conns.lock().await.get(dest) {
-            return Ok(c.write.clone());
+            return Ok((c.id, c.write.clone()));
         }
         let _guard = EstablishingGuard::mark(self, dest.clone()).await;
 
@@ -191,28 +205,19 @@ impl TcpServer {
             connection::read_ack(&mut read_half).await.map_err(handshake_to_io_error)?;
         }
 
-        let write = Arc::new(Mutex::new(write_half));
-        let up_tx = self.up_tx.clone();
-        let dest_for_task = dest.clone();
-        let read_task = tokio::spawn(async move {
-            while let Ok(bytes) = connection::read_frame(&mut read_half).await {
-                if up_tx.send((dest_for_task.clone(), bytes)).is_err() {
-                    break;
-                }
-            }
-        });
-
         let mut conns = self.conns.lock().await;
         if let Some(existing) = conns.get(dest) {
             // The accept side installed a connection for this peer while this dial was in flight
             // (it saw `conn_exists=true` via `establishing` and decided *not* to replace, i.e. this
             // node's own dial is the rule's winner) — keep the existing one rather than adding a
             // second, redundant connection.
-            read_task.abort();
-            return Ok(existing.write.clone());
+            return Ok((existing.id, existing.write.clone()));
         }
-        conns.insert(dest.clone(), Conn { write: write.clone(), read_task });
-        Ok(write)
+        let write = Arc::new(Mutex::new(write_half));
+        let conn = self.new_conn(dest.clone(), read_half, write.clone());
+        let id = conn.id;
+        conns.insert(dest.clone(), conn);
+        Ok((id, write))
     }
 
     /// `BaseServer.send(Address, byte[], int, int)`, `:222-246`. The retry-on-failure loop mirrors
@@ -248,8 +253,8 @@ impl TcpServer {
             if attempt > 0 {
                 tokio::time::sleep(std::time::Duration::from_millis((attempt as u64 * 5).min(100))).await;
             }
-            let write = match self.connect_to(dest).await {
-                Ok(w) => w,
+            let (id, write) = match self.connect_to(dest).await {
+                Ok(c) => c,
                 Err(e) => {
                     last_err = Some(e);
                     continue;
@@ -260,7 +265,7 @@ impl TcpServer {
                 Ok(()) => return Ok(()),
                 Err(e) => {
                     drop(w);
-                    self.remove_connection(dest).await;
+                    self.remove_connection(dest, id).await;
                     last_err = Some(e);
                 }
             }
@@ -271,23 +276,33 @@ impl TcpServer {
     /// `BaseServer.sendToAll(byte[], int, int)`, `:504-516` — `BasicTCP`'s multicast-as-N-unicasts
     /// (`BasicTCP.java:82`, cited by `TP.java:1037` `multicast=dest==null`).
     pub async fn send_to_all(self: &Arc<Self>, data: &[u8]) {
-        let targets: Vec<(Address, Arc<Mutex<OwnedWriteHalf>>)> = {
+        let targets: Vec<(Address, u64, Arc<Mutex<OwnedWriteHalf>>)> = {
             let conns = self.conns.lock().await;
-            conns.iter().map(|(k, v)| (k.clone(), v.write.clone())).collect()
+            conns.iter().map(|(k, v)| (k.clone(), v.id, v.write.clone())).collect()
         };
-        for (dest, write) in targets {
+        for (dest, id, write) in targets {
             let mut w = write.lock().await;
             if connection::write_frame(&mut w, data).await.is_err() {
                 drop(w);
-                self.remove_connection(&dest).await;
+                self.remove_connection(&dest, id).await;
             }
         }
     }
 
-    async fn remove_connection(&self, addr: &Address) {
-        if let Some(conn) = self.conns.lock().await.remove(addr) {
+    async fn remove_connection(&self, addr: &Address, id: u64) {
+        if let Some(conn) = self.take_connection(addr, id).await {
             conn.read_task.abort();
         }
+    }
+
+    /// `BaseServer.removeConnectionIfPresent`: takes the entry for `addr` only if it is still the connection `id`, so
+    /// that a dead connection never takes its successor with it.
+    async fn take_connection(&self, addr: &Address, id: u64) -> Option<Conn> {
+        let mut conns = self.conns.lock().await;
+        if conns.get(addr)?.id != id {
+            return None;
+        }
+        conns.remove(addr)
     }
 
     /// `BaseServer.getNumConnections()`, `:130-132`.
@@ -295,9 +310,8 @@ impl TcpServer {
         self.conns.lock().await.len()
     }
 
-    /// `BaseServer.getNumOpenConnections()`, `:134-141`. Every entry in this port's map is a live
-    /// tokio-owned socket half (a broken one is removed on the next failed send/read, not merely
-    /// marked closed), so "open" and "present" coincide here — unlike upstream, which can hold a
+    /// `BaseServer.getNumOpenConnections()`, `:134-141`. A connection leaves this port's map as soon as its reader ends
+    /// or a send on it fails, so "open" and "present" coincide here — unlike upstream, which can hold a
     /// closed-but-not-yet-reaped `Connection` object.
     pub async fn num_open_connections(&self) -> usize {
         self.num_connections().await
