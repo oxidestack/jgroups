@@ -45,6 +45,20 @@ bridge, etc.) for no benefit here — all this harness needs is the classes at r
 the published jar from Maven Central is simpler and just as faithful: it's the same
 jgroups-5.3.16.Final bytecode either way.
 
+## mfc-probe
+
+Produces `tests/vectors/mfc.vectors`: how far `MFC` of the real JGroups lets a sender get, alone, with a member that
+returns credits and with one that does not, on `SHARED_LOOPBACK` and `TCP`. `tests/mfc_self_credit_test.rs` runs the same
+scenarios in `jgroups-rs`.
+
+```sh
+cd upstream-tools/mfc-probe
+./regenerate.sh      # requires Docker only; the JGroups version is the one vector-harness/pom.xml names
+```
+
+It also prints to stderr what a receiver that blocks in the application does: it throttles the sender in JGroups and not
+yet in `jgroups-rs`, which returns a member's credits when a message arrives.
+
 ## vector-harness/capture
 
 Produces `tests/vectors/mixed_cluster_frames.vectors`: frames captured off the wire of two-node clusters over TCP, a pair
