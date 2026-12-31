@@ -1,5 +1,5 @@
 //! Test-only loader for `tests/vectors/wire.vectors`: byte vectors captured from the real
-//! `jgroups-5.2.28.Final` jar by the Java harness in `upstream-tools/vector-harness` (see
+//! `jgroups-5.3.16.Final` jar by the Java harness in `upstream-tools/vector-harness` (see
 //! `upstream-tools/README.md`).
 //!
 //! Two line shapes:

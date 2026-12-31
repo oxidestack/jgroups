@@ -95,8 +95,7 @@ pub fn decode_received(sender: Address, bytes: &[u8], local_physical_addr: Optio
 /// `TP.receive` with message batches (`handleMessageBatch`, `TP.java:1270-1280`): a frame whose flags
 /// carry `LIST` (JGroups' bundler packs several messages into one frame) yields every message in
 /// it, OOB ones first as upstream processes the OOB batch before the regular one; a plain frame
-/// yields at most one. The `TpHeader` is left out of batched messages (the list header carries the
-/// cluster name), nothing here reads it back.
+/// yields at most one.
 pub fn decode_received_all(sender: Address, bytes: &[u8], local_physical_addr: Option<&Address>) -> Vec<(Address, Message)> {
     if is_from_self(&sender, local_physical_addr) || bytes.len() < 3 {
         return Vec::new();

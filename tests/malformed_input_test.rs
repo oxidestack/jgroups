@@ -3,7 +3,7 @@
 //! Upstream's `TP.receive` catches whatever reading a frame throws and drops the frame
 //! (`IncomingMsgFailure`); a protocol's `up` does the same for a payload it cannot read. The Rust
 //! readers on those paths return a `WireError` instead of panicking. This test takes every byte vector
-//! recorded from the real jgroups-5.2.28.Final jar (`tests/vectors/wire.vectors`) and every frame captured
+//! recorded from the real jgroups-5.3.16.Final jar (`tests/vectors/wire.vectors`) and every frame captured
 //! off a mixed Java/Rust cluster (`tests/vectors/mixed_cluster_frames.vectors`), then feeds each one, every
 //! truncation of it and a deterministic set of single-byte mutations of it to every network-facing reader:
 //! the frame decoders (`TP.receive` with and without `LIST`), the message and batch readers, the header
@@ -12,7 +12,7 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use jgroups::protocols::discovery::ping_data::PingData;
+use jgroups::protocols::discovery::unmarshal;
 use jgroups::transport::tp;
 use jgroups::util::seqno_list::SeqnoList;
 use jgroups::wire::address::{self, Address};
@@ -87,7 +87,7 @@ fn read_all(bytes: &[u8]) {
     let _ = read_view_and_digest_full(bytes);
     let _ = read_view_and_digest_ext(bytes);
     let _ = JoinRsp::try_read_from(&mut WireReader::new(bytes));
-    let _ = PingData::try_read_streamable(&mut WireReader::new(bytes));
+    let _ = unmarshal(&mut WireReader::new(bytes));
     let _ = SeqnoList::try_read_from(&mut WireReader::new(bytes));
     let _ = address::try_read_addresses(&mut WireReader::new(bytes));
     let _ = address::try_read_address(&mut WireReader::new(bytes));

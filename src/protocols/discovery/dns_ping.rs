@@ -49,7 +49,7 @@ use crate::wire::ids::PROT_ID_DNS_PING;
 use crate::wire::message::{Message, Payload};
 
 use super::resolver::{DnsRecordType, DnsResolver, SystemDnsResolver};
-use super::{handle_ping_message, send_discovery_requests, Discovery, DiscoveryEvent, PingData, Responses};
+use super::{handle_ping_message, remember_members, send_discovery_requests, Discovery, DiscoveryEvent, PingData, Responses};
 
 // ==================================================================================
 // DnsPingConfig: the @Property surface + findMembers's pure target-resolution logic
@@ -260,20 +260,16 @@ impl DnsPing {
         )
         .await;
         match event {
-            DiscoveryEvent::Response(pd) => {
-                if let Some(sender) = &pd.sender {
-                    self.tcp.remember_physical(sender.clone(), sender_physical).await;
-                }
+            DiscoveryEvent::Response(list) => {
+                remember_members(&self.tcp, &list, sender_physical).await;
                 if let Some(tx) = &*self.response_tx.lock().await {
-                    let _ = tx.send(pd);
+                    for pd in list {
+                        let _ = tx.send(pd);
+                    }
                 }
             }
-            DiscoveryEvent::RequestAnswered(Some(pd)) | DiscoveryEvent::RequestIgnored(Some(pd)) => {
-                if let Some(sender) = &pd.sender {
-                    self.tcp.remember_physical(sender.clone(), sender_physical).await;
-                }
-            }
-            DiscoveryEvent::RequestAnswered(None) | DiscoveryEvent::RequestIgnored(None) | DiscoveryEvent::ClusterMismatch | DiscoveryEvent::Malformed => {}
+            DiscoveryEvent::RequestAnswered(list) | DiscoveryEvent::RequestIgnored(list) => remember_members(&self.tcp, &list, sender_physical).await,
+            DiscoveryEvent::ClusterMismatch | DiscoveryEvent::Malformed => {}
         }
     }
 }
@@ -503,7 +499,7 @@ mod tests {
             };
             let b_logical = Address::random_uuid();
             let event = handle_ping_message(&b, &hdr, &payload, &sender_physical, &b_logical, &b_physical, "cluster", true, PROT_ID_DNS_PING).await;
-            assert!(matches!(event, DiscoveryEvent::RequestAnswered(Some(_))));
+            assert!(matches!(event, DiscoveryEvent::RequestAnswered(_)));
 
             let (sender_physical2, bytes2) = a_rx.recv().await.expect("A should receive B's discovery response");
             let (_ignored2, msg2) = a.decode_received(sender_physical2.clone(), &bytes2).unwrap();
@@ -517,7 +513,7 @@ mod tests {
             };
             let event2 = handle_ping_message(&a, &hdr2, &payload2, &sender_physical2, &a_logical, &a_physical, "cluster", false, PROT_ID_DNS_PING).await;
             match event2 {
-                DiscoveryEvent::Response(pd) => assert_eq!(pd.sender, Some(b_logical)),
+                DiscoveryEvent::Response(list) => assert_eq!(list.iter().map(|d| d.sender.clone()).collect::<Vec<_>>(), [Some(b_logical)]),
                 other => panic!("expected Response(..), got {other:?}"),
             }
 

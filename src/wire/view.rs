@@ -766,7 +766,7 @@ mod tests {
         assert_eq!(JoinRsp::read_from(&mut r2), fail);
     }
 
-    // Cross-checked against the real jgroups-5.2.28.Final jar (upstream-tools/vector-harness).
+    // Cross-checked against the real jgroups-5.3.16.Final jar (upstream-tools/vector-harness).
     #[test]
     fn matches_upstream_vectors() {
         let v = vectors::load();

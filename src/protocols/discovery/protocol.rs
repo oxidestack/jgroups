@@ -18,7 +18,7 @@ use crate::wire::header::HeaderValue;
 use crate::wire::ids::PROT_ID_TCPPING;
 use crate::wire::message::{Message, Payload};
 
-use super::{handle_ping_message, send_discovery_requests, tcpping::TcpPingConfig, Discovery, DiscoveryEvent, PingData, Responses};
+use super::{handle_ping_message, remember_members, send_discovery_requests, tcpping::TcpPingConfig, Discovery, DiscoveryEvent, PingData, Responses};
 
 /// `TCPPING` (`protocols/TCPPING.java`): discovery by asking a static list of hosts.
 pub struct TcpPing {
@@ -91,20 +91,16 @@ impl TcpPing {
         )
         .await;
         match event {
-            DiscoveryEvent::Response(pd) => {
-                if let Some(sender) = &pd.sender {
-                    self.tcp.remember_physical(sender.clone(), sender_physical).await;
-                }
+            DiscoveryEvent::Response(list) => {
+                remember_members(&self.tcp, &list, sender_physical).await;
                 if let Some(tx) = &*self.response_tx.lock().await {
-                    let _ = tx.send(pd);
+                    for pd in list {
+                        let _ = tx.send(pd);
+                    }
                 }
             }
-            DiscoveryEvent::RequestAnswered(Some(pd)) | DiscoveryEvent::RequestIgnored(Some(pd)) => {
-                if let Some(sender) = &pd.sender {
-                    self.tcp.remember_physical(sender.clone(), sender_physical).await;
-                }
-            }
-            DiscoveryEvent::RequestAnswered(None) | DiscoveryEvent::RequestIgnored(None) | DiscoveryEvent::ClusterMismatch | DiscoveryEvent::Malformed => {}
+            DiscoveryEvent::RequestAnswered(list) | DiscoveryEvent::RequestIgnored(list) => remember_members(&self.tcp, &list, sender_physical).await,
+            DiscoveryEvent::ClusterMismatch | DiscoveryEvent::Malformed => {}
         }
     }
 

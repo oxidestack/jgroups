@@ -39,8 +39,16 @@ Not released yet; this section grows with the port. `0.2.x` ports JGroups 5.3.16
 
 ### Action required
 
-The wire format of JGroups 5.3 is not compatible with 5.2's: once `0.2.0` speaks it, a cluster cannot be upgraded one
+The wire format of JGroups 5.3 is not compatible with 5.2's: `0.2.0` speaks it, so a cluster cannot be upgraded one
 node at a time. Stop every node, Java nodes included, then start them all on JGroups 5.3 or `0.2.x`.
+
+Code that uses the wire module or the discovery types changes with it:
+
+- `TpHeader` has two new fields, `flag` and `index`; build it with `TpHeader::new`.
+- `write_message_list` and `Message::write_to_no_addrs` no longer take a header to leave out: every message of a bundle
+  carries all its headers.
+- A discovery message carries a list: `PingData::write_streamable` and `read_streamable` give way to
+  `discovery::marshal` and `discovery::unmarshal`, and `DiscoveryEvent`'s variants hold a `Vec<PingData>`.
 
 ### Deprecated
 

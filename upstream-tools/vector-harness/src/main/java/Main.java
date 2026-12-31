@@ -19,7 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 /**
- * Dumps byte vectors from the real jgroups-5.2.28.Final jar for jgroups-rs's wire codec tests.
+ * Dumps byte vectors from the real jgroups-5.3.16.Final jar for jgroups-rs's wire codec tests.
  * Not hand-derived: every vector is produced by calling the actual upstream writeTo()/Bits methods.
  */
 public class Main {
@@ -68,10 +68,13 @@ public class Main {
         // ---------------- Version ----------------
         out.println("version.value=" + Version.version);
         out.println("version.print=" + Version.print(Version.version));
+        out.println("version.encode.5.3.16=" + Version.encode(5, 3, 16));
+        out.println("version.encode.5.3.0=" + Version.encode(5, 3, 0));
         out.println("version.encode.5.2.28=" + Version.encode(5, 2, 28));
-        out.println("version.encode.5.2.0=" + Version.encode(5, 2, 0));
-        out.println("version.same.1=" + Version.isSame(Version.encode(5, 2, 28)));
+        out.println("version.same.1=" + Version.isSame(Version.encode(5, 3, 16)));
         out.println("version.same.0=" + Version.isSame((short) 0));
+        out.println("version.compatible.5.3.0=" + Version.isBinaryCompatible(Version.encode(5, 3, 0)));
+        out.println("version.compatible.5.2.28=" + Version.isBinaryCompatible(Version.encode(5, 2, 28)));
 
         // ---------------- Addresses ----------------
         UUID u1 = new UUID(0x0102030405060708L, 0x1112131415161718L);
@@ -110,6 +113,8 @@ public class Main {
         // ---------------- Headers ----------------
         writeHeader("hdr.tp.named", new TpHeader("DemoChannel"));
         writeHeader("hdr.tp.null", new TpHeader((byte[]) null));
+        writeHeader("hdr.tp.req", new TpHeader("DemoChannel", TpHeader.REQ, 0));
+        writeHeader("hdr.tp.rsp", new TpHeader("DemoChannel", TpHeader.RSP, 0x01020304));
 
         // headers of protocols jgroups-rs does not implement but must be able to read past (FD_SOCK, FD_SOCK2, VERIFY_SUSPECT)
         {
@@ -220,6 +225,23 @@ public class Main {
             Util.writeMessageListHeader(ip4, u1, clusterName, 2, dos, false);
             line("batch.header", -1, bos.toByteArray());
         }
+        {
+            // a bundled frame: every message keeps all its headers, the TpHeader included
+            UUID dst = new UUID(0x4142434445464748L, 0x5152535455565758L);
+            BytesMessage first = new BytesMessage(dst, "one".getBytes(StandardCharsets.UTF_8));
+            first.setSrc(u1);
+            first.putHeader((short) 57, new TpHeader("democluster"));
+            EmptyMessage second = new EmptyMessage(dst);
+            second.setSrc(u1);
+            second.setFlag(Message.Flag.OOB);
+            second.putHeader((short) 57, new TpHeader("democluster"));
+            second.putHeader((short) 70, new FailureDetection.HeartbeatHeader());
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            DataOutputStream dos = new DataOutputStream(bos);
+            Util.writeMessageList(dst, u1, "democluster".getBytes(StandardCharsets.UTF_8),
+                    java.util.Arrays.asList((Message) first, second), dos, false);
+            line("batch.list", -1, bos.toByteArray());
+        }
 
         // ---------------- TCP handshake (blocks.cs.TcpConnection.sendLocalAddress) ----------------
         // Cookie + version + addr_size + the local IpAddress body, exactly what TcpConnection writes when
@@ -253,10 +275,12 @@ public class Main {
         writePingData("pingdata.coord", new PingData(u1, true).coord(true));
         writePingData("pingdata.no_physical_addr", new PingData(u1, true, "nodeB", null));
         {
-            // Discovery.marshal(PingData) = Util.streamableToBuffer: presence byte + writeTo
+            // what a discovery message carries (Discovery.marshal): an int count, then each PingData
             PingData pd = new PingData(u1, true, "nodeA", ip4).coord(true);
-            org.jgroups.util.ByteArray ba = Util.streamableToBuffer(pd);
-            line("pingdata.streamable.coord", -1, java.util.Arrays.copyOfRange(ba.getArray(), ba.getOffset(), ba.getOffset() + ba.getLength()));
+            PingData other = new PingData(u2, true, "nodeB", ip4b);
+            writeByteArray("discovery.marshal.one", Discovery.marshal(pd));
+            writeByteArray("discovery.marshal.two", Discovery.marshal(java.util.Arrays.asList(pd, other)));
+            writeByteArray("discovery.marshal.none", Discovery.marshal(java.util.Collections.<PingData>emptyList()));
         }
         writePingData("pingdata.no_mbrs", new PingData(ip4, true, "nodeC", ip4b));
 
@@ -362,7 +386,7 @@ public class Main {
                 "org.jgroups.protocols.pbcast.NAKACK2", "org.jgroups.protocols.UNICAST3", "org.jgroups.protocols.SHARED_LOOPBACK_PING",
                 "org.jgroups.protocols.TP", "org.jgroups.protocols.dns.DNS_PING", "org.jgroups.protocols.FD_ALL3",
                 "org.jgroups.protocols.VERIFY_SUSPECT2", "org.jgroups.protocols.FD_SOCK", "org.jgroups.protocols.FD_SOCK2",
-                "org.jgroups.protocols.TCP_NIO2", "org.jgroups.protocols.FD_ALL"};
+                "org.jgroups.protocols.TCP_NIO2", "org.jgroups.protocols.FD_ALL", "org.jgroups.protocols.JDBC_PING2"};
         for (String c : protos) {
             Class<?> cl = Class.forName(c);
             out.println("ids.proto." + cl.getSimpleName() + "=" + org.jgroups.conf.ClassConfigurator.getProtocolId((Class<? extends org.jgroups.stack.Protocol>) cl));
@@ -432,6 +456,10 @@ public class Main {
         DataOutputStream dos = new DataOutputStream(bos);
         pd.writeTo(dos);
         line(name, pd.serializedSize(), bos.toByteArray());
+    }
+
+    static void writeByteArray(String name, org.jgroups.util.ByteArray ba) {
+        line(name, -1, java.util.Arrays.copyOfRange(ba.getArray(), ba.getOffset(), ba.getOffset() + ba.getLength()));
     }
 
     static void writeViewVector(String name, View v) throws Exception {

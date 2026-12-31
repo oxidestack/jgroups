@@ -435,7 +435,7 @@ mod tests {
         }
     }
 
-    // Cross-check against the real jgroups-5.2.28.Final jar (harness output), not hand-derived.
+    // Cross-check against the real jgroups-5.3.16.Final jar (harness output), not hand-derived.
     #[test]
     fn matches_upstream_vectors() {
         let v = vectors::load();
