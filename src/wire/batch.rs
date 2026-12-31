@@ -60,6 +60,11 @@ impl MessageBatch {
         b
     }
 
+    /// The messages, in order.
+    pub fn into_messages(self) -> impl Iterator<Item = Message> {
+        self.messages.into_iter().flatten()
+    }
+
     /// The number of non-null (i.e. not-yet-removed) messages — `MessageBatch.size()`,
     /// `MessageBatch.java:223-225`.
     pub fn size(&self) -> usize {
