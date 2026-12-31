@@ -18,9 +18,9 @@ delta_view_test::use_delta_views_false_sends_full_views	own	-	-
 failure_detection_test::a_killed_node_is_suspected_and_dropped_from_the_view	own	-	-
 failure_detection_test::are_you_dead_i_am_not_dead_cancels_a_false_suspicion	own	-	-
 failure_detection_test::asymmetric_partitions_a_with_both_and_b_alone_merge	adapted	GMS_MergeTest#testMergeAsymmetricPartitions2	SHARED_LOOPBACK stack; the partitions are made by installing views
-failure_detection_test::asymmetric_partitions_a_with_the_full_view_b_and_c_without_a_merge	own	-	-
+failure_detection_test::asymmetric_partitions_a_with_the_full_view_b_and_c_without_a_merge	adapted	GMS_MergeTest#testMergeAsymmetricPartitions	without the DISCARD that makes A deaf to B and C
 failure_detection_test::four_partitions_of_two_merge_into_one_view_of_eight	adapted	GMS_MergeTest#testConcurrentMergeMultiplePartitions	SHARED_LOOPBACK stack; the partitions are made by installing views
-failure_detection_test::merge_asymmetric_partitions_with_discard_and_message_counts	own	-	-
+failure_detection_test::merge_asymmetric_partitions_with_discard_and_message_counts	adapted	GMS_MergeTest#testMergeAsymmetricPartitions	SHARED_LOOPBACK stack; the partitions are made by installing views
 failure_detection_test::merge_of_views_with_the_same_creator_and_different_ids	adapted	OverlappingMergeTest#testSameCreatorDifferentIDs	SHARED_LOOPBACK stack; the partitions are made by installing views, without the message tables upstream also checks
 failure_detection_test::merge_with_different_partitions_ends_in_one_view_of_four	adapted	OverlappingMergeTest#testMergeWithDifferentPartitions	SHARED_LOOPBACK stack; the partitions are made by installing views, without the message tables upstream also checks
 failure_detection_test::multiple_suspect_events_do_not_wait_for_the_dead_members_view_acks	adapted	VERIFY_SUSPECT_Test#testMultipleSuspectEvents	SHARED_LOOPBACK stack of this crate
@@ -423,7 +423,7 @@ lib::util::seqno_list::tests::upstream_test_add2	ported	SeqnoListTest#testAdd2	-
 lib::util::seqno_list::tests::upstream_test_addition	ported	SeqnoListTest#testAddition	-
 lib::util::seqno_list::tests::upstream_test_get_first	ported	SeqnoListTest#testGetFirst	-
 lib::util::seqno_list::tests::upstream_test_get_last	ported	SeqnoListTest#testGetLast	-
-lib::util::seqno_list::tests::upstream_test_iteration_family	ported	SeqnoListTest#testIteration	-
+lib::util::seqno_list::tests::upstream_test_iteration_family	ported	SeqnoListTest#testIteration,SeqnoListTest#testIteration2,SeqnoListTest#testIteration3,SeqnoListTest#testIteration4,SeqnoListTest#testIteration5,SeqnoListTest#testIteration6	-
 lib::util::seqno_list::tests::upstream_test_remove_higher_than	ported	SeqnoListTest#testRemoveHigherThan	-
 lib::util::seqno_list::tests::upstream_test_remove_higher_than_with_offset	ported	SeqnoListTest#testRemoveHigherThanWithOffset	-
 lib::util::seqno_list::tests::upstream_test_remove_higher_than2	ported	SeqnoListTest#testRemoveHigherThan2	-
@@ -443,8 +443,8 @@ lib::util::table::tests::add_list	ported	TableTest#testAddList	-
 lib::util::table::tests::add_list_with_const_value	ported	TableTest#testAddListWithConstValue	-
 lib::util::table::tests::add_list_with_removal	ported	TableTest#testAddListWithRemoval	-
 lib::util::table::tests::add_list_with_resizing	ported	TableTest#testAddListWithResizing	-
-lib::util::table::tests::add_list_with_resizing_2	own	-	-
-lib::util::table::tests::add_list_with_resizing_negative_seqnos	own	-	-
+lib::util::table::tests::add_list_with_resizing_2	ported	TableTest#testAddListWithResizing2	-
+lib::util::table::tests::add_list_with_resizing_negative_seqnos	ported	TableTest#testAddListWithResizingNegativeSeqnos	-
 lib::util::table::tests::add_message_batch	ported	TableTest#testAddMessageBatch	-
 lib::util::table::tests::add_message_batch_with_const_value	ported	TableTest#testAddMessageBatchWithConstValue	-
 lib::util::table::tests::add_message_batch_with_removal	ported	TableTest#testAddMessageBatchWithRemoval	-
@@ -461,42 +461,42 @@ lib::util::table::tests::addition_list	ported	TableTest#testAdditionList	-
 lib::util::table::tests::addition_list_with_offset	ported	TableTest#testAdditionListWithOffset	-
 lib::util::table::tests::addition_message_batch	ported	TableTest#testAdditionMessageBatch	-
 lib::util::table::tests::addition_message_batch_with_offset	ported	TableTest#testAdditionMessageBatchWithOffset	-
-lib::util::table::tests::addition_with_offset	own	-	-
-lib::util::table::tests::addition_with_offset_2	own	-	-
+lib::util::table::tests::addition_with_offset	ported	TableTest#testAdditionWithOffset	-
+lib::util::table::tests::addition_with_offset_2	ported	TableTest#testAdditionWithOffset2	-
 lib::util::table::tests::compact_2_after_removing_with_nulling_keeps_the_size	ported	TableTest#testCompact2	-
 lib::util::table::tests::compact_after_a_purge_keeps_the_watermarks_and_the_size	ported	TableTest#testCompact	-
 lib::util::table::tests::compact_shrinks_the_matrix_after_a_purge	own	-	-
-lib::util::table::tests::compute_size_2	own	-	-
+lib::util::table::tests::compute_size_2	ported	TableTest#testComputeSize2	-
 lib::util::table::tests::compute_size_recounts_after_partial_removal	ported	TableTest#testComputeSize	-
 lib::util::table::tests::concurrent_add	ported	TableTest#testConcurrentAdd	-
 lib::util::table::tests::concurrent_add_and_remove	ported	TableTest#testConcurrentAddAndRemove	-
-lib::util::table::tests::creation_starts_empty_with_all_watermarks_at_the_offset	own	-	-
+lib::util::table::tests::creation_starts_empty_with_all_watermarks_at_the_offset	ported	TableTest#testCreation	-
 lib::util::table::tests::digest_reports_hd_and_hr	own	-	-
-lib::util::table::tests::duplicate_addition	own	-	-
+lib::util::table::tests::duplicate_addition	ported	TableTest#testDuplicateAddition	-
 lib::util::table::tests::for_each	ported	TableTest#testForEach	-
 lib::util::table::tests::get	ported	TableTest#testGet	-
 lib::util::table::tests::get_highest_deliverable	ported	TableTest#testGetHighestDeliverable	-
 lib::util::table::tests::get_highest_deliverable_after_over_requesting_remove_many	ported	TableTest#testGetHighestDeliverable2	-
 lib::util::table::tests::get_highest_deliverable_reports_the_full_deliverable_run_regardless_of_remove_many_count	ported	TableTest#testGetHighestDeliverable3	-
-lib::util::table::tests::get_missing	own	-	-
-lib::util::table::tests::get_missing_2	own	-	-
-lib::util::table::tests::get_missing_3	own	-	-
+lib::util::table::tests::get_missing	ported	TableTest#testGetMissing	-
+lib::util::table::tests::get_missing_2	ported	TableTest#testGetMissing2	-
+lib::util::table::tests::get_missing_3	ported	TableTest#testGetMissing3	-
 lib::util::table::tests::get_missing_4_lists_every_gap_up_to_hr	ported	TableTest#testGetMissing4	-
 lib::util::table::tests::get_missing_5_size_matches_num_missing_for_each_shape	ported	TableTest#testGetMissing5	-
-lib::util::table::tests::get_missing_first	own	-	-
-lib::util::table::tests::get_missing_last	own	-	-
+lib::util::table::tests::get_missing_first	ported	TableTest#testGetMissingFirst	-
+lib::util::table::tests::get_missing_last	ported	TableTest#testGetMissingLast	-
 lib::util::table::tests::get_missing_with_max_bundle_size_2_starts_after_the_deliverable_prefix	ported	TableTest#testGetMissingWithMaxBundleSize2	-
 lib::util::table::tests::get_missing_with_max_bundle_size_fits_one_bundle	ported	TableTest#testGetMissingWithMaxBundleSize	-
 lib::util::table::tests::get_missing_with_max_size_caps_the_list	ported	TableTest#testGetMissingWithMaxSize	-
-lib::util::table::tests::get_missing_with_offset	own	-	-
-lib::util::table::tests::get_null_messages	own	-	-
-lib::util::table::tests::get_null_messages_2	own	-	-
+lib::util::table::tests::get_missing_with_offset	ported	TableTest#testGetMissingWithOffset	-
+lib::util::table::tests::get_null_messages	ported	TableTest#testGetNullMessages	-
+lib::util::table::tests::get_null_messages_2	ported	TableTest#testGetNullMessages2	-
 lib::util::table::tests::get_outside_the_window_returns_none	own	-	-
 lib::util::table::tests::highest_deliverable_and_num_deliverable_stop_at_the_first_gap	own	-	-
 lib::util::table::tests::index	ported	TableTest#testIndex	-
 lib::util::table::tests::index_with_remove_many_nulls_the_removed_cells	ported	TableTest#testIndexWithRemoveMany	-
 lib::util::table::tests::iteration	ported	TableTest#testIteration	-
-lib::util::table::tests::mass_addition	own	-	-
+lib::util::table::tests::mass_addition	ported	TableTest#testMassAddition	-
 lib::util::table::tests::missing_is_none_when_nothing_is_missing	own	-	-
 lib::util::table::tests::missing_lists_gaps_after_the_deliverable_prefix	own	-	-
 lib::util::table::tests::missing_respects_max_msgs	own	-	-
@@ -504,7 +504,7 @@ lib::util::table::tests::move_2_resize_after_removal_keeps_unremoved_elements	po
 lib::util::table::tests::move_3_resize_by_adding_the_next_seqno_keeps_unremoved_elements	ported	TableTest#testMove3	-
 lib::util::table::tests::move_after_removing_everything_keeps_the_capacity_consistent	ported	TableTest#testMove	-
 lib::util::table::tests::num_missing_counts_the_gaps_between_hd_and_hr	own	-	-
-lib::util::table::tests::purge	own	-	-
+lib::util::table::tests::purge	ported	TableTest#testPurge	-
 lib::util::table::tests::purge_2_clears_everything_up_to_the_purge_seqno	ported	TableTest#testPurge2	-
 lib::util::table::tests::purge_3_remove_many_with_nulling_keeps_the_rest_readable	ported	TableTest#testPurge3	-
 lib::util::table::tests::purge_4_remove_many_then_purge_keeps_the_rest_readable	ported	TableTest#testPurge4	-
@@ -519,18 +519,18 @@ lib::util::table::tests::remove_many_3_drains_everything_and_leaves_the_table_em
 lib::util::table::tests::remove_many_drains_the_deliverable_prefix_only	own	-	-
 lib::util::table::tests::remove_many_into_message_batch	ported	TableTest#testRemoveManyIntoMessageBatch	-
 lib::util::table::tests::remove_many_respects_max_results	own	-	-
-lib::util::table::tests::remove_many_up_to_max_results	own	-	-
-lib::util::table::tests::remove_many_with_filter	own	-	-
-lib::util::table::tests::remove_many_with_filter_accept_all	own	-	-
-lib::util::table::tests::remove_many_with_filter_accept_none	own	-	-
-lib::util::table::tests::remove_many_with_filter_accept_none_2	own	-	-
+lib::util::table::tests::remove_many_up_to_max_results	ported	TableTest#testRemoveMany	-
+lib::util::table::tests::remove_many_with_filter	ported	TableTest#testRemoveManyWithFilter	-
+lib::util::table::tests::remove_many_with_filter_accept_all	ported	TableTest#testRemoveManyWithFilterAcceptAll	-
+lib::util::table::tests::remove_many_with_filter_accept_none	ported	TableTest#testRemoveManyWithFilterAcceptNone	-
+lib::util::table::tests::remove_many_with_filter_accept_none_2	ported	TableTest#testRemoveManyWithFilterAcceptNone2	-
 lib::util::table::tests::remove_many_with_nulling_clears_every_removed_cell	ported	TableTest#testRemoveManyWithNulling	-
-lib::util::table::tests::remove_many_with_wrapping	own	-	-
-lib::util::table::tests::remove_many_with_wrapping_2	own	-	-
+lib::util::table::tests::remove_many_with_wrapping	ported	TableTest#testRemoveManyWithWrapping	-
+lib::util::table::tests::remove_many_with_wrapping_2	ported	TableTest#testRemoveManyWithWrapping2	-
 lib::util::table::tests::remove_only_advances_on_a_present_contiguous_element	own	-	-
 lib::util::table::tests::remove_returns_the_next_element_whatever_the_nullify_flag	ported	TableTest#testRemove2	-
-lib::util::table::tests::remove_with_a_gap	own	-	-
-lib::util::table::tests::resize	own	-	-
+lib::util::table::tests::remove_with_a_gap	ported	TableTest#testRemove	-
+lib::util::table::tests::resize	ported	TableTest#testResize	-
 lib::util::table::tests::resize_after_purge_reclaims_purged_rows_instead_of_growing_unbounded	own	-	-
 lib::util::table::tests::resize_with_purge	ported	TableTest#testResizeWithPurge	-
 lib::util::table::tests::resize_with_purge_and_get_of_non_existing_element	ported	TableTest#testResizeWithPurgeAndGetOfNonExistingElement	-
@@ -558,8 +558,8 @@ lib::wire::batch::tests::resize_shrinks_and_grows	own	-	-
 lib::wire::batch::tests::transfer	adapted	MessageBatchTest#testTransfer	into a non-empty batch; the source is not checked
 lib::wire::batch::tests::write_then_read_batch_roundtrip	own	-	-
 lib::wire::bits::tests::matches_upstream_vectors	own	-	-
-lib::wire::bits::tests::size_int_boundaries	own	-	-
-lib::wire::bits::tests::size_long_boundaries	own	-	-
+lib::wire::bits::tests::size_int_boundaries	ported	BitsTest#testSizeInt	-
+lib::wire::bits::tests::size_long_boundaries	ported	BitsTest#testSizeLong	-
 lib::wire::bits::tests::write_and_read_int	ported	BitsTest#testWriteAndReadInt	-
 lib::wire::bits::tests::write_and_read_long	ported	BitsTest#testWriteAndReadLong	-
 lib::wire::bits::tests::write_and_read_long_sequence	ported	BitsTest#testWriteAndReadLongSequence	-
@@ -587,12 +587,12 @@ lib::wire::stream::tests::i16_roundtrip	own	-	-
 lib::wire::stream::tests::i32_roundtrip	own	-	-
 lib::wire::stream::tests::i64_roundtrip	own	-	-
 lib::wire::stream::tests::underflow_panics	own	-	-
-lib::wire::version::tests::binary_compatibility_defaults	own	-	-
+lib::wire::version::tests::binary_compatibility_defaults	ported	VersionTest#testBinaryCompatibility	-
 lib::wire::version::tests::binary_compatibility_with_micro_check	ported	VersionTest#testBinaryCompatibilityWithVersionCheckMicro	-
 lib::wire::version::tests::binary_compatibility_without_version_check	ported	VersionTest#testBinaryCompatibilityWithoutVersionCheck	-
-lib::wire::version::tests::different_and_null_version	own	-	-
+lib::wire::version::tests::different_and_null_version	ported	VersionTest#testDifferentVersion,VersionTest#testNullVersion	-
 lib::wire::version::tests::matches_upstream_vectors	own	-	-
-lib::wire::version::tests::same_version	own	-	-
+lib::wire::version::tests::same_version	ported	VersionTest#testSameVersion	-
 lib::wire::view::tests::contains_member_for_every_member_but_not_a_stranger	ported	ViewTest#testContainsMember	-
 lib::wire::view::tests::contains_members_ignores_order_and_requires_all	ported	ViewTest#testContainsMembers	-
 lib::wire::view::tests::coordinator_delta_view_payload_matches_the_jar	own	-	-

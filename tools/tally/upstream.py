@@ -82,7 +82,7 @@ def test_methods(source, name):
         if test:
             if "enabled=false" in re.sub(r"\s", "", test[0]):
                 continue
-        elif not (class_test and "public" in words and words[-1] == "void" and "static" not in words
+        elif not (class_test and "public" in words and words[-1] == "void" and m.group(1) != "main"
                   and not any(a.startswith(_FIXTURES) for a, _ in annotations)):
             continue
         if m.group(1) != "dummy" and m.group(1) not in methods:

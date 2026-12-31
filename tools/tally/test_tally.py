@@ -17,6 +17,7 @@ public class ATest {
     public void testOne() throws Exception { if(true) { log("public void no() {"); } }
     @Test(enabled=false) public void testOff() {}
     public static void testStatic() {}
+    public static void main(String[] args) {}
     public int helper() {return 1;}
     void helper2() {}
     @Test(dataProvider="data") protected void testTwo(Class<? extends List<String>> c) {}
@@ -62,7 +63,7 @@ def run(inventory=INVENTORY, mapping=MAP, log=LOG):
 
 class UpstreamTest(unittest.TestCase):
     def test_methods(self):
-        self.assertEqual(upstream.test_methods(JAVA, "ATest"), ["testOne", "testTwo"])
+        self.assertEqual(upstream.test_methods(JAVA, "ATest"), ["testOne", "testStatic", "testTwo"])
 
 
 class TallyTest(unittest.TestCase):
