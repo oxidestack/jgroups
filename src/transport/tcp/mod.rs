@@ -439,17 +439,7 @@ impl Tcp {
         // protocol id, 57 (`TP.java:695,1027`); a JGroups peer drops a frame without it
         // (`JGRP000027 ... hdr is null`). Protocols that send past `down_message` (discovery,
         // STABLE, UNICAST3 retransmissions, ...) get it here.
-        match &self.cluster_name() {
-            Some(name) if msg.get_header(crate::wire::ids::PROT_ID_TP).is_none() => {
-                let mut copy = msg.clone();
-                copy.put_header(
-                    crate::wire::ids::PROT_ID_TP,
-                    crate::wire::header::HeaderValue::Tp(crate::wire::header::TpHeader::new(name.as_str())),
-                );
-                message::write_message(&copy, multicast, &mut buf);
-            }
-            _ => message::write_message(msg, multicast, &mut buf),
-        }
+        message::write_message(&tp::with_transport_header(msg, self.cluster_name().as_deref()), multicast, &mut buf);
         let _queued = self.queue.enter();
         if physical_dest.is_none() {
             self.send_to_members(msg.src.as_ref(), &buf).await;
