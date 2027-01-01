@@ -320,6 +320,75 @@ fn read_verify_header(inp: &mut WireReader<'_>) -> WireResult<VerifyHeader> {
     Ok(VerifyHeader { kind, from })
 }
 
+// ------------------------------------- FdSock2Header -------------------------------------
+
+/// `upstream/src/org/jgroups/protocols/FD_SOCK2.java` (`FdHeader`, an inner class). Magic 93, protocol id FD_SOCK2 (71).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FdSock2Header {
+    /// One of the `FD_SOCK2_*` constants.
+    pub kind: u8,
+    /// The members of a `SUSPECT` or an `UNSUSPECT`; empty stands for Java's `null`.
+    pub mbrs: Vec<Address>,
+    /// The server's cluster, in a `CONNECT_RSP`.
+    pub cluster: Option<String>,
+    /// The member dialled (`CONNECT`), or the one that answers (`CONNECT_RSP`).
+    pub server: Option<Address>,
+}
+
+/// `FdHeader.SUSPECT`: the members of the list are suspected.
+pub const FD_SOCK2_SUSPECT: u8 = 1;
+/// `FdHeader.UNSUSPECT`: the members of the list are alive after all.
+pub const FD_SOCK2_UNSUSPECT: u8 = 2;
+/// `FdHeader.CONNECT`: sent on a new connection to the member to be watched.
+pub const FD_SOCK2_CONNECT: u8 = 3;
+/// `FdHeader.CONNECT_RSP`: its answer.
+pub const FD_SOCK2_CONNECT_RSP: u8 = 4;
+
+impl Header for FdSock2Header {
+    fn magic_id(&self) -> i16 {
+        MAGIC_HDR_FD_SOCK2
+    }
+    fn serialized_size(&self) -> usize {
+        // `Util.size(String)` is Java's `length() + 2`, which is what `serializedSize` answers there
+        let cluster = self.cluster.as_ref().map_or(1, |c| utf16_len(c) + 3);
+        1 + 4
+            + self
+                .mbrs
+                .iter()
+                .map(|m| address::size(Some(m)))
+                .sum::<usize>()
+            + cluster
+            + address::size(self.server.as_ref())
+    }
+    fn write_to(&self, out: &mut Vec<u8>) {
+        out.write_byte(self.kind);
+        out.write_i32(self.mbrs.len() as i32);
+        for m in &self.mbrs {
+            address::write_address(Some(m), out);
+        }
+        write_string(self.cluster.as_deref(), out);
+        address::write_address(self.server.as_ref(), out);
+    }
+}
+
+fn read_fd_sock2_header(inp: &mut WireReader<'_>) -> WireResult<FdSock2Header> {
+    let kind = inp.try_read_byte()?;
+    let n = inp.try_read_i32()?.max(0) as usize;
+    // every address takes at least a byte: a count beyond that is a truncated header, not an allocation
+    let mut mbrs = Vec::with_capacity(n.min(inp.remaining() / 17));
+    for _ in 0..n {
+        mbrs.extend(address::try_read_address(inp)?);
+    }
+    let cluster = try_read_string(inp)?;
+    let server = address::try_read_address(inp)?;
+    Ok(FdSock2Header {
+        kind,
+        mbrs,
+        cluster,
+        server,
+    })
+}
+
 // ------------------------------------- NakAckHeader2 -------------------------------------
 
 /// `upstream/src/org/jgroups/protocols/pbcast/NakAckHeader2.java`. Magic 78, protocol id NAKACK2
@@ -953,6 +1022,8 @@ pub enum HeaderValue {
     Heartbeat(HeartbeatHeader),
     /// `VERIFY_SUSPECT2`'s header.
     Verify(VerifyHeader),
+    /// `FD_SOCK2`'s header.
+    FdSock2(Box<FdSock2Header>),
     /// `NAKACK2`'s header.
     NakAck(NakAckHeader2),
     /// `UNICAST3`'s header.
@@ -969,7 +1040,7 @@ pub enum HeaderValue {
     Frag(FragHeader),
     /// `RequestCorrelator`'s header, which Infinispan's messages carry.
     RequestCorrelator(RequestCorrelatorHeader),
-    /// A header of a protocol this crate does not implement (`FD_SOCK`, `FD_SOCK2`, `VERIFY_SUSPECT`),
+    /// A header of a protocol this crate does not implement (`FD_SOCK`, `VERIFY_SUSPECT`),
     /// sent by a JGroups peer whose stack has it. Only its extent is parsed so the headers after it
     /// and the payload stay readable; the bytes are kept verbatim and nothing in this crate acts on it.
     Foreign(ForeignHeader),
@@ -999,6 +1070,7 @@ impl HeaderValue {
             HeaderValue::Ping(h) => h.magic_id(),
             HeaderValue::Heartbeat(h) => h.magic_id(),
             HeaderValue::Verify(h) => h.magic_id(),
+            HeaderValue::FdSock2(h) => h.magic_id(),
             HeaderValue::NakAck(h) => h.magic_id(),
             HeaderValue::Unicast(h) => h.magic_id(),
             HeaderValue::Stable(h) => h.magic_id(),
@@ -1019,6 +1091,7 @@ impl HeaderValue {
             HeaderValue::Ping(h) => h.serialized_size(),
             HeaderValue::Heartbeat(h) => h.serialized_size(),
             HeaderValue::Verify(h) => h.serialized_size(),
+            HeaderValue::FdSock2(h) => h.serialized_size(),
             HeaderValue::NakAck(h) => h.serialized_size(),
             HeaderValue::Unicast(h) => h.serialized_size(),
             HeaderValue::Stable(h) => h.serialized_size(),
@@ -1039,6 +1112,7 @@ impl HeaderValue {
             HeaderValue::Ping(h) => h.write_to(out),
             HeaderValue::Heartbeat(h) => h.write_to(out),
             HeaderValue::Verify(h) => h.write_to(out),
+            HeaderValue::FdSock2(h) => h.write_to(out),
             HeaderValue::NakAck(h) => h.write_to(out),
             HeaderValue::Unicast(h) => h.write_to(out),
             HeaderValue::Stable(h) => h.write_to(out),
@@ -1077,7 +1151,8 @@ pub fn try_read_header(magic_id: i16, inp: &mut WireReader<'_>) -> WireResult<He
         MAGIC_HDR_FC => HeaderValue::Fc(read_fc_header(inp)?),
         MAGIC_HDR_FRAG => HeaderValue::Frag(read_frag_header(inp)?),
         MAGIC_HDR_REQUEST_CORRELATOR => HeaderValue::RequestCorrelator(read_request_correlator_header(inp)?),
-        MAGIC_HDR_FD_SOCK | MAGIC_HDR_VERIFY_SUSPECT | MAGIC_HDR_FD_SOCK2 => {
+        MAGIC_HDR_FD_SOCK2 => HeaderValue::FdSock2(Box::new(read_fd_sock2_header(inp)?)),
+        MAGIC_HDR_FD_SOCK | MAGIC_HDR_VERIFY_SUSPECT => {
             let start = inp.position();
             skip_foreign_header(magic_id, inp)?;
             HeaderValue::Foreign(ForeignHeader { magic: magic_id, raw: inp.slice_since(start).to_vec() })
@@ -1086,9 +1161,8 @@ pub fn try_read_header(magic_id: i16, inp: &mut WireReader<'_>) -> WireResult<He
     })
 }
 
-/// Advances over the body of an `FD_SOCK.FdHeader` (`FD_SOCK.java:978-995`), a
-/// `VERIFY_SUSPECT.VerifyHeader` (`VERIFY_SUSPECT.java:412-421`) or an `FD_SOCK2.FdHeader`
-/// (`FD_SOCK2.java:611-633`).
+/// Advances over the body of an `FD_SOCK.FdHeader` (`FD_SOCK.java:978-995`) or a
+/// `VERIFY_SUSPECT.VerifyHeader` (`VERIFY_SUSPECT.java:412-421`).
 fn skip_foreign_header(magic_id: i16, inp: &mut WireReader<'_>) -> WireResult<()> {
     let skip_addrs = |inp: &mut WireReader<'_>, n: i32| -> WireResult<()> {
         for _ in 0..n.max(0) {
@@ -1107,16 +1181,9 @@ fn skip_foreign_header(magic_id: i16, inp: &mut WireReader<'_>) -> WireResult<()
             let n = inp.try_read_i32()?;
             skip_addrs(inp, n)?;
         }
-        MAGIC_HDR_VERIFY_SUSPECT => {
+        _ => {
             inp.try_read_i16()?; // type
             address::try_read_address(inp)?; // from
-        }
-        _ => {
-            inp.try_read_byte()?; // type
-            let n = inp.try_read_i32()?;
-            skip_addrs(inp, n)?;
-            crate::wire::bits::try_read_string(inp)?; // cluster
-            address::try_read_address(inp)?; // srv
         }
     }
     Ok(())
@@ -1252,6 +1319,74 @@ mod tests {
         check!("hdr.reqcorr.rsp", RequestCorrelatorHeader { kind: REQCORR_RSP, req_id: 0, corr_id: 7 });
     }
 
+    /// Bytes from the jar (`upstream-tools/vector-harness`), both ways.
+    #[test]
+    fn fd_sock2_headers_match_the_jar() {
+        let map = vectors::load();
+        let one = Address::uuid(0x0102030405060708, 0x1112131415161718);
+        let two = Address::uuid(0x2122232425262728, 0x3132333435363738);
+        let header = |kind, mbrs: &[&Address], cluster: Option<&str>, server: Option<&Address>| {
+            FdSock2Header {
+                kind,
+                mbrs: mbrs.iter().map(|&m| m.clone()).collect(),
+                cluster: cluster.map(str::to_string),
+                server: server.cloned(),
+            }
+        };
+        for (name, expected) in [
+            (
+                "hdr.fd_sock2.suspect",
+                header(FD_SOCK2_SUSPECT, &[&one, &two], None, None),
+            ),
+            (
+                "hdr.fd_sock2.unsuspect",
+                header(FD_SOCK2_UNSUSPECT, &[&two], None, None),
+            ),
+            (
+                "hdr.fd_sock2.connect",
+                header(FD_SOCK2_CONNECT, &[], None, Some(&two)),
+            ),
+            (
+                "hdr.fd_sock2.connect_rsp",
+                header(FD_SOCK2_CONNECT_RSP, &[], Some("cl"), Some(&one)),
+            ),
+            (
+                "hdr.fd_sock2.connect_rsp.nocluster",
+                header(FD_SOCK2_CONNECT_RSP, &[], None, Some(&one)),
+            ),
+        ] {
+            let v = vectors::get(&map, name);
+            let mut r = WireReader::new(&v.bytes);
+            assert_eq!(
+                read_header(MAGIC_HDR_FD_SOCK2, &mut r),
+                HeaderValue::FdSock2(Box::new(expected.clone())),
+                "{name}"
+            );
+            assert!(r.is_empty(), "{name}");
+            let mut out = Vec::new();
+            expected.write_to(&mut out);
+            assert_eq!(out, v.bytes, "{name}");
+            assert_eq!(expected.serialized_size(), v.size as usize, "{name}");
+        }
+    }
+
+    /// A count or a length the bytes do not carry is an error, not an allocation of that size.
+    #[test]
+    fn an_fd_sock2_header_that_claims_more_than_it_carries_is_an_error() {
+        for bytes in [
+            &[1, 0x7f, 0xff, 0xff, 0xff][..],
+            &[1, 0, 0, 0, 2, 2],
+            &[4, 0, 0, 0, 0, 1, 0xff, 0xff, b'a'],
+            &[3],
+            &[],
+        ] {
+            assert!(
+                try_read_header(MAGIC_HDR_FD_SOCK2, &mut WireReader::new(bytes)).is_err(),
+                "{bytes:?}"
+            );
+        }
+    }
+
     /// Headers of protocols this crate does not implement are consumed to their exact extent
     /// (bytes from the jar), so the headers behind them and the payload stay readable.
     #[test]
@@ -1261,8 +1396,6 @@ mod tests {
             ("hdr.fd_sock.suspect", MAGIC_HDR_FD_SOCK),
             ("hdr.fd_sock.i_have_sock", MAGIC_HDR_FD_SOCK),
             ("hdr.fd_sock.who_has", MAGIC_HDR_FD_SOCK),
-            ("hdr.fd_sock2.suspect", MAGIC_HDR_FD_SOCK2),
-            ("hdr.fd_sock2.connect_rsp", MAGIC_HDR_FD_SOCK2),
             ("hdr.verify_suspect.i_am_not_dead", MAGIC_HDR_VERIFY_SUSPECT),
         ] {
             let v = vectors::get(&map, name);

@@ -24,12 +24,16 @@ for, and within that scope a difference from JGroups's behaviour is a bug.
 
 - **Transports**: `TCP`, and `SHARED_LOOPBACK`, an in-process transport for tests.
 - **Discovery**: `TCPPING`, `DNS_PING`, `FILE_PING`, and `JDBC_PING2` over a table the application gives it access to.
-- **Membership and failure detection**: `GMS`, `MERGE3`, `FD_ALL3`, `VERIFY_SUSPECT2`.
+- **Membership and failure detection**: `GMS`, `MERGE3`, `FD_SOCK2`, `FD_ALL3`, `VERIFY_SUSPECT2`.
 - **Reliable delivery, flow control, fragmentation**: `NAKACK2`, `UNICAST3`, `STABLE`, `UFC`, `MFC`, `FRAG2`, `FRAG4`, `RED`.
 - **Configuration**: the JGroups stack XML, with `${VAR:default}` substitution as JGroups does it.
 - **TLS**: with the cargo feature `tls`, TLS 1.3 with client authentication on `TCP`'s sockets, over rustls. The
   application gives the certificates (`transport::tcp::tls`) and can replace them while the channel runs; a dialled
   peer's certificate must name the address dialled or a configured name. The XML `tls.*` attributes are not ported.
+- **`FD_SOCK2`'s port is not covered by TLS**: with mTLS on, the failure-detection port stays unencrypted and
+  unauthenticated, as in JGroups 5.3.16. Whoever reaches it learns the cluster's name and the member's id, and with
+  forged connections can make the member suspect a live one; `VERIFY_SUSPECT2` asks that member over the transport
+  before it is removed. Let only cluster members reach the port (by default the transport's port plus 100).
 
 A configuration that names a protocol outside this list is refused with a message naming it. An application can add
 protocols, discovery protocols and headers of its own: implement `stack::Protocol` and register it with
