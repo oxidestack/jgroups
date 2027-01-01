@@ -108,7 +108,7 @@ lib::conf::vars::tests::no_variable_is_unchanged	own	-	-
 lib::conf::vars::tests::resolves_from_environment	own	-	-
 lib::conf::vars::tests::unresolved_without_default_disappears	own	-	-
 lib::conf::xml::tests::dotted_name_short_name_resolves_last_segment	own	-	-
-lib::conf::xml::tests::duplicate_attribute_is_a_parse_error	own	-	-
+lib::conf::xml::tests::of_a_duplicate_attribute_the_last_wins	own	-	-
 lib::conf::xml::tests::empty_protocol_has_no_attrs	own	-	-
 lib::conf::xml::tests::parses_minimal_tcp_tcpping_stack	own	-	-
 lib::conf::xml::tests::rejects_non_config_root	own	-	-
@@ -1005,3 +1005,5 @@ fd_sock2_test::merging_2_members	adapted	MergeTest#testMerging2Members	TCP, TCPP
 fd_sock2_test::merging_4_members	adapted	MergeTest#testMerging4Members	TCP, TCPPING and FD_SOCK2 on loopback; the merge is asked of the leader once, without the repeats every ten seconds
 size_test::fd_sock2_headers	adapted	SizeTest#testFdHeaders	the FD_SOCK2 half: FD_SOCK is not ported
 lib::protocols::fd_sock2::tests::an_unsuspect_is_marked_dont_block_as_jgroups_marks_it	own	-	the flag as FD_SOCK2.broadcastUnuspectMessage sets it
+xml_parse_test::xml	adapted	XmlParseTest#testXML	SHARED_LOOPBACK stack of upstream/conf/comment-test.xml without LOCAL_PING and BARRIER, which are not ported; the whole file is read too
+xml_parse_test::documents_are_read_as_jgroups_reads_them	own	-	-
