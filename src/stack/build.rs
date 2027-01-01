@@ -38,7 +38,7 @@ use crate::transport::bundler::BundlerConfig;
 use crate::transport::discard::Discard;
 use crate::transport::shared_loopback::{SharedLoopback, SharedLoopbackDiscovery};
 use crate::transport::tcp::socket::SocketFactory;
-use crate::transport::tcp::{Tcp, TcpConfig};
+use crate::transport::tcp::{Tcp, TcpConfig, sock_conn_timeout};
 use crate::transport::Transport;
 use crate::wire::address::Address;
 
@@ -101,8 +101,11 @@ pub(crate) async fn build_stack(
     }
 
     let default_config = ProtocolConfig::new("TCP");
-    let config = TcpConfig::from_protocol_config(transport_plan.config.as_ref().unwrap_or(&default_config)).map_err(invalid)?;
+    let transport_config = transport_plan.config.as_ref().unwrap_or(&default_config);
+    let config = TcpConfig::from_protocol_config(transport_config).map_err(invalid)?;
+    let connect_timeout = sock_conn_timeout(transport_config).map_err(invalid)?;
     let (tcp, frames) = Tcp::bind_with(&config, sockets).await?;
+    tcp.set_sock_conn_timeout(connect_timeout);
     let ports = Ports { bind_port: tcp.bind_port(), port_range: tcp.port_range() };
     let tcp: Arc<dyn Transport> = Arc::new(tcp);
     let (running, incoming) = RunningStack::new("TCP", tcp.clone(), frames, local.clone(), is_coord.clone(), order.len() as u64);

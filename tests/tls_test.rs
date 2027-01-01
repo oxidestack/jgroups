@@ -402,3 +402,16 @@ async fn a_replaced_configuration_applies_to_the_next_connection_and_keeps_the_v
         channel.close().await;
     }
 }
+
+/// A peer whose kernel takes the connection and which never answers the TLS handshake: `sock_conn_timeout` bounds the
+/// TCP connect only, the handshake has its own limit.
+#[tokio::test]
+async fn a_peer_silent_in_the_tls_handshake_is_given_up_on() {
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = silent.local_addr().unwrap();
+    let ca = ca();
+    let client = tls(ca.config(&ca.node("c")));
+    let dial = client.connect(addr, SocketOptions::new(true));
+    let result = tokio::time::timeout(Duration::from_secs(20), dial).await.expect("the TLS handshake is not bounded");
+    assert_eq!(result.err().expect("no handshake").kind(), io::ErrorKind::TimedOut);
+}

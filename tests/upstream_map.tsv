@@ -915,3 +915,11 @@ behaviour_5_3_test::initial_hosts_are_read_as_jgroups_reads_them	own	-	hosts rec
 lib::protocols::discovery::tcpping::tests::initial_hosts_file_replaces_initial_hosts_and_drops_comments	own	-	-
 lib::wire::batch::tests::the_mode_of_a_batch_is_set_once	ported	MessageBatchTest#testDetermineMode	-
 lib::protocols::fd_all3::tests::a_member_that_cannot_be_reached_does_not_hold_back_the_others_heartbeats	own	-	-
+tcp_connect_timeout_test::a_peer_that_never_answers_the_dial_does_not_hold_up_the_next_send	own	-	-
+tcp_connect_timeout_test::a_connect_that_timed_out_is_not_retried_with_acks	own	-	-
+tcp_connect_timeout_test::a_dial_in_flight_does_not_hold_up_a_concurrent_send	own	-	-
+tcp_connect_timeout_test::a_peer_that_never_acks_is_given_up_on	own	-	-
+tcp_connect_timeout_test::sock_conn_timeout_of_the_configuration_bounds_the_dial	own	-	-
+tls_test::a_peer_silent_in_the_tls_handshake_is_given_up_on	own	-	-
+lib::transport::tcp::tests::sock_conn_timeout_is_a_time_with_the_upstream_default	own	-	-
+tcp_connect_timeout_test::a_refused_connect_is_not_retried	own	-	-
