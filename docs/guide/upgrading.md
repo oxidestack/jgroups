@@ -70,6 +70,11 @@ Behaviour changes with JGroups 5.3 ([the list](https://github.com/oxidestack/jgr
 - Time attributes with a unit suffix (`2s`, `1m`) now take effect; before, they were ignored and the default was kept.
   So does `STABLE`'s `max_bytes` with `k`, `m` or `g`. Check the values in your stack configurations.
 - `NAKACK2.max_xmit_req_size` defaults to 1024.
+- `TCP.tcp_nodelay` defaults to false, as in JGroups 5.3; `TcpConfig::default` has it too. Set `tcp_nodelay="true"` to
+  keep the 5.2 behaviour.
+- `set_name` on a connected channel does nothing.
+- A connection that has not sent its address within `peer_addr_read_timeout` (1 s) is closed.
+- `MFC` drops a multicast marked `DONT_BLOCK` when it has no credits for it, where it waited before.
 
 The protocol stack is open to an application's protocols, and its types changed for that:
 
