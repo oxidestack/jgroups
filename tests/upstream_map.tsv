@@ -894,3 +894,5 @@ tcp_connect_timeout_test::sock_conn_timeout_of_the_configuration_bounds_the_dial
 tls_test::a_peer_silent_in_the_tls_handshake_is_given_up_on	own	-	-
 lib::transport::tcp::tests::sock_conn_timeout_is_a_time_with_the_upstream_default	own	-	-
 tcp_connect_timeout_test::a_refused_connect_is_not_retried	own	-	-
+tcp_connect_timeout_test::sends_to_a_peer_being_dialled_share_one_connection	own	-	-
+tcp_connect_timeout_test::sends_waiting_for_a_dial_that_fails_fail_with_it	own	-	-
