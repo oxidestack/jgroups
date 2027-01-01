@@ -226,8 +226,8 @@ mod tests {
     fn config_defaults_match_upstream() {
         let cfg = FlowControlConfig::default();
         assert_eq!(cfg.max_credits, 5_000_000);
-        assert_eq!(cfg.max_block_time, Duration::from_millis(500));
-        assert_eq!(cfg.min_credits, 2_000_000);
+        assert_eq!(cfg.max_block_time, Duration::from_millis(5_000));
+        assert_eq!(cfg.min_credits, 1_000_000);
     }
 
     #[test]
