@@ -10,7 +10,7 @@
 //! `set_target`; with `FD_SOCK2` it tells that one of an `UNSUSPECT` too);
 //! `Merge3` needs discovery, and `Gms` (`set_gms`); `Gms` tells all of these and `Nakack2`/`Unicast3` of a new view
 //! (`protocols::gms::ViewListener`); `Stable` needs `Gms` and `Nakack2`. A stack naming `FD_ALL3` without
-//! `VERIFY_SUSPECT2` builds; its suspect target stays unset.
+//! `VERIFY_SUSPECT2` has it report to `Gms`.
 //!
 //! Every protocol sends through an `Arc<dyn Transport>` and so works over `TCP` and `SHARED_LOOPBACK` alike. Each gets
 //! its own ([`RunningStack::transport_below`]), through which what it sends of its own accord passes the application's

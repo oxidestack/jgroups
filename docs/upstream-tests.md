@@ -75,13 +75,13 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/UFC_Test` | in | adapted | flow control: UFC, MFC |
 | `junit-functional/protocols/UNBATCH_Test` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/protocols/UNICAST3_Test` | in | adapted | UNICAST3 delivery, connections and retransmission |
-| `junit-functional/protocols/UNICAST_ConnectionTests` | in | not yet | UNICAST3 delivery, connections and retransmission |
-| `junit-functional/protocols/UNICAST_ContentionTest` | in | not yet | UNICAST3 delivery, connections and retransmission |
-| `junit-functional/protocols/UNICAST_DropFirstAndLastTest` | in | not yet | UNICAST3 delivery, connections and retransmission |
-| `junit-functional/protocols/UNICAST_DroppedAckTest` | in | not yet | UNICAST3 delivery, connections and retransmission |
-| `junit-functional/protocols/UNICAST_MessagesToSelfTest` | in | not yet | UNICAST3 delivery, connections and retransmission |
-| `junit-functional/protocols/UNICAST_OOB_Test` | in | partial 2/6 | UNICAST3 delivery, connections and retransmission |
-| `junit-functional/protocols/UNICAST_RetransmitTest` | in | not yet | UNICAST3 delivery, connections and retransmission |
+| `junit-functional/protocols/UNICAST_ConnectionTests` | in | adapted | UNICAST3 delivery, connections and retransmission |
+| `junit-functional/protocols/UNICAST_ContentionTest` | in | adapted | UNICAST3 delivery, connections and retransmission |
+| `junit-functional/protocols/UNICAST_DropFirstAndLastTest` | in | adapted | UNICAST3 delivery, connections and retransmission |
+| `junit-functional/protocols/UNICAST_DroppedAckTest` | in | adapted | UNICAST3 delivery, connections and retransmission |
+| `junit-functional/protocols/UNICAST_MessagesToSelfTest` | in | adapted | UNICAST3 delivery, connections and retransmission |
+| `junit-functional/protocols/UNICAST_OOB_Test` | in | adapted | UNICAST3 delivery, connections and retransmission |
+| `junit-functional/protocols/UNICAST_RetransmitTest` | in | adapted | UNICAST3 delivery, connections and retransmission |
 | `junit-functional/protocols/VERIFY_SUSPECT_Test` | in | adapted | failure detection: VERIFY_SUSPECT2, FD_ALL3 |
 | `junit-functional/protocols/dns/AddressedDNSResolverTest` | in | partial 2/3 | DNS_PING (the kubernetes stack) |
 | `junit-functional/protocols/dns/DNSDiscoveryTester` | out | - | shared base or helper of other classes, no test method of its own |
@@ -213,7 +213,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/TimeSchedulerTest` | in | adapted | type the transport reaches (timer, physical address cache) |
 | `junit-functional/tests/TimeServiceTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/TupleTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
-| `junit-functional/tests/UnicastUnitTest` | in | partial 4/8 | UNICAST3 delivery, connections and retransmission |
+| `junit-functional/tests/UnicastUnitTest` | in | adapted | UNICAST3 delivery, connections and retransmission |
 | `junit-functional/tests/UtilTest` | in | adapted | XML configuration and property conversion |
 | `junit-functional/tests/VersionTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/ViewHandlerTest` | in | adapted | GMS: join, leave, view change |
