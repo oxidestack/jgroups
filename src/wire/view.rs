@@ -1055,6 +1055,26 @@ mod tests {
         (a, view)
     }
 
+    // ViewTest#testGetMembers. That a holder of `&View` cannot add a member is the borrow checker's.
+    #[test]
+    fn a_marshalled_view_keeps_its_members() {
+        let (members, view) = big_view();
+        let mut out = Vec::new();
+        view.write_to(&mut out);
+        let view2 = View::try_read_from(&mut WireReader::new(&out)).unwrap();
+        assert_eq!(view2.members, members[..8]);
+        assert_eq!(view2, view);
+    }
+
+    // ViewTest#testCopy
+    #[test]
+    fn a_shared_view_is_the_same_view() {
+        let (members, view) = big_view();
+        let view2 = &view;
+        assert_eq!(&view, view2);
+        assert_eq!(view2.members, members[..8]);
+    }
+
     // ViewTest#testContainsMember
     #[test]
     fn contains_member_for_every_member_but_not_a_stranger() {

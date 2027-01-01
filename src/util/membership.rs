@@ -257,6 +257,52 @@ mod tests {
         assert_eq!(m1.size(), 3);
     }
 
+    // MembershipTest#testClone
+    #[test]
+    fn test_clone() {
+        let (a1, a2) = (a(1), a(2));
+        let m2 = Membership::from_members([a1.clone(), a2.clone(), a2.clone()]);
+        let m1 = m2.clone();
+        assert_eq!(m1.size(), m2.size());
+        for m in [&m1, &m2] {
+            assert!(m.contains(&a1));
+            assert!(m.contains(&a2));
+        }
+    }
+
+    // MembershipTest#testCopy
+    #[test]
+    fn test_copy() {
+        let (a1, a2) = (a(1), a(2));
+        let m2 = Membership::from_members([a1.clone(), a2.clone(), a2.clone()]);
+        let m1 = m2.copy();
+        assert_eq!(m1.size(), m2.size());
+        for m in [&m1, &m2] {
+            assert!(m.contains(&a1));
+            assert!(m.contains(&a2));
+        }
+    }
+
+    // MembershipTest#testAddVector
+    #[test]
+    fn test_add_vector() {
+        let (a1, a2) = (a(1), a(2));
+        let mut m = Membership::new();
+        m.add_all([a1.clone(), a2.clone(), a2.clone()]);
+        assert_eq!(m.size(), 2);
+        assert!(m.contains(&a1));
+        assert!(m.contains(&a2));
+    }
+
+    // MembershipTest#testGetMembers, which runs testAdd first
+    #[test]
+    fn test_get_members() {
+        let mut m = Membership::new();
+        m.add(a(1)).add(a(2)).add(a(2));
+        assert_eq!(m.size(), 2);
+        assert_eq!(m.members().len(), 2);
+    }
+
     // MembershipTest#testAdd
     #[test]
     fn add_dedupes_across_calls() {

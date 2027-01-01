@@ -9,9 +9,11 @@
 //! with the same bits are one key); an `IpAddress` is never named.
 
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::fmt::Write as _;
+use std::sync::{LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+use crate::protocols::discovery::ping_text::ip_to_string;
 use crate::wire::address::Address;
 
 const MAX_ELEMENTS: usize = 500;
@@ -79,17 +81,68 @@ pub fn uuid_text(msb: i64, lsb: i64) -> String {
     format!("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}", m >> 32, (m >> 16) & 0xffff, m & 0xffff, l >> 48, l & 0xffff_ffff_ffff)
 }
 
+/// What prints an `ExtendedUUID` in place of the default form.
+pub type PrintFunction = fn(&Address) -> String;
+
+/// `ExtendedUUID.setPrintFunction`.
+static PRINT_FUNCTION: RwLock<Option<PrintFunction>> = RwLock::new(None);
+
+/// `ExtendedUUID.setPrintFunction`: how every `ExtendedUUID` prints from here on; `None` restores the default.
+pub fn set_print_function(print: Option<PrintFunction>) {
+    *PRINT_FUNCTION.write().unwrap_or_else(|e| e.into_inner()) = print;
+}
+
 impl Address {
     /// `Address.toString()`: a UUID prints as its logical name when the `NameCache` knows one (`UUID.toString`), else
-    /// as `toStringLong`; an `IpAddress` as `ip:port`.
+    /// as `toStringLong`; an `ExtendedUUID` adds its flags and entries, unless [`set_print_function`] says otherwise;
+    /// an `IpAddress` is `InetAddress.getHostAddress()` and the port.
     pub fn print_name(&self) -> String {
         match self {
-            Address::Uuid { most_sig_bits, least_sig_bits } | Address::ExtendedUuid { most_sig_bits, least_sig_bits, .. } => {
-                get(self).unwrap_or_else(|| uuid_text(*most_sig_bits, *least_sig_bits))
+            Address::Uuid { most_sig_bits, least_sig_bits } => get(self).unwrap_or_else(|| uuid_text(*most_sig_bits, *least_sig_bits)),
+            Address::ExtendedUuid { most_sig_bits, least_sig_bits, flags, entries } => {
+                let print = *PRINT_FUNCTION.read().unwrap_or_else(|e| e.into_inner());
+                if let Some(print) = print {
+                    return print(self);
+                }
+                let mut out = get(self).unwrap_or_else(|| uuid_text(*most_sig_bits, *least_sig_bits));
+                if *flags != 0 {
+                    let _ = write!(out, " (flags={flags})");
+                }
+                print_entries(&mut out, entries);
+                out
             }
-            Address::IpAddress { ip, port, .. } => format!("{ip}:{port}"),
+            Address::IpAddress { .. } => ip_to_string(self),
         }
     }
+}
+
+/// `Util.MAX_LIST_PRINT_SIZE`: a value this long or longer prints as its length.
+const MAX_PRINTED_VALUE: usize = 20;
+
+/// `ExtendedUUID.print`'s `(key=value, ...)`, nothing without entries. A key is printed byte for character
+/// (`AsciiString`); an empty value, Java's `null`, as `null`.
+fn print_entries(out: &mut String, entries: &[(Vec<u8>, Vec<u8>)]) {
+    if entries.is_empty() {
+        return;
+    }
+    let mut separator = '(';
+    for (key, value) in entries {
+        out.push(separator);
+        if separator == ',' {
+            out.push(' ');
+        }
+        separator = ',';
+        out.extend(key.iter().map(|&b| char::from(b)));
+        out.push('=');
+        match value.len() {
+            0 => out.push_str("null"),
+            len if len >= MAX_PRINTED_VALUE => {
+                let _ = write!(out, "{len} bytes");
+            }
+            _ => out.push_str(&String::from_utf8_lossy(value)),
+        }
+    }
+    out.push(')');
 }
 
 /// `Util.shortName(String)`: the host name up to its first dot, unless it starts with a digit (an IP literal).
