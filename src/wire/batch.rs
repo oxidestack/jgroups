@@ -11,7 +11,7 @@
 
 use crate::wire::address::{self, Address};
 use crate::wire::message::{self, Message};
-use crate::wire::stream::{WireReader, WireResult, WireWrite};
+use crate::wire::stream::{WireError, WireReader, WireResult, WireWrite};
 
 /// `MessageBatch.Mode`: which kind of messages a batch holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,6 +245,11 @@ pub fn try_read_message_batch(inp: &mut WireReader<'_>) -> WireResult<(u16, bool
     let count = inp.try_read_i32()?;
     // every message takes at least its 2-byte type and 3-byte leading/flags: never allocate past the bytes left
     let capacity = (count.max(0) as usize).min(inp.remaining() / 5);
+    // every message gets its own copy of the two addresses the frame names once
+    let per_message = address::copied_len(dest.as_ref()) + address::copied_len(src.as_ref());
+    if per_message.saturating_mul(capacity) > address::MAX_COPIED {
+        return Err(WireError::Invalid(format!("{count} messages would copy addresses of {per_message} bytes")));
+    }
 
     let mut reg: Option<MessageBatch> = None;
     let mut oob: Option<MessageBatch> = None;
