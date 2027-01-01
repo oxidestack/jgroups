@@ -51,6 +51,8 @@ A stack configuration is read as JGroups reads it, so some that started before a
 - `TCP`'s `send_buf_size`, `recv_buf_size` and `linger` are applied, and `SocketOptions` carries them to a socket factory.
 - `jgroups.bind_addr`, `jgroups.bind_port`, `jgroups.external_addr` and `jgroups.external_port` in the environment
   now override the transport's attributes, as in JGroups.
+- `DNS_PING` asks the server `dns_address` names, where the attribute was accepted and ignored.
+  `dns_record_type="SRV"` and `probe_transport_ports`, refused or ignored before, work as in JGroups.
 - `FdSock2Config` has two new fields, `external_addr` and `external_port`; build it with `..Default::default()`.
 - `TCP` without `bind_addr` listens on a non-loopback address of the host, as JGroups does, where it listened on
   `127.0.0.1`. The transport's port, and `FD_SOCK2`'s, are now reachable from the network: check your firewall, or
@@ -80,9 +82,16 @@ A channel that connects again keeps what was set, as in JGroups:
 
 - A protocol of your own stays in the stack over a `disconnect` and a `connect`, and the same instance is started
   again; before, one configured in the stack was made anew and one inserted at run time was gone. One that keeps state
-  for a single connection clears it in `stop`. A protocol that extends a ported one is still made anew.
+  for a single connection clears it in `stop`. So is a protocol of your own that extends a ported one, and `FILE_PING`
+  and `JDBC_PING2`: what was set on them stays.
 - The settings of `discard()` stay.
 - `send` is accepted while the channel connects.
+
+Close a channel with `close`. One that is dropped without it is stopped: its tasks end and its sockets close, and the
+other members see it as they see a member that crashed. `drop` cannot wait, so all this happens after it returns.
+
+`send_message` returns an error on a channel that is not connected or connecting, as `send` does, where it returned
+`Ok`. Both say "channel is disconnected" or "channel is closed" instead of "channel is not connected".
 
 Behaviour changes with JGroups 5.3 ([the list](https://github.com/oxidestack/jgroups/blob/v5.3/docs/behaviour-5.3.md)):
 

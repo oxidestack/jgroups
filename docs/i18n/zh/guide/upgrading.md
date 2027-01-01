@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](../../../guide/upgrading.md) · [Русский](../../ru/guide/upgrading.md) · **中文** · [Español](../../es/guide/upgrading.md)
 <!-- languages:end -->
-<!-- translation of docs/guide/upgrading.md: 73336cfec397 -->
+<!-- translation of docs/guide/upgrading.md: 5485bb63ad05 -->
 
 如何把项目从它所依赖的 jgroups 版本升级到更新的版本。找到比你当前版本新的每个版本的章节，并按从旧到新的顺序逐一应用：从
 0.1.0 升级到更高版本，意味着要应用中间每个版本的章节，再应用目标版本的章节。无需任何改动的版本也会明确说明。然后一步
@@ -44,6 +44,8 @@ JGroups 5.3 的线路格式与 5.2 不兼容：`0.2.0` 使用新格式，因此�
 - `TCP` 的 `send_buf_size`、`recv_buf_size` 和 `linger` 现在会生效，并由 `SocketOptions` 传给套接字工厂。
 - 环境变量中的 `jgroups.bind_addr`、`jgroups.bind_port`、`jgroups.external_addr` 和 `jgroups.external_port`
   现在会像在 JGroups 中一样覆盖传输层属性。
+- `DNS_PING` 现在向 `dns_address` 指定的服务器查询；此前该属性被接受但忽略。`dns_record_type="SRV"` 和
+  `probe_transport_ports` 此前被拒绝或忽略，现在与 JGroups 一样生效。
 - `FdSock2Config` 新增两个字段 `external_addr` 和 `external_port`；请用 `..Default::default()` 构造。
 - 未设置 `bind_addr` 的 `TCP` 现在与 JGroups 一样监听主机的非回环地址，此前监听 `127.0.0.1`。传输层端口和
   `FD_SOCK2` 端口现在可从网络访问：请检查防火墙，或设置 `bind_addr="127.0.0.1"` 使节点仅限本机。主机有多个此类地址时请
@@ -69,9 +71,15 @@ JGroups 5.3 的线路格式与 5.2 不兼容：`0.2.0` 使用新格式，因此�
 再次连接的通道会像 JGroups 一样保留已有的设置：
 
 - 应用自己的协议在 `disconnect` 和 `connect` 之后仍留在协议栈中，并重新启动同一个实例；此前，在协议栈中配置的协议会被
-  重新创建，运行时插入的协议则会消失。保存单次连接状态的协议应在 `stop` 中清除它。扩展了已移植协议的协议仍会重新创建。
+  重新创建，运行时插入的协议则会消失。保存单次连接状态的协议应在 `stop` 中清除它。应用中扩展了已移植协议的协议，以及 `FILE_PING` 和 `JDBC_PING2`，同样如此：在它们上面做过的设置会保留。
 - `discard()` 的设置保留。
 - 通道连接过程中即可调用 `send`。
+
+请用 `close` 关闭通道。未经关闭就被 drop 的通道会被停止：它的任务结束、套接字关闭，其他成员把它视为崩溃的成员。
+`drop` 无法等待，因此这一切发生在它返回之后。
+
+对未连接且不在连接中的通道调用 `send_message`，现在与 `send` 一样返回错误，此前返回 `Ok`。两者的错误信息是
+“channel is disconnected”或“channel is closed”，不再是“channel is not connected”。
 
 JGroups 5.3 带来的行为变化（[清单](https://github.com/oxidestack/jgroups/blob/v5.3/docs/behaviour-5.3.md)）：
 
