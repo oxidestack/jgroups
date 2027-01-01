@@ -38,9 +38,10 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tokio::sync::{Mutex, MutexGuard};
+use tokio::sync::{Mutex, MutexGuard, Notify};
 
 use tokio::time::Instant;
 
@@ -235,6 +236,10 @@ pub struct Unicast3 {
     tcp: Arc<dyn Transport>,
     config: Unicast3Config,
     state: Mutex<State>,
+    /// `UNICAST3.stopRetransmitTask`: the task's runs do nothing until it is started again.
+    xmit_stopped: AtomicBool,
+    /// `UNICAST3.startRetransmitTask`: the task runs at once.
+    xmit_started: Arc<Notify>,
 }
 
 impl Unicast3 {
@@ -256,6 +261,8 @@ impl Unicast3 {
                 last_sync_sent: HashMap::new(),
                 members: Vec::new(),
             }),
+            xmit_stopped: AtomicBool::new(false),
+            xmit_started: Arc::default(),
         }
     }
 
@@ -266,13 +273,19 @@ impl Unicast3 {
     pub fn spawn_retransmit_task(self: &Arc<Unicast3>) {
         let weak = Arc::downgrade(self);
         let interval = self.config.xmit_interval;
+        let started = self.xmit_started.clone();
         tokio::spawn(async move {
             let mut ticker = tokio::time::interval(interval);
             ticker.tick().await;
             loop {
-                ticker.tick().await;
+                tokio::select! {
+                    _ = ticker.tick() => {}
+                    () = started.notified() => ticker.reset(),
+                }
                 let Some(this) = weak.upgrade() else { return };
-                this.tick().await;
+                if !this.xmit_stopped.load(Ordering::Relaxed) {
+                    this.tick().await;
+                }
             }
         });
     }
@@ -642,6 +655,54 @@ impl Unicast3 {
         if let Some(e) = self.state.lock().await.send_conns.get_mut(mbr) {
             e.state = ConnState::Closing;
             e.touch();
+        }
+    }
+
+    /// `UNICAST3.removeSendConnection`: forgets the send connection and what it holds unacknowledged, and tells a
+    /// member of the view with `CLOSE`.
+    pub async fn remove_send_connection(&self, mbr: &Address) {
+        let removed = {
+            let mut st = self.state.lock().await;
+            st.send_conns.remove(mbr).filter(|_| st.members.contains(mbr)).map(|e| e.conn_id)
+        };
+        if let Some(conn_id) = removed {
+            self.send_close(mbr, conn_id).await;
+        }
+    }
+
+    /// `UNICAST3.removeReceiveConnection`: sends the pending acks, then forgets the receive connection.
+    pub async fn remove_receive_connection(&self, mbr: &Address) {
+        self.send_pending_acks().await;
+        self.state.lock().await.recv_conns.remove(mbr);
+    }
+
+    /// `UNICAST3.removeAllConnections`: forgets every connection, telling nobody.
+    pub async fn remove_all_connections(&self) {
+        let mut st = self.state.lock().await;
+        st.send_conns.clear();
+        st.recv_conns.clear();
+    }
+
+    /// `UNICAST3.hasSendConnectionTo`: whether there is an open send connection to `dest`.
+    pub async fn has_send_connection_to(&self, dest: &Address) -> bool {
+        self.state.lock().await.send_conns.get(dest).is_some_and(|e| e.state == ConnState::Open)
+    }
+
+    /// `UNICAST3.getNumUnackedMessages`: the messages sent and not yet acknowledged, over all connections.
+    pub async fn num_unacked_messages(&self) -> usize {
+        self.state.lock().await.send_conns.values().map(|e| e.sent.size()).sum()
+    }
+
+    /// `UNICAST3.stopRetransmitTask`: nothing is acknowledged late, retransmitted or expired until
+    /// [`start_retransmit_task`](Self::start_retransmit_task).
+    pub fn stop_retransmit_task(&self) {
+        self.xmit_stopped.store(true, Ordering::Relaxed);
+    }
+
+    /// `UNICAST3.startRetransmitTask`: a stopped task runs at once, then every `xmit_interval`.
+    pub fn start_retransmit_task(&self) {
+        if self.xmit_stopped.swap(false, Ordering::Relaxed) {
+            self.xmit_started.notify_one();
         }
     }
 
