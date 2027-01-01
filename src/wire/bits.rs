@@ -285,11 +285,30 @@ pub fn try_read_utf(inp: &mut crate::wire::stream::WireReader<'_>) -> WireResult
     decode_modified_utf8(bytes)
 }
 
-/// `utf16_len(s) + 2`, the size `writeUTF` needs for a string with no astral characters — used by
-/// `JoinRsp.serializedSize` (`fail_reason.length() + 2`, its own approximation, same shape as
-/// `PingData`'s logical-name sizing quirk documented in `ping_data.rs`).
+/// `Bits.sizeUTF`: the bytes [`write_utf`] writes for `s`, the two of the length included.
 pub fn size_utf(s: &str) -> usize {
-    utf16_len(s) + 2
+    // one byte for U+0001..U+007F, two up to U+07FF and for U+0000, else three per code unit
+    2 + s.encode_utf16().map(|c| if (1..=0x7f).contains(&c) { 1 } else if c > 0x7ff { 3 } else { 2 }).sum::<usize>()
+}
+
+/// `Bits.writeAsciiString`: the length as a `short`, `-1` for `None`, then one byte per character.
+pub fn write_ascii_string(s: Option<&[u8]>, out: &mut Vec<u8>) {
+    match s {
+        None => out.extend_from_slice(&(-1i16).to_be_bytes()),
+        Some(s) => {
+            out.extend_from_slice(&(s.len() as i16).to_be_bytes());
+            out.extend_from_slice(s);
+        }
+    }
+}
+
+/// `Bits.readAsciiString`, borrowing the characters from the input.
+pub fn try_read_ascii_string<'a>(inp: &mut crate::wire::stream::WireReader<'a>) -> WireResult<Option<&'a [u8]>> {
+    let len = inp.try_read_i16()?;
+    if len < 0 {
+        return Ok(None);
+    }
+    inp.try_read_bytes(len as usize).map(Some)
 }
 
 /// `Bits.writeString(String, DataOutput)`, `Bits.java:543-550`: presence byte, then

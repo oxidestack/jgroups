@@ -54,12 +54,19 @@ pub enum Address {
         /// The port.
         port: u16,
     },
+    /// An `IpAddress` whose `ip_addr` is null: a port and no host, what `new IpAddress()` is. On the wire a zero
+    /// length and the port. Nothing here dials it.
+    IpAddressNoHost {
+        /// The port.
+        port: u16,
+    },
 }
 
 impl PartialEq for Address {
     fn eq(&self, other: &Address) -> bool {
         match (self, other) {
             (Address::IpAddress { ip: a, port: p, .. }, Address::IpAddress { ip: b, port: q, .. }) => a == b && p == q,
+            (Address::IpAddressNoHost { port: p }, Address::IpAddressNoHost { port: q }) => p == q,
             _ => self.uuid_bits().is_some_and(|bits| other.uuid_bits() == Some(bits)),
         }
     }
@@ -71,6 +78,7 @@ impl std::hash::Hash for Address {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         match self {
             Address::IpAddress { ip, port, .. } => (ip, port).hash(state),
+            Address::IpAddressNoHost { port } => port.hash(state),
             _ => self.uuid_bits().hash(state),
         }
     }
@@ -121,12 +129,15 @@ impl Address {
             (Some((m1, l1)), Some((m2, l2))) => m1.cmp(&m2).then_with(|| l1.cmp(&l2)),
             (Some(_), None) => std::cmp::Ordering::Less,
             (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => match (self, other) {
-                (Address::IpAddress { ip: ip1, port: p1, .. }, Address::IpAddress { ip: ip2, port: p2, .. }) => {
-                    inet_address_hash_code(ip1).cmp(&inet_address_hash_code(ip2)).then_with(|| p1.cmp(p2))
-                }
-                _ => unreachable!("an address without UUID bits is an IpAddress"),
-            },
+            (None, None) => {
+                // `IpAddress.compareTo`: no host sorts before any host
+                let key = |a: &Address| match a {
+                    Address::IpAddress { ip, port, .. } => (Some(inet_address_hash_code(ip)), *port),
+                    Address::IpAddressNoHost { port } => (None, *port),
+                    _ => unreachable!("an address without UUID bits is an IpAddress"),
+                };
+                key(self).cmp(&key(other))
+            }
         }
     }
 
@@ -136,7 +147,7 @@ impl Address {
             Address::Uuid { most_sig_bits, least_sig_bits } | Address::ExtendedUuid { most_sig_bits, least_sig_bits, .. } => {
                 Some((*most_sig_bits, *least_sig_bits))
             }
-            Address::IpAddress { .. } => None,
+            Address::IpAddress { .. } | Address::IpAddressNoHost { .. } => None,
         }
     }
 
@@ -261,6 +272,7 @@ impl Address {
                 };
                 1 + 2 + addr_len
             }
+            Address::IpAddressNoHost { .. } => 1 + 2,
         }
     }
 
@@ -282,6 +294,10 @@ impl Address {
                     out.write_byte(v.len() as u8);
                     out.extend_from_slice(v);
                 }
+            }
+            Address::IpAddressNoHost { port } => {
+                out.write_byte(0);
+                out.write_u16(*port);
             }
             Address::IpAddress { ip, scope_id, port } => match ip {
                 std::net::IpAddr::V4(v4) => {
@@ -374,11 +390,9 @@ pub fn read_ip_address(inp: &mut WireReader<'_>) -> Address {
 
 pub(crate) fn read_ip_address_body(inp: &mut WireReader<'_>) -> WireResult<Address> {
     let len = inp.try_read_byte()?;
-    if len == 0 {
-        // ip_addr == null on the Java side; not representable in std::net::IpAddr, and nothing
-        // in this crate's scope constructs a "no host" IpAddress, so this is a hard error rather
-        // than a silently-wrong placeholder address.
-        return Err(WireError::Invalid("IpAddress with a null host is out of scope for jgroups-rs's wire codec".into()));
+    // `IpAddress.readFrom`: the length is a signed byte, and none that is not positive has a host
+    if len == 0 || len > 127 {
+        return Ok(Address::IpAddressNoHost { port: inp.try_read_u16_be()? });
     }
     match len {
         4 => {
@@ -413,7 +427,7 @@ pub fn write_address(addr: Option<&Address>, out: &mut Vec<u8>) {
             out.write_byte(ADDR_FLAG_UUID);
             addr.unwrap().write_to(out);
         }
-        Some(Address::IpAddress { .. }) => {
+        Some(Address::IpAddress { .. } | Address::IpAddressNoHost { .. }) => {
             out.write_byte(ADDR_FLAG_IP_ADDR);
             addr.unwrap().write_to(out);
         }
@@ -473,7 +487,7 @@ pub fn try_read_address(inp: &mut WireReader<'_>) -> WireResult<Option<Address>>
 pub fn size(addr: Option<&Address>) -> usize {
     match addr {
         None => 1, // flags byte only
-        Some(Address::Uuid { .. }) | Some(Address::IpAddress { .. }) => 1 + addr.unwrap().serialized_size(),
+        Some(Address::Uuid { .. } | Address::IpAddress { .. } | Address::IpAddressNoHost { .. }) => 1 + addr.unwrap().serialized_size(),
         Some(Address::ExtendedUuid { .. }) => 1 + 2 + addr.unwrap().serialized_size(), // flags + magic + body
     }
 }

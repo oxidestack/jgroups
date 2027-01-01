@@ -107,6 +107,9 @@ pub const MAGIC_HDR_UNICAST3: i16 = 82;
 /// The magic id of `VERIFY_SUSPECT2.VerifyHeader`.
 pub const MAGIC_HDR_VERIFY: i16 = 94;
 
+/// `Global.BLOCKS_START_ID`: the protocol ids from here up are the building blocks' headers, above the channel.
+pub const BLOCKS_START_ID: i16 = 200;
+
 #[cfg(test)]
 mod tests {
     use super::*;

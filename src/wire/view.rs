@@ -11,7 +11,7 @@
 //! than a separate type.
 
 use crate::wire::address::{self, Address};
-use crate::wire::bits::{try_read_utf, size_long_sequence, size_utf, try_read_long_sequence, write_long_sequence, write_utf};
+use crate::wire::bits::{try_read_utf, size_long_sequence, utf16_len, try_read_long_sequence, write_long_sequence, write_utf};
 use crate::wire::header::ViewId;
 use crate::wire::stream::{WireError, WireReader, WireResult, WireWrite};
 
@@ -660,7 +660,7 @@ impl JoinRsp {
             retval += d.serialized_size(false);
         }
         if let Some(reason) = &self.fail_reason {
-            retval += size_utf(reason);
+            retval += utf16_len(reason) + 2; // `JoinRsp.serializedSize`: `length() + 2`, not the encoded size
         }
         retval
     }

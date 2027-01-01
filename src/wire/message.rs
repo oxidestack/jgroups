@@ -244,6 +244,37 @@ impl Message {
         }
     }
 
+    /// `BaseMessage.putHeaderIfAbsent`: a header already there under `prot_id` is kept.
+    pub fn put_header_if_absent(&mut self, prot_id: i16, hdr: HeaderValue) {
+        if self.get_header(prot_id).is_none() {
+            self.headers.push((prot_id, hdr));
+        }
+    }
+
+    /// `Util.copy(msg, true, starting_id, copy_only_ids)`: a copy with the payload and only the headers of the
+    /// protocols whose id is `starting_id` or above, or one of `copy_only_ids`.
+    pub fn copy_headers_from(&self, starting_id: i16, copy_only_ids: &[i16]) -> Message {
+        let mut copy = self.clone();
+        copy.headers.retain(|(id, _)| *id >= starting_id || copy_only_ids.contains(id));
+        copy
+    }
+
+    /// `BytesMessage.setArray(array, offset, length)`: the payload is the `length` bytes of `array` from `offset`;
+    /// with no array both are 0. Panics when they are out of bounds of `array`, where Java throws
+    /// `ArrayIndexOutOfBoundsException`, and on a message that carries no bytes.
+    pub fn set_array(&mut self, array: Option<Vec<u8>>, offset: usize, length: usize) {
+        assert!(matches!(self.payload, Payload::Bytes { .. }), "not a BytesMessage");
+        let (offset, length) = match &array {
+            None => (0, 0),
+            Some(a) => {
+                let size = a.len();
+                assert!(offset.checked_add(length).is_some_and(|end| end <= size), "offset {offset}, length {length} out of bounds for {size} bytes");
+                (offset, length)
+            }
+        };
+        self.payload = Payload::Bytes { array, offset, length };
+    }
+
     /// `BaseMessage.getHeader`: the header protocol `prot_id` put on the message, if any.
     pub fn get_header(&self, prot_id: i16) -> Option<&HeaderValue> {
         self.headers.iter().find(|(id, _)| *id == prot_id).map(|(_, h)| h)
@@ -574,7 +605,7 @@ mod tests {
         }
     }
 
-    // MessageTest#testCopy / testCopy2 / testCopyWithOffset / testCopyHeaders (a plain `Clone` in
+    // MessageTest#testCopy / testCopy2 / testCopyWithOffset (a plain `Clone` in
     // Rust does what upstream's `copy(true, true)` does — no separate API needed)
     #[test]
     fn clone_copies_everything() {
