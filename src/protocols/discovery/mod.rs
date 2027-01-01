@@ -87,6 +87,16 @@ pub async fn send_discovery_requests(
     }
 }
 
+/// `Discovery.addDiscoveryResponseToCaches`, the address part: a member is reached where its own `PingData` says,
+/// whoever sent the message. A member that describes itself without an address is reached where the frame came from.
+async fn remember_member(tcp: &Tcp, data: &PingData, sender: Option<&Address>, sender_physical: Address) {
+    let Some(logical) = data.sender.as_ref().or(sender) else { return };
+    let own = (Some(logical) == sender).then_some(sender_physical);
+    if let Some(physical) = data.physical_addr.clone().or(own) {
+        tcp.remember_physical(logical.clone(), physical).await;
+    }
+}
+
 fn socket_addr_to_address(sa: SocketAddr) -> Address {
     Address::IpAddress { ip: sa.ip(), scope_id: 0, port: sa.port() }
 }
