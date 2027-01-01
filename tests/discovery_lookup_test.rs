@@ -17,7 +17,9 @@ fn stack(port: u16, initial_hosts: &[u16], external_port: Option<u16>) -> Protoc
         tcp = tcp.with("external_addr", "127.0.0.1").with("external_port", &external.to_string());
     }
     let mut stack = ProtocolStack::from(vec![tcp]);
-    stack.push(StackProtocol::from(ProtocolConfig::new("TCPPING").with("initial_hosts", &hosts).with("port_range", "0")));
+    // with `send_cache_on_join` the coordinator would tell B and C of each other, and there would be nothing to look up
+    let ping = ProtocolConfig::new("TCPPING").with("initial_hosts", &hosts).with("port_range", "0").with("send_cache_on_join", "false");
+    stack.push(StackProtocol::from(ping));
     for name in ["pbcast.NAKACK2", "UNICAST3", "pbcast.GMS"] {
         stack.push(StackProtocol::from(name));
     }

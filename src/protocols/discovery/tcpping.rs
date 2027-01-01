@@ -33,6 +33,8 @@ pub struct TcpPingConfig {
     /// `Discovery.max_rank_to_reply`: at a node's first discovery only the members up to this place in the view
     /// answer; 0, the default, lets all of them.
     pub max_rank_to_reply: usize,
+    /// `Discovery.send_cache_on_join`: a coordinator tells a joiner where the members are, and them where it is.
+    pub send_cache_on_join: bool,
 }
 
 impl Default for TcpPingConfig {
@@ -44,6 +46,7 @@ impl Default for TcpPingConfig {
             max_dynamic_hosts: 2000,
             return_entire_cache: false,
             max_rank_to_reply: 0,
+            send_cache_on_join: true,
         }
     }
 }
@@ -85,6 +88,9 @@ impl TcpPingConfig {
         }
         if let Some(v) = cfg.get("max_rank_to_reply") {
             out.max_rank_to_reply = v.parse().map_err(|_| TcpPingConfigError(format!("invalid max_rank_to_reply: {v:?}")))?;
+        }
+        if let Some(v) = cfg.get("send_cache_on_join") {
+            out.send_cache_on_join = crate::conf::convert::parse_bool(v);
         }
         Ok(out)
     }

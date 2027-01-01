@@ -4,13 +4,13 @@
 //! `stack::build_stack` assembles, so `crate::channel` no longer matches `PingHeader`s or threads
 //! discovery responses through itself.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, Mutex, Semaphore};
 
 use crate::protocols::gms::ViewListener;
 use crate::stack::{BoxFuture, Protocol};
@@ -20,7 +20,7 @@ use crate::wire::header::HeaderValue;
 use crate::wire::ids::PROT_ID_TCPPING;
 use crate::wire::message::{Message, Payload};
 
-use super::{handle_ping, remember_members, send_discovery_requests, tcpping::TcpPingConfig, Answers, Discovery, DiscoveryEvent, PingData, Responses};
+use super::{disseminate, handle_ping, remember_members, send_discovery_requests, tcpping::TcpPingConfig, Answers, Discovery, DiscoveryEvent, PingData, Responses};
 
 /// `TCPPING` (`protocols/TCPPING.java`): discovery by asking a static list of hosts.
 pub struct TcpPing {
@@ -41,12 +41,17 @@ pub struct TcpPing {
     members: std::sync::Mutex<Vec<Address>>,
     /// `dynamic_hosts`: where members learned of are, asked besides `initial_hosts`.
     dynamic_hosts: Arc<std::sync::Mutex<VecDeque<SocketAddr>>>,
+    /// The disseminations under way, at most [`DISSEMINATIONS`]: one can wait for dials, and views come from the
+    /// network.
+    disseminating: Arc<Semaphore>,
 }
+
+const DISSEMINATIONS: usize = 4;
 
 impl TcpPing {
     /// Builds the protocol over `tcp`.
     pub fn new(tcp: Arc<dyn Transport>, config: TcpPingConfig, local_logical: Address, is_coord: Arc<AtomicBool>) -> TcpPing {
-        TcpPing { tcp, config, local_logical, cluster_name: Mutex::new(None), is_coord, response_txs: Mutex::new(Vec::new()), members: Default::default(), dynamic_hosts: Default::default() }
+        TcpPing { tcp, config, local_logical, cluster_name: Mutex::new(None), is_coord, response_txs: Mutex::new(Vec::new()), members: Default::default(), dynamic_hosts: Default::default(), disseminating: Arc::new(Semaphore::new(DISSEMINATIONS)) }
     }
 
     /// Sets the cluster name its discovery requests carry and incoming ones are filtered on.
@@ -100,6 +105,23 @@ impl TcpPing {
                 send_discovery_requests(&*tcp, &targets, &local, tcp.local_address(), &cluster, false, wanted, PROT_ID_TCPPING).await;
             })
         })
+    }
+
+    /// `Discovery.startCacheDissemination`: in a task of its own, for the members `members` has and `old` had not.
+    async fn disseminate_to(&self, old: &[Address], members: &[Address]) {
+        let old: HashSet<&Address> = old.iter().collect();
+        let new: Vec<Address> = members.iter().filter(|m| !old.contains(m) && **m != self.local_logical).cloned().collect();
+        if new.is_empty() {
+            return;
+        }
+        let Ok(turn) = self.disseminating.clone().try_acquire_owned() else { return };
+        let cluster_name = self.cluster_name.lock().await.clone().unwrap_or_default();
+        let answers = Answers { members: members.to_vec(), is_coord: true, ..Answers::default() };
+        let (tcp, local) = (self.tcp.clone(), self.local_logical.clone());
+        tokio::spawn(async move {
+            disseminate(&*tcp, &answers, &new, &local, &cluster_name, PROT_ID_TCPPING).await;
+            drop(turn);
+        });
     }
 
     /// `dynamic_hosts.addIfAbsent`, a `BoundedList`: the oldest goes when it is full.
@@ -190,12 +212,16 @@ impl Discovery for TcpPing {
 
 impl ViewListener for TcpPing {
     fn on_view_change<'a>(&'a self, members: &'a [Address]) -> BoxFuture<'a, ()> {
-        *self.members.lock().unwrap() = members.to_vec();
+        let old = std::mem::replace(&mut *self.members.lock().unwrap(), members.to_vec());
         Box::pin(async move {
             for member in members {
                 if let Some(physical) = self.tcp.cached_physical(member).await {
                     self.add_dynamic_host(&physical);
                 }
+            }
+            // `TCPPING` is not dynamic (`Discovery.isDynamic`), so its coordinator passes on what it knows
+            if self.config.send_cache_on_join && members.first() == Some(&self.local_logical) {
+                self.disseminate_to(&old, members).await;
             }
         })
     }

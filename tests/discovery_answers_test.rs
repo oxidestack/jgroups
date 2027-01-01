@@ -36,8 +36,18 @@ impl Protocol for Responses {
     }
 }
 
-/// Members A to D with `attribute`, then E: what E is sent, and the address of A, the coordinator.
-async fn responses_to_a_joiner(cluster: &str, attribute: (&str, &str)) -> (Vec<Vec<PingData>>, Address) {
+/// What a join of E to the members A to D brings.
+struct Join {
+    /// The responses E is sent.
+    to_joiner: Vec<Vec<PingData>>,
+    /// The responses B is sent, its own join's among them.
+    to_b: Vec<Vec<PingData>>,
+    /// A to E; A is the coordinator.
+    members: Vec<Address>,
+}
+
+/// Members A to D with `attribute`, then E.
+async fn join(cluster: &str, attributes: &[(&str, &str)]) -> Join {
     let reserved: Vec<std::net::TcpListener> = (0..5).map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap()).collect();
     let ports: Vec<u16> = reserved.iter().map(|l| l.local_addr().unwrap().port()).collect();
     drop(reserved);
@@ -45,9 +55,11 @@ async fn responses_to_a_joiner(cluster: &str, attribute: (&str, &str)) -> (Vec<V
     let stack = |port: u16| {
         let tcp = ProtocolConfig::new("TCP").with("bind_addr", "127.0.0.1").with("bind_port", &port.to_string()).with("port_range", "0");
         let mut stack = ProtocolStack::from(vec![tcp]);
-        stack.push(StackProtocol::from(
-            ProtocolConfig::new("TCPPING").with("initial_hosts", &hosts).with("port_range", "0").with(attribute.0, attribute.1),
-        ));
+        let mut ping = ProtocolConfig::new("TCPPING").with("initial_hosts", &hosts).with("port_range", "0");
+        for (name, value) in attributes {
+            ping = ping.with(name, value);
+        }
+        stack.push(StackProtocol::from(ping));
         for name in ["pbcast.NAKACK2", "UNICAST3", "pbcast.GMS"] {
             stack.push(StackProtocol::from(name));
         }
@@ -55,26 +67,38 @@ async fn responses_to_a_joiner(cluster: &str, attribute: (&str, &str)) -> (Vec<V
     };
 
     let mut members = Vec::new();
-    for port in &ports[..4] {
-        let channel = JChannel::builder(stack(*port)).build().await.unwrap();
+    let observed = |port: u16| {
+        let seen = Arc::new(Responses::default());
+        let mut observed = stack(port);
+        observed.insert(ProtocolClass::instance("Responses", seen.clone()), jgroups::stack::Position::Below, "TCPPING").unwrap();
+        (observed, seen)
+    };
+    let (b, b_seen) = observed(ports[1]);
+    let mut b = Some(b);
+    for (at, port) in ports[..4].iter().enumerate() {
+        let stack = if at == 1 { b.take().unwrap() } else { stack(*port) };
+        let channel = JChannel::builder(stack).build().await.unwrap();
         channel.connect(cluster).await.unwrap();
         members.push(channel);
     }
     wait_for_size(&members, 4).await;
 
-    let seen = Arc::new(Responses::default());
-    let mut e = stack(ports[4]);
-    e.insert(ProtocolClass::instance("Responses", seen.clone()), jgroups::stack::Position::Below, "TCPPING").unwrap();
+    let (e, seen) = observed(ports[4]);
     let e = JChannel::builder(e).build().await.unwrap();
     e.connect(cluster).await.unwrap();
-    let coordinator = members[0].address().unwrap();
     members.push(e);
     wait_for_size(&members, 5).await;
-    let seen = seen.0.lock().unwrap().clone();
+    // the coordinator passes on what it knows in a task of its own
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let joined = Join {
+        to_joiner: seen.0.lock().unwrap().clone(),
+        to_b: b_seen.0.lock().unwrap().clone(),
+        members: members.iter().map(|m| m.address().unwrap()).collect(),
+    };
     for member in members.iter().rev() {
         member.close().await;
     }
-    (seen, coordinator)
+    joined
 }
 
 async fn wait_for_size(channels: &[JChannel], size: usize) {
@@ -95,7 +119,8 @@ async fn wait_for_size(channels: &[JChannel], size: usize) {
 // DiscoveryTest2#testReturnEntireCache
 #[tokio::test(flavor = "multi_thread")]
 async fn every_member_answers_once_with_every_member_of_the_view() {
-    let (responses, coordinator) = responses_to_a_joiner("entire-cache", ("return_entire_cache", "true")).await;
+    let joined = join("entire-cache", &[("return_entire_cache", "true"), ("send_cache_on_join", "false")]).await;
+    let (responses, coordinator) = (joined.to_joiner, joined.members[0].clone());
 
     assert_eq!(responses.len(), 4, "{responses:?}");
     for list in &responses {
@@ -109,8 +134,30 @@ async fn every_member_answers_once_with_every_member_of_the_view() {
 // `Discovery.handle`: at a first discovery only the members of a rank up to `max_rank_to_reply` answer
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_members_of_a_low_enough_rank_answer() {
-    let (responses, coordinator) = responses_to_a_joiner("max-rank", ("max_rank_to_reply", "1")).await;
+    let joined = join("max-rank", &[("max_rank_to_reply", "1"), ("send_cache_on_join", "false")]).await;
+    let (responses, coordinator) = (joined.to_joiner, joined.members[0].clone());
 
     let senders: Vec<_> = responses.iter().map(|list| list.iter().map(|d| d.sender.clone()).collect::<Vec<_>>()).collect();
     assert_eq!(senders, [vec![Some(coordinator)]]);
+}
+
+// `Discovery.disseminateDiscoveryInformation`: on a join the coordinator tells the joiner where every member but itself
+// is, one response a member, and those members where the joiner is
+#[tokio::test(flavor = "multi_thread")]
+async fn a_coordinator_passes_on_its_addresses_when_a_member_joins() {
+    let joined = join("cache-on-join", &[]).await;
+    let e = &joined.members[4];
+    let named = |responses: &[Vec<PingData>]| {
+        responses.iter().filter(|list| list.len() == 1).filter_map(|list| list[0].sender.clone()).collect::<Vec<_>>()
+    };
+
+    // each of A to D answers E's discovery for itself; the rest is from A, about B to E
+    let told = named(&joined.to_joiner);
+    assert_eq!(told.len(), 8, "{told:?}");
+    for (at, member) in joined.members.iter().enumerate() {
+        let times = told.iter().filter(|m| *m == member).count();
+        assert_eq!(times, [1, 2, 2, 2, 1][at], "member {at} in {told:?}");
+    }
+    assert!(joined.to_joiner.iter().flatten().all(|d| d.physical_addr.is_some()));
+    assert!(named(&joined.to_b).contains(e), "B was not told about E: {:?}", joined.to_b);
 }

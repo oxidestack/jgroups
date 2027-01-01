@@ -33,7 +33,7 @@ jar.
 | `MBR_UNREACHABLE`, `IS_LOCAL`, `IS_LOCAL_SITEMASTER` events | `Event`, `RequestCorrelator` | Raised by `RELAY` only |
 | `tcp_nodelay` defaults to false; a rejected connection is closed without a `FAIL` answer | `BasicTCP`, `BaseServer`, `TcpConnection`, `TcpServer` | Not yet: the crate's TCP transport keeps 5.2's |
 | `JChannel.setName` on a connected channel is ignored | `JChannel` | Not yet |
-| `send_cache_on_join` through an accessor; `Responses` gains `add(Responses)`, `clear`, `done` | `Discovery`, `Responses` | API of the Java classes; the cache is not sent to a joiner |
+| `send_cache_on_join` through an accessor; `Responses` gains `add(Responses)`, `clear`, `done` | `Discovery`, `Responses` | API of the Java classes; the attribute itself is read |
 | `putHeaderIfAbsent`, `clearHeaders`, `writeList` helpers, `printHostAddress`, `nextCoord` | `Message`, `Membership`, `IpAddress` | Java API, no behaviour of a member |
 | Lock and concurrency refactoring, `LongAdder` counters, `toString`, `findProtocol` | `GMS`, `STABLE`, `Table`, `SeqnoList`, `Protocol`, `ProtocolStack` | Internal or monitoring |
 
@@ -43,3 +43,4 @@ jar.
 - A heartbeat of `FD_ALL3` goes to each member as a unicast message; Java multicasts it.
 - The TCP transport's dial lock is per peer, where Java's is one for the server, and the handshake and the
   acknowledgement are waited for 10 s at most on the dialling side, where Java has no bound.
+

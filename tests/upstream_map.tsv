@@ -932,6 +932,8 @@ behaviour_5_3_test::control_messages_carry_the_flags_jgroups_gives_them	own	-	fl
 lib::protocols::gms::protocol::tests::the_request_for_the_current_view_carries_jgroups_flags	own	-	flags recorded from the jar
 discovery_answers_test::every_member_answers_once_with_every_member_of_the_view	adapted	DiscoveryTest2#testReturnEntireCache	over TCPPING on loopback; checks what each response lists instead of the address caches; no MERGE3, no send_cache_on_join
 discovery_answers_test::only_the_members_of_a_low_enough_rank_answer	own	-	-
+discovery_answers_test::a_coordinator_passes_on_its_addresses_when_a_member_joins	own	-	-
+discovery_joiners_test::two_later_joiners_reach_each_other	own	-	-
 discovery_requester_test::a_members_own_response_overwrites_what_its_request_said	own	-	-
 lib::protocols::discovery::tests::a_node_without_a_view_does_not_claim_to_be_a_server	own	-	-
 behaviour_5_3_test::time_attributes_are_read_as_jgroups_reads_them	own	-	values recorded from the jar
