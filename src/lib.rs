@@ -9,7 +9,7 @@
 //!
 //! The protocols ported are those in the stacks this crate was written for: `TCP` and `SHARED_LOOPBACK` (an
 //! in-process transport for tests), `TCPPING` and `DNS_PING` discovery, `MERGE3`, `FD_ALL3`, `VERIFY_SUSPECT2`,
-//! `NAKACK2`, `UNICAST3`, `STABLE`, `GMS`, `UFC`, `MFC` and `FRAG2`. A protocol outside that list fails
+//! `NAKACK2`, `UNICAST3`, `STABLE`, `GMS`, `UFC`, `MFC`, `FRAG2`, `FRAG4` and `RED`. A protocol outside that list fails
 //! [`JChannel::new`](channel::JChannel::new) with a message naming it, unless the application brings it: see [`stack`]
 //! for protocols and headers of its own. Within that scope, a difference from JGroups's behaviour is a bug.
 //!

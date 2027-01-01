@@ -26,6 +26,8 @@ use super::registry::{self, Loaded, ProtocolClass};
 use super::BuildError;
 use crate::conf::ProtocolConfig;
 use crate::protocols::discovery::file_ping::{self, FilePingConfig};
+use crate::protocols::frag4::{self, Frag4Config};
+use crate::protocols::red::{self, RedConfig};
 
 /// Canonical bottom-to-top order of the four protocols that are defaulted in when absent.
 const DEFAULTED: [&str; 4] = ["NAKACK2", "UNICAST3", "STABLE", "GMS"];
@@ -61,10 +63,12 @@ impl Planned {
     /// Finds the protocol a stack names, as `Configurator.createProtocols` loads its class.
     fn load(protocol: &StackProtocol) -> Result<Planned, BuildError> {
         let (class, id, config) = match protocol {
+            StackProtocol::Config(config) if red::is_red(&config.name) => (red::class(RedConfig::default()), 0, config.clone()),
             StackProtocol::Class(class) => (class.clone(), registry::protocol_id(class.name()), ProtocolConfig::new(class.name())),
             StackProtocol::Config(config) => match registry::load(&config.name)? {
                 // ported as an application's protocol is made, so that it hears of views and of start and stop
                 Loaded::JGroups("FILE_PING", id) => (file_ping::class(FilePingConfig::default()), id, config.clone()),
+                Loaded::JGroups("FRAG4", id) => (frag4::class(Frag4Config::default()), id, config.clone()),
                 Loaded::JGroups(name, id) => return Ok(Planned { name: name.to_string(), id, config: Some(config.clone()), class: None }),
                 Loaded::Application(class, id) => (class, id, config.clone()),
             },
@@ -114,9 +118,9 @@ fn required_down(p: &Planned) -> &'static [&'static str] {
 }
 
 const TRANSPORTS: [&str; 2] = ["TCP", "SHARED_LOOPBACK"];
-const KNOWN: [&str; 14] = [
+const KNOWN: [&str; 16] = [
     "TCPPING", "DNS_PING", "SHARED_LOOPBACK_PING", "MERGE3", "FD_ALL3", "VERIFY_SUSPECT2", "NAKACK2", "UNICAST3", "STABLE", "GMS", "UFC", "MFC", "FRAG2",
-    "FILE_PING",
+    "FILE_PING", "FRAG4", "RED",
 ];
 
 /// Whether this crate runs the protocol with this short name (`TCP`, `DNS_PING`, ...): the transports and `KNOWN`,
