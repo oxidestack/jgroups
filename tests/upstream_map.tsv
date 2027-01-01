@@ -221,6 +221,8 @@ lib::protocols::merge3::tests::merge_view_req_replies_with_the_current_view_over
 lib::protocols::merge3::tests::next_info_interval_is_always_at_least_min_interval	own	-	-
 lib::protocols::merge3::tests::the_info_header_carries_the_local_logical_name_when_the_name_cache_has_one	own	-	-
 lib::protocols::merge3::tests::view_rsp_payload_matches_the_jar	own	-	-
+lib::protocols::nakack2::tests::a_digest_at_the_largest_seqno_is_installed	own	-	-
+lib::protocols::nakack2::tests::a_seqno_far_past_the_window_is_not_stored	own	-	-
 lib::protocols::nakack2::tests::a_server_discards_multicasts_from_a_sender_outside_its_view	own	-	-
 lib::protocols::nakack2::tests::a_stability_digest_ahead_of_us_requests_the_last_message	own	-	-
 lib::protocols::nakack2::tests::down_message_stamps_a_seqno_for_multicast_only	own	-	-
@@ -239,6 +241,8 @@ lib::protocols::stable::tests::a_second_vote_from_the_same_member_in_one_round_i
 lib::protocols::stable::tests::an_unheard_from_members_zero_entry_correctly_constrains_the_group_minimum	own	-	-
 lib::protocols::stable::tests::coordinator_computes_the_per_member_minimum_and_purges_once_every_member_voted	own	-	-
 lib::protocols::stable::tests::fill_missing_view_members_adds_zero_for_an_unheard_from_member	own	-	-
+lib::protocols::unicast3::tests::a_connection_opened_at_the_smallest_seqno_does_not_panic	own	-	-
+lib::protocols::unicast3::tests::a_seqno_far_past_the_window_is_not_stored	own	-	-
 lib::protocols::unicast3::tests::ack_purges_the_senders_sent_table	own	-	-
 lib::protocols::unicast3::tests::closing_connection_is_removed_and_close_sent_to_a_view_member	own	-	-
 lib::protocols::unicast3::tests::closing_the_receive_window_does_not_cause_duplicate_delivery_of_an_unacked_message	adapted	UNICAST3_Test#testDuplicateMessageDelivery	UNICAST3 alone
@@ -402,6 +406,7 @@ lib::util::response_collector::tests::waiting_returns_when_the_last_response_arr
 lib::util::response_collector::tests::waiting_times_out_with_a_missing_member	own	-	-
 lib::util::seqno_list::tests::add_and_iterate	own	-	-
 lib::util::seqno_list::tests::add_range	own	-	-
+lib::util::seqno_list::tests::an_offset_at_the_largest_seqno_does_not_panic	own	-	-
 lib::util::seqno_list::tests::empty_list_reports_no_first_last	own	-	-
 lib::util::seqno_list::tests::first_and_last	own	-	-
 lib::util::seqno_list::tests::matches_upstream_vectors	own	-	-

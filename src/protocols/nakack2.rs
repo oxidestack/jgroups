@@ -198,7 +198,7 @@ impl Nakack2 {
         }
         let table = st.received.entry(sender.clone()).or_insert_with(|| Table::new(0));
         let oob = msg.is_flag_set(message::FLAG_OOB);
-        let added = table.add(seqno, if oob { Message::dummy_oob() } else { msg.clone() });
+        let added = table.accepts(seqno) && table.add(seqno, if oob { Message::dummy_oob() } else { msg.clone() });
         let drained = table.remove_many(true, 0, Some(&Message::is_deliverable_on_removal));
         if added && oob {
             st.ready.push_back((sender_physical.clone(), msg));
@@ -425,7 +425,7 @@ impl Nakack2 {
             let start = st.received.get(member).map_or(*hd, |old| old.highest_delivered().max(*hd));
             let mut table = Table::new(start);
             if let Some(old) = st.received.get(member) {
-                let (low, high) = (start + 1, old.highest_received());
+                let (low, high) = (start.saturating_add(1), old.highest_received());
                 for seqno in low..=high {
                     if let Some(m) = old.get(seqno) {
                         table.add(seqno, m.clone());
@@ -999,5 +999,29 @@ mod tests {
         h.nak.trigger_xmit().await;
         h.assert_xmit_requests(&[]);
         assert_eq!(h.nak.window(&h.sender).await, None, "no receive table for a non-member");
+    }
+
+    // No JGroups vector: JGroups has no limit and runs out of memory on such a seqno.
+    #[tokio::test]
+    async fn a_seqno_far_past_the_window_is_not_stored() {
+        let (a, _b) = new_pair().await;
+        let peer = Address::random_uuid();
+        for seqno in [1 << 24, 1 << 60, i64::MAX] {
+            let mut msg = Message::bytes(None, b"x".to_vec());
+            msg.src = Some(peer.clone());
+            msg.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_message_header(seqno)));
+            a.nakack2.up_message(a.tcp.local_address().clone(), msg).await;
+            assert_eq!(a.nakack2.window(&peer).await, Some((0, 0, 0)), "seqno {seqno}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_digest_at_the_largest_seqno_is_installed() {
+        let (a, _b) = new_pair().await;
+        let peer = Address::random_uuid();
+        let digest = Digest::one(peer.clone(), i64::MAX, i64::MAX);
+        a.nakack2.set_digest(&digest).await;
+        a.nakack2.set_digest(&digest).await;
+        assert_eq!(a.nakack2.window(&peer).await, Some((i64::MAX, i64::MAX, i64::MAX)));
     }
 }
