@@ -1077,3 +1077,8 @@ util_test::loopback_of_each_family	ported	UtilTest#testGetLoopback	-
 util_test::non_loopback_address_of_each_family	ported	UtilTest#testGetNonLoopbackAddress	-
 util_test::by_name	ported	UtilTest#testGetByName	-
 util_test::address_by_scope	ported	UtilTest#testGetAddressByScope	-
+protocol_configuration_test::default_assignment	adapted	ProtocolConfigurationTest#testDefaultAssignment	TCP's bind_port and bind_addr instead of a Java protocol's annotated setters
+protocol_configuration_test::assignment_inet_addresses	adapted	ProtocolConfigurationTest#testAssignmentInetAddresses	TCP and TCPPING attributes instead of a Java protocol's fields and setters; their values are asserted
+inet_address_checks_test::ip_version_checking_no_consistent_version	adapted	InetAddressChecksTest#testIPVersionCheckingNoConsistentVersion	the addresses of TCP and FD_SOCK2 attributes; the test's own check refuses the mix, as upstream's does
+inet_address_checks_test::ip_version_checking_consistent_version	adapted	InetAddressChecksTest#testIPVersionCheckingConsistentVersion	the addresses of TCP and FD_SOCK2 attributes
+property_converters_test::primitive_types	adapted	PropertyConvertersTest#testPrimitiveTypes	the attributes of TCP as the channel reads them instead of the converter's values
