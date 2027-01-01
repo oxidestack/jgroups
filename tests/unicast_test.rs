@@ -278,6 +278,10 @@ async fn second_message_received_first(oob: bool, use_batches: bool) {
     let (a, b) = pair(&xml, "UNICAST_OOB_Test").await;
     let (dest, src) = (a.local_address().clone(), b.local_address().clone());
     let (u_a, u_b) = (a.unicast3(), b.unicast3());
+    // The join's own unicasts are acknowledged first: one still unacknowledged when a connection is removed is
+    // retransmitted on request, and its first-message flag makes the receiver replace the new connection's window with
+    // it, which delivers the new messages twice.
+    eventually!(10, "the join's unicasts to be acknowledged", u_a.num_unacked_messages().await + u_b.num_unacked_messages().await == 0);
     u_a.remove_receive_connection(&src).await;
     u_a.remove_send_connection(&src).await;
     u_b.remove_receive_connection(&dest).await;

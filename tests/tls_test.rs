@@ -102,10 +102,22 @@ fn rogue() -> Identity {
 
 // --- upstream's TLSTest ---
 
+/// The first member, or one that is to be refused: it asks once and does not wait long for an answer.
 async fn node(name: &str, sockets: Arc<dyn SocketFactory>, initial_hosts: &str) -> JChannel {
+    connected(name, sockets, initial_hosts, r#"join_timeout="500" max_join_attempts="1""#).await
+}
+
+/// A node that is to be let in. A discovery that hears nothing within `join_timeout` makes the node a coordinator on
+/// its own for good (the stack has no `MERGE3`), so it waits as long as a loaded host may take; an answer from the
+/// coordinator ends the wait.
+async fn member(name: &str, sockets: Arc<dyn SocketFactory>, initial_hosts: &str) -> JChannel {
+    connected(name, sockets, initial_hosts, r#"join_timeout="10000""#).await
+}
+
+async fn connected(name: &str, sockets: Arc<dyn SocketFactory>, initial_hosts: &str, gms: &str) -> JChannel {
     let xml = format!(
         r#"<config><TCP bind_addr="127.0.0.1" port_range="0"/><TCPPING initial_hosts="{initial_hosts}" port_range="0"/>
-           <NAKACK2/><UNICAST3/><STABLE/><GMS join_timeout="500" max_join_attempts="1"/></config>"#
+           <NAKACK2/><UNICAST3/><STABLE/><GMS {gms}/></config>"#
     );
     let stack = ProtocolStack::from_xml(&xml).unwrap();
     let channel = JChannel::builder(stack).name(name).socket_factory(sockets).build().await.unwrap();
@@ -157,8 +169,8 @@ async fn only_nodes_with_a_certificate_of_the_ca_form_the_view() {
     let ca = ca();
     let a = node("A", tls(ca.config(&ca.node("A"))), "").await;
     let hosts = hosts(&a);
-    let b = node("B", tls(ca.config(&ca.node("B"))), &hosts).await;
-    let c = node("C", tls(ca.config(&ca.node("C"))), &hosts).await;
+    let b = member("B", tls(ca.config(&ca.node("B"))), &hosts).await;
+    let c = member("C", tls(ca.config(&ca.node("C"))), &hosts).await;
     wait_for_view(&[&a, &b, &c]).await;
 
     // U: no certificate and no TLS
@@ -496,7 +508,7 @@ async fn a_replaced_configuration_applies_to_the_next_connection_and_keeps_the_v
     let sockets_b = tls(old.config(&old.node("B")));
     let a = node("A", sockets_a.clone(), "").await;
     let hosts = hosts(&a);
-    let b = node("B", sockets_b.clone(), &hosts).await;
+    let b = member("B", sockets_b.clone(), &hosts).await;
     wait_for_view(&[&a, &b]).await;
 
     sockets_a.replace(new.config(&new.node("A")));
@@ -507,7 +519,7 @@ async fn a_replaced_configuration_applies_to_the_next_connection_and_keeps_the_v
     receives(&b, &a, b"after the replacement, a to b").await;
 
     // C can only join over connections that A and B make and accept with the new configuration
-    let c = node("C", tls(new.config(&new.node("C"))), &hosts).await;
+    let c = member("C", tls(new.config(&new.node("C"))), &hosts).await;
     wait_for_view(&[&a, &b, &c]).await;
     // D, still of the old CA, is no longer let in
     let d = node("D", tls(old.config(&old.node("D"))), &hosts).await;
@@ -1168,7 +1180,7 @@ async fn pinned_certificates_rotate_on_a_running_channel() {
     let sockets_b = tls(pinned(&old, &[&old]));
     let a = node("A", sockets_a.clone(), "").await;
     let hosts = hosts(&a);
-    let b = node("B", sockets_b.clone(), &hosts).await;
+    let b = member("B", sockets_b.clone(), &hosts).await;
     wait_for_view(&[&a, &b]).await;
 
     sockets_a.replace(pinned(&new, &[&new]));
@@ -1176,7 +1188,7 @@ async fn pinned_certificates_rotate_on_a_running_channel() {
     receives(&a, &b, b"after the rotation, b to a").await;
     receives(&b, &a, b"after the rotation, a to b").await;
 
-    let c = node("C", tls(pinned(&new, &[&new])), &hosts).await;
+    let c = member("C", tls(pinned(&new, &[&new])), &hosts).await;
     wait_for_view(&[&a, &b, &c]).await;
     let d = node("D", tls(pinned(&old, &[&old])), &hosts).await;
     assert_refused(&[&a, &b, &c], &d).await;

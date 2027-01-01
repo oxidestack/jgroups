@@ -26,8 +26,8 @@
 //! whose own non-blocking peek or blocking wait then catches the belated response) and
 //! `join_timeout > delay` (the first blocking wait is still open when the response arrives, so no
 //! retry is needed at all — upstream's `testDelayedJoinResponse3`, `join_timeout=5000 >
-//! delay=4000`). Timings are scaled down (upstream: seconds; here: tens/hundreds of milliseconds) to
-//! keep this a fast unit-style test while preserving the same ratios.
+//! delay=4000`). Timings are upstream's: the joiner's discovery waits `join_timeout` too, and one that hears
+//! nothing makes the joiner a coordinator on its own for good, so a value in milliseconds fails on a loaded host.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -89,7 +89,7 @@ fn physical_port(addr: &Address) -> u16 {
 }
 
 /// `_testDelayedJoinResponse(join_timeout, delay_join_req, tolerance)`, `JoinTest.java:139-159`,
-/// scaled and same-cluster (see the module doc comment).
+/// same-cluster (see the module doc comment).
 async fn delayed_join_response(join_timeout: Duration, delay_join_req: Duration, tolerance: Duration) {
     // A's GMS join_timeout doesn't matter (A is the coordinator here, never itself joins), but the
     // stack needs a <GMS/> element for the insertion below "GMS" to find something to insert
@@ -126,21 +126,21 @@ async fn delayed_join_response(join_timeout: Duration, delay_join_req: Duration,
 // picked up rather than lost.
 #[tokio::test]
 async fn delayed_join_response_retries_and_still_converges() {
-    delayed_join_response(Duration::from_millis(200), Duration::from_millis(400), Duration::from_millis(300)).await;
+    delayed_join_response(Duration::from_millis(2000), Duration::from_millis(4000), Duration::from_millis(1000)).await;
 }
 
 // JoinTest#testDelayedJoinResponse4: join_timeout even shorter relative to the delay (more retry
 // rounds needed before the delayed response finally lands).
 #[tokio::test]
 async fn delayed_join_response_with_a_much_shorter_join_timeout_still_converges() {
-    delayed_join_response(Duration::from_millis(80), Duration::from_millis(400), Duration::from_millis(300)).await;
+    delayed_join_response(Duration::from_millis(1000), Duration::from_millis(4000), Duration::from_millis(1000)).await;
 }
 
 // JoinTest#testDelayedJoinResponse3: join_timeout > delay — the *first* blocking wait is still open
 // when the delayed response arrives, so the join succeeds on the first attempt with no retry at all.
 #[tokio::test]
 async fn delayed_join_response_within_the_first_wait_needs_no_retry() {
-    delayed_join_response(Duration::from_millis(600), Duration::from_millis(400), Duration::from_millis(300)).await;
+    delayed_join_response(Duration::from_millis(5000), Duration::from_millis(4000), Duration::from_millis(1000)).await;
 }
 
 // ---- Literal JoinTest#_testDelayedJoinResponse ----
