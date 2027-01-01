@@ -704,6 +704,8 @@ up_handler_test::a_spliced_protocol_above_the_reliable_layer_sees_both_direct_an
 up_handler_test::once_an_up_handler_is_installed_receive_never_sees_anything_more	own	-	-
 class_configurator_test::add_protocol_registers_the_id_and_the_class	adapted	ClassConfiguratorTest#testAddProtocol	a class is looked up by its name, and the id's class is answered as its name
 custom_protocol_test::a_channel_is_made_with_a_custom_protocol_in_its_stack	adapted	CustomProtocolTest#testMyProtocol	TCP, TCPPING and VERIFY_SUSPECT2 in place of UDP, PING and VERIFY_SUSPECT
+discovery_member_address_test::dns_ping_records_a_member_where_the_response_says	own	-	-
+discovery_member_address_test::tcpping_records_a_member_where_the_response_says	own	-	-
 discovery_requester_test::a_request_that_is_not_answered_still_counts	own	-	-
 discovery_requester_test::a_requester_of_another_cluster_does_not_count	own	-	-
 discovery_requester_test::dns_ping_counts_a_requester_as_a_response	own	-	-
