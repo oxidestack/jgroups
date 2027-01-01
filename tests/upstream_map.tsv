@@ -1007,3 +1007,28 @@ size_test::fd_sock2_headers	adapted	SizeTest#testFdHeaders	the FD_SOCK2 half: FD
 lib::protocols::fd_sock2::tests::an_unsuspect_is_marked_dont_block_as_jgroups_marks_it	own	-	the flag as FD_SOCK2.broadcastUnuspectMessage sets it
 xml_parse_test::xml	adapted	XmlParseTest#testXML	SHARED_LOOPBACK stack of upstream/conf/comment-test.xml without LOCAL_PING and BARRIER, which are not ported; the whole file is read too
 xml_parse_test::documents_are_read_as_jgroups_reads_them	own	-	-
+util_test::begin_with_dollar	ported	UtilTest#testBeginWithDollar	-
+util_test::replace_properties	ported	UtilTest#testReplaceProperties	-
+util_test::variable_substitution	adapted	UtilTest#testVariableSubstitution	the application's properties stand for the system property the test sets
+util_test::read_bytes	ported	UtilTest#testReadBytes	-
+util_test::write_and_read_string	adapted	UtilTest#testWriteAndReadString	Bits.writeString, the format the crate writes; Util.writeString's own is called by no class of upstream/src
+util_test::message_to_byte_buffer	adapted	UtilTest#testMessageToByteBuffer	the message written and read with its type, without the presence byte of Util.messageToByteBuffer
+util_test::write_streamable	adapted	UtilTest#testWriteStreamable	the message and the view id written by their own write_to: there is no generic Streamable here
+util_test::write_view	adapted	UtilTest#testWriteView	the view written twice by its own write_to: there is no generic Streamable here
+util_test::write_string_to_a_stream	ported	UtilTest#testWriteString	-
+util_test::write_addresses	ported	UtilTest#testWriteAddress	-
+util_test::write_null_address	ported	UtilTest#testWriteNullAddress	-
+util_test::write_and_read_streamable_array	adapted	UtilTest#testWriteAndReadStreamableArray	the messages written one after another: there is no array format of Util.write here
+util_test::new_members	adapted	UtilTest#testNewMembers	the two member lists are views
+util_test::pick_next_element	ported	UtilTest#testPickNext	-
+util_test::pick_previous_element	adapted	UtilTest#testPickPrevious,UtilTest#testPickPreviousWithList	an array and a list are both a slice, a null element an Option
+util_test::pick_next_with_single_element_list	ported	UtilTest#testPickNextWithSingleElementList	-
+util_test::parse_comma_delimited_string	ported	UtilTest#testParseCommaDelimitedString	-
+util_test::determine_merge_participants_and_merge_coords	ported	UtilTest#testDetermineMergeParticipantsAndMergeCoords	-
+util_test::determine_merge_participants_and_merge_coords_2	ported	UtilTest#testDetermineMergeParticipantsAndMergeCoords2	-
+util_test::determine_merge_participants_and_merge_coords_3	ported	UtilTest#testDetermineMergeParticipantsAndMergeCoords3	-
+util_test::determine_merge_participants_and_merge_coords_4	ported	UtilTest#testDetermineMergeParticipantsAndMergeCoords4	-
+util_test::loopback_of_each_family	ported	UtilTest#testGetLoopback	-
+util_test::non_loopback_address_of_each_family	ported	UtilTest#testGetNonLoopbackAddress	-
+util_test::by_name	ported	UtilTest#testGetByName	-
+util_test::address_by_scope	ported	UtilTest#testGetAddressByScope	-

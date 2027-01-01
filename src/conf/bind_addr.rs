@@ -17,7 +17,7 @@
 //! reflection-loaded user code — out of scope per this crate's "no classpath/reflection loaders"
 //! rule).
 
-use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 
 /// Why a `bind_addr` value gave no address to bind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +40,101 @@ impl std::fmt::Display for BindAddrError {
 }
 impl std::error::Error for BindAddrError {}
 
+/// `util/StackType`: which IP family an address is looked up in. `Dual` takes what comes, IPv4 first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackType {
+    /// IPv4 addresses only.
+    IPv4,
+    /// IPv6 addresses only.
+    IPv6,
+    /// Both.
+    Dual,
+}
+
+impl StackType {
+    fn takes(self, ip: &IpAddr) -> bool {
+        match self {
+            StackType::IPv4 => ip.is_ipv4(),
+            StackType::IPv6 => ip.is_ipv6(),
+            StackType::Dual => true,
+        }
+    }
+}
+
+/// `Util.AddressScope`: the keywords a `bind_addr` may be instead of an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressScope {
+    /// Neither loopback, link-local nor site-local.
+    Global,
+    /// A private network's address.
+    SiteLocal,
+    /// `169.254/16`, `fe80::/10`.
+    LinkLocal,
+    /// `127/8`, `::1`.
+    Loopback,
+    /// Anything but loopback.
+    NonLoopback,
+}
+
+impl AddressScope {
+    /// The scope a keyword names, in any case (`AddressScope.valueOf(value.toUpperCase())`).
+    pub fn from_keyword(value: &str) -> Option<AddressScope> {
+        [
+            ("global", AddressScope::Global),
+            ("site_local", AddressScope::SiteLocal),
+            ("link_local", AddressScope::LinkLocal),
+            ("loopback", AddressScope::Loopback),
+            ("non_loopback", AddressScope::NonLoopback),
+        ]
+        .into_iter()
+        .find_map(|(keyword, scope)| value.eq_ignore_ascii_case(keyword).then_some(scope))
+    }
+
+    /// `Util.match(InetAddress, AddressScope)`.
+    fn matches(self, ip: &IpAddr) -> bool {
+        let (loopback, link_local, site_local) = match ip {
+            IpAddr::V4(v4) => (v4.is_loopback(), v4.is_link_local(), v4.is_private()),
+            // `Inet6Address.isSiteLocalAddress`: the old `fec0::/10`
+            IpAddr::V6(v6) => (v6.is_loopback(), v6.is_unicast_link_local(), v6.segments()[0] & 0xffc0 == 0xfec0),
+        };
+        match self {
+            AddressScope::Global => !loopback && !link_local && !site_local,
+            AddressScope::SiteLocal => site_local,
+            AddressScope::LinkLocal => link_local,
+            AddressScope::Loopback => loopback,
+            AddressScope::NonLoopback => !loopback,
+        }
+    }
+}
+
+/// `Util.getLoopback(StackType)`.
+pub fn get_loopback(stack: StackType) -> IpAddr {
+    match stack {
+        StackType::IPv6 => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        StackType::IPv4 | StackType::Dual => IpAddr::V4(Ipv4Addr::LOCALHOST),
+    }
+}
+
+/// `Util.getAddress(AddressScope, StackType)`: the first address of the scope among those of the interfaces that are up;
+/// `Dual` answers with an IPv4 one.
+pub fn get_address_by_scope(scope: AddressScope, stack: StackType) -> Option<IpAddr> {
+    let family = if stack == StackType::IPv6 { StackType::IPv6 } else { StackType::IPv4 };
+    interfaces().into_iter().map(|(_, ip)| ip).find(|ip| family.takes(ip) && scope.matches(ip))
+}
+
+/// `Util.getNonLoopbackAddress(StackType)`.
+pub fn get_non_loopback_address(stack: StackType) -> Option<IpAddr> {
+    get_address_by_scope(AddressScope::NonLoopback, stack)
+}
+
+/// `Util.getByName(String, StackType)`: a literal address or a host name; `None` when it has no address of the family.
+pub fn get_by_name(host: &str, stack: StackType) -> Option<IpAddr> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return stack.takes(&ip).then_some(ip);
+    }
+    (host, 0u16).to_socket_addrs().ok()?.map(|sa| sa.ip()).find(|ip| stack.takes(ip))
+}
+
 /// Resolves a `bind_addr` attribute value, which upstream allows as a comma-delimited list of
 /// alternatives (`PropertyConverters.java:185-197`): the first entry that resolves wins.
 pub fn resolve_bind_addr(spec: &str) -> Result<IpAddr, BindAddrError> {
@@ -57,20 +152,14 @@ pub fn resolve_bind_addr(spec: &str) -> Result<IpAddr, BindAddrError> {
 }
 
 fn resolve_one(value: &str) -> Result<IpAddr, BindAddrError> {
-    let lower = value.to_ascii_lowercase();
-
-    // AddressScope.valueOf(value.toUpperCase()) tries the enum first, before pattern/custom/hostname.
-    match lower.as_str() {
-        "loopback" => return Ok(IpAddr::V4(Ipv4Addr::LOCALHOST)),
-        "global" | "site_local" | "link_local" | "non_loopback" => {
-            return interfaces()
-                .into_iter()
-                .map(|(_, ip)| ip)
-                .find(|ip| in_scope(&lower, ip))
-                .ok_or_else(|| BindAddrError::Unresolved(value.to_string()));
-        }
-        _ => {}
+    // `AddressScope.valueOf` is tried first, before pattern, custom and host name
+    let unresolved = || BindAddrError::Unresolved(value.to_string());
+    match AddressScope::from_keyword(value) {
+        Some(AddressScope::Loopback) => return Ok(get_loopback(StackType::IPv4)),
+        Some(scope) => return get_address_by_scope(scope, StackType::IPv4).ok_or_else(unresolved),
+        None => {}
     }
+    let lower = value.to_ascii_lowercase();
     if let Some(pattern) = value_after(value, "match-interface:") {
         return match_by(pattern, value, |name, _| name.to_string());
     }
@@ -84,11 +173,7 @@ fn resolve_one(value: &str) -> Result<IpAddr, BindAddrError> {
         return Err(BindAddrError::Unsupported(format!("{value} (custom: reflection-loaded code)")));
     }
 
-    // Util.getByName: a literal IP parses directly; otherwise resolve as a hostname.
-    if let Ok(ip) = value.parse::<IpAddr>() {
-        return Ok(ip);
-    }
-    resolve_hostname(value)
+    get_by_name(value, StackType::Dual).ok_or_else(|| BindAddrError::Unresolved(value.to_string()))
 }
 
 fn value_after<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
@@ -105,29 +190,18 @@ fn match_by(pattern: &str, value: &str, subject: impl Fn(&str, &IpAddr) -> Strin
     let re = regex::Regex::new(&format!("^(?:{})$", pattern.trim())).map_err(|e| BindAddrError::Unsupported(format!("{value} ({e})")))?;
     interfaces()
         .into_iter()
-        .find(|(name, ip)| re.is_match(&subject(name, ip)))
+        .find(|(name, ip)| ip.is_ipv4() && re.is_match(&subject(name, ip)))
         .map(|(_, ip)| ip)
         .ok_or_else(|| BindAddrError::Unresolved(value.to_string()))
 }
 
-/// `AddressScope` membership of an IPv4 address (`Util.getAddress(AddressScope, StackType)`).
-fn in_scope(scope: &str, ip: &IpAddr) -> bool {
-    let IpAddr::V4(v4) = ip else { return false };
-    match scope {
-        "site_local" => v4.is_private(),
-        "link_local" => v4.is_link_local(),
-        "non_loopback" => !v4.is_loopback(),
-        "global" => !v4.is_loopback() && !v4.is_link_local() && !v4.is_private(),
-        _ => false,
-    }
-}
-
-/// The up IPv4 addresses of this host's interfaces, `(interface name, address)`, in `getifaddrs` order.
+/// The addresses of this host's interfaces that are up, `(interface name, address)`, in `getifaddrs` order.
 #[cfg(unix)]
 fn interfaces() -> Vec<(String, IpAddr)> {
     let mut out = Vec::new();
     let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
-    // SAFETY: getifaddrs fills a linked list that is read only until freeifaddrs; every pointer is checked for null.
+    // SAFETY: getifaddrs fills a linked list that is read only until freeifaddrs; every pointer is checked for null, and
+    // an address is read as the structure its family names.
     unsafe {
         if libc::getifaddrs(&mut head) != 0 {
             return out;
@@ -135,11 +209,22 @@ fn interfaces() -> Vec<(String, IpAddr)> {
         let mut cur = head;
         while !cur.is_null() {
             let ifa = &*cur;
-            if ifa.ifa_flags & (libc::IFF_UP as u32) != 0 && !ifa.ifa_addr.is_null() && (*ifa.ifa_addr).sa_family as i32 == libc::AF_INET {
-                let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
-                let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
-                let name = std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy().into_owned();
-                out.push((name, IpAddr::V4(ip)));
+            if ifa.ifa_flags & (libc::IFF_UP as u32) != 0 && !ifa.ifa_addr.is_null() {
+                let ip = match i32::from((*ifa.ifa_addr).sa_family) {
+                    libc::AF_INET => {
+                        let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+                        Some(IpAddr::V4(Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr))))
+                    }
+                    libc::AF_INET6 => {
+                        let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in6);
+                        Some(IpAddr::V6(Ipv6Addr::from(sin.sin6_addr.s6_addr)))
+                    }
+                    _ => None,
+                };
+                if let Some(ip) = ip {
+                    let name = std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy().into_owned();
+                    out.push((name, ip));
+                }
             }
             cur = ifa.ifa_next;
         }
@@ -150,16 +235,7 @@ fn interfaces() -> Vec<(String, IpAddr)> {
 
 #[cfg(not(unix))]
 fn interfaces() -> Vec<(String, IpAddr)> {
-    vec![("lo".to_string(), IpAddr::V4(Ipv4Addr::LOCALHOST))]
-}
-
-fn resolve_hostname(host: &str) -> Result<IpAddr, BindAddrError> {
-    (host, 0u16)
-        .to_socket_addrs()
-        .map_err(|_| BindAddrError::Unresolved(host.to_string()))?
-        .map(|sa| sa.ip())
-        .next()
-        .ok_or_else(|| BindAddrError::Unresolved(host.to_string()))
+    vec![("lo".to_string(), get_loopback(StackType::IPv4))]
 }
 
 #[cfg(test)]
