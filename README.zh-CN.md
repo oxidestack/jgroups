@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](README.md) · [Русский](README.ru.md) · **中文** · [Español](README.es.md)
 <!-- languages:end -->
-<!-- translation of README.md: 626c5534859d -->
+<!-- translation of README.md: 9719bde12b9f -->
 
 [JGroups](https://github.com/belaban/JGroups) 5.3.16.Final 的非官方 Rust 移植。JGroups 是用于可靠集群通信的 Java
 工具包：通道、组成员管理（GMS）、故障检测、消息可靠性以及 TCP 传输。本项目与 JGroups 项目没有关联，也未获得其认可；JGroups
@@ -21,7 +21,7 @@
 JGroups 并未全部移植：范围是本 crate 所针对的协议栈中的协议和配置，在此范围内，任何与 JGroups 行为不一致之处都是缺陷。
 
 - **传输**：`TCP`，以及用于测试的进程内传输 `SHARED_LOOPBACK`。
-- **发现（discovery）**：`TCPPING`、`DNS_PING`、`FILE_PING`，以及由应用程序提供表访问的 `JDBC_PING2`。
+- **发现（discovery）**：`TCPPING`、`DNS_PING`（A 和 SRV 记录、`dns_address`）、`FILE_PING`，以及由应用程序提供表访问的 `JDBC_PING2`。
 - **成员管理与故障检测**：`GMS`、`MERGE3`、`FD_SOCK2`、`FD_ALL3`、`VERIFY_SUSPECT2`。
 - **可靠投递、流量控制、分片**：`NAKACK2`、`UNICAST3`、`STABLE`、`UFC`、`MFC`、`FRAG2`、`FRAG4`、`RED`。
 - **配置**：JGroups 协议栈 XML，并按 JGroups 的方式进行 `${VAR:default}` 替换。

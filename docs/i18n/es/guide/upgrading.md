@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](../../../guide/upgrading.md) · [Русский](../../ru/guide/upgrading.md) · [中文](../../zh/guide/upgrading.md) · **Español**
 <!-- languages:end -->
-<!-- translation of docs/guide/upgrading.md: 73336cfec397 -->
+<!-- translation of docs/guide/upgrading.md: 5485bb63ad05 -->
 
 Cómo pasar un proyecto de la versión de jgroups de la que depende a una más reciente. Busque la sección de cada
 versión posterior a la suya y aplíquelas de la más antigua a la más reciente: pasar de 0.1.0 a una versión posterior
@@ -56,6 +56,8 @@ leen de otra forma:
 - `send_buf_size`, `recv_buf_size` y `linger` de `TCP` se aplican, y `SocketOptions` los lleva a la fábrica de sockets.
 - `jgroups.bind_addr`, `jgroups.bind_port`, `jgroups.external_addr` y `jgroups.external_port` del entorno ahora
   sustituyen los atributos del transporte, como en JGroups.
+- `DNS_PING` consulta al servidor que nombra `dns_address`; antes el atributo se aceptaba y se ignoraba.
+  `dns_record_type="SRV"` y `probe_transport_ports`, que antes se rechazaban o ignoraban, funcionan como en JGroups.
 - `FdSock2Config` tiene dos campos nuevos, `external_addr` y `external_port`; constrúyalo con `..Default::default()`.
 - `TCP` sin `bind_addr` escucha en una dirección del host que no es de loopback, como JGroups; antes escuchaba en
   `127.0.0.1`. El puerto del transporte y el de `FD_SOCK2` son ahora accesibles desde la red: revise su cortafuegos o
@@ -85,9 +87,17 @@ Un canal que vuelve a conectarse conserva lo configurado, como en JGroups:
 
 - Un protocolo propio permanece en la pila tras `disconnect` y `connect`, y se arranca de nuevo la misma instancia;
   antes, uno configurado en la pila se creaba de nuevo y uno insertado en ejecución desaparecía. Uno que guarde estado
-  de una sola conexión lo borra en `stop`. Un protocolo que extiende uno portado sigue creándose de nuevo.
+  de una sola conexión lo borra en `stop`. Lo mismo vale para un protocolo suyo que extiende uno portado, y
+  para `FILE_PING` y `JDBC_PING2`: lo que se les ajustó se conserva.
 - Los ajustes de `discard()` se conservan.
 - `send` se acepta mientras el canal se conecta.
+
+Cierre un canal con `close`. Uno que se descarta (drop) sin cerrarlo se detiene: sus tareas terminan, sus sockets se
+cierran y los demás miembros lo ven como a un miembro que se ha caído. `drop` no puede esperar, así que todo esto
+ocurre después de que retorne.
+
+`send_message` devuelve un error en un canal que no está conectado ni conectándose, como `send`; antes devolvía `Ok`.
+Ambos dicen «channel is disconnected» o «channel is closed» en lugar de «channel is not connected».
 
 Cambios de comportamiento con JGroups 5.3 ([la lista](https://github.com/oxidestack/jgroups/blob/v5.3/docs/behaviour-5.3.md)):
 

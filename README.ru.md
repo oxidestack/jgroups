@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](README.md) · **Русский** · [中文](README.zh-CN.md) · [Español](README.es.md)
 <!-- languages:end -->
-<!-- translation of README.md: 626c5534859d -->
+<!-- translation of README.md: 9719bde12b9f -->
 
 Неофициальный порт на Rust библиотеки [JGroups](https://github.com/belaban/JGroups) 5.3.16.Final — Java-инструментария
 для надёжного группового взаимодействия в кластере: каналы, членство в группе (GMS), обнаружение сбоев, надёжная
@@ -24,7 +24,7 @@
 пределах любое отличие от поведения JGroups — ошибка.
 
 - **Транспорты**: `TCP` и `SHARED_LOOPBACK` — транспорт внутри процесса для тестов.
-- **Обнаружение (discovery)**: `TCPPING`, `DNS_PING`, `FILE_PING` и `JDBC_PING2` поверх таблицы, доступ к которой даёт приложение.
+- **Обнаружение (discovery)**: `TCPPING`, `DNS_PING` (записи A и SRV, `dns_address`), `FILE_PING` и `JDBC_PING2` поверх таблицы, доступ к которой даёт приложение.
 - **Членство и обнаружение сбоев**: `GMS`, `MERGE3`, `FD_SOCK2`, `FD_ALL3`, `VERIFY_SUSPECT2`.
 - **Надёжная доставка, управление потоком, фрагментация**: `NAKACK2`, `UNICAST3`, `STABLE`, `UFC`, `MFC`, `FRAG2`, `FRAG4`, `RED`.
 - **Конфигурация**: XML стека JGroups с подстановкой `${VAR:default}`, как её делает JGroups.
