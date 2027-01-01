@@ -1,13 +1,10 @@
 //! `MessageBatch` (`upstream/src/org/jgroups/util/MessageBatch.java`) and the batch wire frame
 //! (`Util.writeMessageListHeader`/`writeMessageList`/`readMessageBatch`).
 //!
-//! Upstream's message storage is `FastArray<Message>`, a manually-managed array that keeps
-//! removed slots `null` rather than shifting elements, because that's cheap for the hot
-//! remove-while-iterating path (`FastArray.java`, not ported — a pure in-memory performance detail
-//! with nothing on the wire). `Vec<Option<Message>>` here gets the same "removed slots stay as
-//! holes, `size()` counts only the `Some`s" observable behaviour without porting `FastArray`
-//! itself; `FastArray`'s own capacity/resize *internals* (as opposed to the batch's externally
-//! visible add/remove/size/mode behaviour) are not ported: nothing observable depends on them.
+//! Upstream keeps the messages in a `FastArray<Message>`: a removed message leaves its slot empty rather than
+//! shifting the ones after it. `Vec<Option<Message>>` does the same, beside a count of the messages and the
+//! `FastArray`'s capacity, which only ever grows. Where Java walks or changes the array through an iterator, here the
+//! slots are read and written by index ([`MessageBatch::get`], [`MessageBatch::replace`], [`MessageBatch::remove`]).
 
 use crate::wire::address::{self, Address};
 use crate::wire::message::{self, Message};
@@ -37,17 +34,24 @@ pub struct MessageBatch {
     /// other kind added later does not change it.
     pub mode: Option<Mode>,
     messages: Vec<Option<Message>>,
+    /// The messages in `messages`, removed ones not counted.
+    live: usize,
+    /// `FastArray.capacity()`: the slots the batch has room for before it grows.
+    capacity: usize,
 }
+
+/// `FastArray.increment`: the spare slots a batch gets when it grows.
+const INCREMENT: usize = 5;
 
 impl MessageBatch {
     /// An empty batch with no mode, sender or destination.
     pub fn new() -> MessageBatch {
-        MessageBatch { dest: None, sender: None, cluster_name: None, multicast: false, mode: None, messages: Vec::new() }
+        MessageBatch { dest: None, sender: None, cluster_name: None, multicast: false, mode: None, messages: Vec::new(), live: 0, capacity: 0 }
     }
 
     /// [`Self::new`] with room for `capacity` messages.
     pub fn with_capacity(capacity: usize) -> MessageBatch {
-        MessageBatch { messages: Vec::with_capacity(capacity), ..MessageBatch::new() }
+        MessageBatch { messages: Vec::with_capacity(capacity), capacity, ..MessageBatch::new() }
     }
 
     /// `MessageBatch(Collection<Message>)`, `MessageBatch.java:46-50`.
@@ -67,7 +71,7 @@ impl MessageBatch {
     /// The number of non-null (i.e. not-yet-removed) messages — `MessageBatch.size()`,
     /// `MessageBatch.java:223-225`.
     pub fn size(&self) -> usize {
-        self.messages.iter().filter(|m| m.is_some()).count()
+        self.live
     }
 
     /// Whether the batch holds no message.
@@ -75,15 +79,122 @@ impl MessageBatch {
         self.size() == 0
     }
 
-    /// The number of slots, removed messages included; [`Self::size`] counts only the messages.
+    /// `capacity()`: how many slots the batch has room for before it grows; [`Self::size`] counts the messages,
+    /// [`Self::slots`] the slots in use.
     pub fn capacity(&self) -> usize {
-        self.messages.len()
+        self.capacity
     }
 
     /// `MessageBatch.add(Message)`, `MessageBatch.java:114-129`.
     pub fn add(&mut self, msg: Message) {
+        if self.messages.len() >= self.capacity {
+            self.capacity = self.messages.len() + INCREMENT;
+        }
         self.messages.push(Some(msg));
+        self.live += 1;
         self.determine_mode();
+    }
+
+    /// `add(Message, false)`: adds `msg` only if the batch has room for it. Returns whether it was added.
+    pub fn try_add(&mut self, msg: Message) -> bool {
+        let room = self.messages.len() < self.capacity;
+        if room {
+            self.add(msg);
+        }
+        room
+    }
+
+    /// `add(Collection<Message>)` and `add(Message[], int)`: appends `msgs` and returns how many there were.
+    pub fn add_all<I>(&mut self, msgs: I) -> usize
+    where
+        I: IntoIterator<Item = Message>,
+        I::IntoIter: ExactSizeIterator,
+    {
+        let msgs = msgs.into_iter();
+        let added = msgs.len();
+        self.grow_for(added);
+        self.messages.extend(msgs.map(Some));
+        self.live += added;
+        self.determine_mode();
+        added
+    }
+
+    /// `add(MessageBatch, boolean)`: appends copies of `other`'s messages, all of them when `resize`, else as many as
+    /// there is room for. Returns how many were added. Upstream throws for a batch added to itself; here the borrows
+    /// rule that out.
+    pub fn add_batch(&mut self, other: &MessageBatch, resize: bool) -> usize {
+        if resize {
+            self.grow_for(other.live);
+        }
+        let added = other.live.min(self.capacity.saturating_sub(self.messages.len()));
+        self.messages.extend(other.iter().take(added).cloned().map(Some));
+        self.live += added;
+        self.determine_mode();
+        added
+    }
+
+    /// `set(Address, Address, Message[])`: replaces the destination, the sender and the messages.
+    pub fn set(&mut self, dest: Option<Address>, sender: Option<Address>, msgs: Vec<Message>) {
+        (self.dest, self.sender) = (dest, sender);
+        (self.live, self.capacity) = (msgs.len(), msgs.len());
+        self.messages.clear();
+        self.messages.extend(msgs.into_iter().map(Some));
+        self.determine_mode();
+    }
+
+    /// The slots in use, those of removed messages included: the bound of the indices [`Self::get`] takes. A message
+    /// added while walking the indices raises it.
+    pub fn slots(&self) -> usize {
+        self.messages.len()
+    }
+
+    /// The message in slot `index`; `None` if it was removed or the index is out of range (`FastArray.get`).
+    pub fn get(&self, index: usize) -> Option<&Message> {
+        self.messages.get(index)?.as_ref()
+    }
+
+    /// `FastArray.set`: puts `msg` into slot `index`, a removed one too. An index at or past [`Self::slots`] changes
+    /// nothing.
+    pub fn replace(&mut self, index: usize, msg: Message) {
+        if let Some(slot) = self.messages.get_mut(index)
+            && slot.replace(msg).is_none()
+        {
+            self.live += 1;
+        }
+    }
+
+    /// `FastArray.remove`: takes the message out of slot `index`, leaving the other slots where they are.
+    pub fn remove(&mut self, index: usize) -> Option<Message> {
+        let msg = self.messages.get_mut(index)?.take();
+        self.live -= usize::from(msg.is_some());
+        msg
+    }
+
+    /// The first message still in the batch.
+    pub fn first(&self) -> Option<&Message> {
+        self.iter().next()
+    }
+
+    /// The last message still in the batch.
+    pub fn last(&self) -> Option<&Message> {
+        self.messages.iter().rev().flatten().next()
+    }
+
+    /// `totalSize()`: the marshalled sizes of the messages added up ([`Message::size`]).
+    pub fn total_size(&self) -> usize {
+        self.iter().map(Message::size).sum()
+    }
+
+    /// `length()`: the payload lengths of the messages added up ([`Message::length`]).
+    pub fn length(&self) -> usize {
+        self.iter().map(Message::length).sum()
+    }
+
+    fn grow_for(&mut self, added: usize) {
+        let end = self.messages.len() + added;
+        if end > self.capacity {
+            self.capacity = end + INCREMENT;
+        }
     }
 
     /// `MessageBatch.clear()`, `MessageBatch.java:205-208`: drops every message but keeps the
@@ -91,55 +202,48 @@ impl MessageBatch {
     /// `FastArray` does).
     pub fn clear(&mut self) {
         self.messages.clear();
+        self.live = 0;
     }
 
-    /// `MessageBatch.removeIf(Predicate, boolean)`, `MessageBatch.java:183-186`: `match_all=true`
-    /// removes every message matching `filter`; `match_all=false` stops at the first non-match
-    /// (upstream's `FastArray.removeIf` short-circuit for a caller that knows messages are
-    /// contiguous by some property — a niche used by a couple of protocols, ported for parity).
+    /// `MessageBatch.removeIf(Predicate, boolean)`: removes every message matching `filter`, or, when `match_all` is
+    /// false, the first one only.
     pub fn remove_if(&mut self, mut filter: impl FnMut(&Message) -> bool, match_all: bool) {
         for slot in self.messages.iter_mut() {
-            let matches = slot.as_ref().map(&mut filter).unwrap_or(false);
-            if matches {
+            if slot.as_ref().is_some_and(&mut filter) {
                 *slot = None;
-            } else if !match_all && slot.is_some() {
-                break;
+                self.live -= 1;
+                if !match_all {
+                    break;
+                }
             }
         }
     }
 
-    /// `MessageBatch.transferFrom(MessageBatch, boolean)`, `MessageBatch.java:195-202`: appends
-    /// every live message from `other` to `self`. When `clear` is true the messages are moved
-    /// (removed from `other`); when false they are copied and `other` is left untouched.
+    /// `MessageBatch.transferFrom(MessageBatch, boolean)`: this batch's messages become `other`'s, slot for slot;
+    /// what it held is dropped. When `clear` is true they are moved out of `other`, else copied. An `other` without
+    /// messages changes nothing. Returns how many messages came over.
     pub fn transfer_from(&mut self, other: &mut MessageBatch, clear: bool) -> usize {
-        let mut n = 0;
+        let n = other.live;
+        if n == 0 {
+            return 0;
+        }
+        self.capacity = self.capacity.max(other.capacity);
         if clear {
-            for slot in other.messages.iter_mut() {
-                if let Some(m) = slot.take() {
-                    self.messages.push(Some(m));
-                    n += 1;
-                }
-            }
+            self.messages.clear();
+            self.messages.append(&mut other.messages);
+            other.live = 0;
         } else {
-            for m in other.messages.iter().flatten() {
-                self.messages.push(Some(m.clone()));
-                n += 1;
-            }
+            self.messages.clone_from(&other.messages);
         }
-        if n > 0 {
-            self.determine_mode();
-        }
+        self.live = n;
+        self.determine_mode();
         n
     }
 
-    /// `MessageBatch.resize(int)`, `MessageBatch.java:248-251`. `FastArray.resize` only ever grows
-    /// or shrinks the backing array's *capacity*, not its live contents; `Vec::truncate`/reserve
-    /// gives the same externally observable effect for this crate's purposes (dropping messages
-    /// past `new_capacity` on shrink, doing nothing on grow beyond reserving space).
+    /// `MessageBatch.resize(int)`: makes room for `new_capacity` messages. A batch never shrinks.
     pub fn resize(&mut self, new_capacity: usize) {
-        if new_capacity < self.messages.len() {
-            self.messages.truncate(new_capacity);
-        } else {
+        if new_capacity > self.capacity {
+            self.capacity = new_capacity;
             self.messages.reserve(new_capacity - self.messages.len());
         }
     }
@@ -270,6 +374,8 @@ pub fn try_read_message_batch(inp: &mut WireReader<'_>) -> WireResult<(u16, bool
             multicast,
             mode: Some(if is_oob { Mode::Oob } else { Mode::Reg }),
             messages: Vec::with_capacity(capacity),
+            live: 0,
+            capacity,
         });
         batch.add(msg);
     }
@@ -291,7 +397,6 @@ mod tests {
         m
     }
 
-    // MessageBatchTest#testCreation / testIsEmpty / testIsEmpty2
     #[test]
     fn creation_and_is_empty() {
         let mut b = MessageBatch::new();
@@ -301,81 +406,12 @@ mod tests {
         assert_eq!(b.size(), 1);
     }
 
-    // MessageBatchTest#testAdd / testFirstAndLast / mode determination
-    // MessageBatchTest#testDetermineMode
-    #[test]
-    fn the_mode_of_a_batch_is_set_once() {
-        let mut oob = vec![msg(true), msg(true), msg(true)];
-        let mut b = MessageBatch::from_messages(oob.clone());
-        assert_eq!(b.mode, Some(Mode::Oob));
-        b.add(msg(false));
-        assert_eq!(b.mode, Some(Mode::Oob));
-
-        let mut b = MessageBatch::with_capacity(3);
-        assert_eq!(b.mode, None);
-        b.add(msg(false));
-        assert_eq!(b.mode, Some(Mode::Reg));
-        b.add(msg(true));
-        assert_eq!(b.mode, Some(Mode::Reg));
-
-        oob.push(msg(false));
-        assert_eq!(MessageBatch::from_messages(oob).mode, Some(Mode::Oob));
-    }
-
     #[test]
     fn all_oob_mode() {
         let mut b = MessageBatch::new();
         b.add(msg(true));
         b.add(msg(true));
         assert_eq!(b.mode, Some(Mode::Oob));
-    }
-
-    // MessageBatchTest#testRemove / testRemoveWithFilter
-    #[test]
-    fn remove_if() {
-        let mut b = MessageBatch::new();
-        b.add(msg(false));
-        b.add(msg(true));
-        b.add(msg(false));
-        assert_eq!(b.size(), 3);
-        b.remove_if(|m| m.is_flag_set(message::FLAG_OOB), true);
-        assert_eq!(b.size(), 2);
-        assert!(b.iter().all(|m| !m.is_flag_set(message::FLAG_OOB)));
-    }
-
-    // MessageBatchTest#testTransfer / testTransfer2
-    #[test]
-    fn transfer() {
-        let mut a = MessageBatch::new();
-        a.add(msg(false));
-        let mut b = MessageBatch::new();
-        b.add(msg(false));
-        b.add(msg(true));
-        let n = a.transfer_from(&mut b, true);
-        assert_eq!(n, 2);
-        assert_eq!(a.size(), 3);
-    }
-
-    // MessageBatchTest#testResize
-    #[test]
-    fn resize_shrinks_and_grows() {
-        let mut b = MessageBatch::new();
-        b.add(msg(false));
-        b.add(msg(false));
-        b.add(msg(false));
-        b.resize(1);
-        assert_eq!(b.capacity(), 1);
-        assert_eq!(b.size(), 1);
-    }
-
-    // MessageBatchTest#testAnyMatch
-    #[test]
-    fn any_match() {
-        let mut b = MessageBatch::new();
-        b.add(msg(false));
-        b.add(msg(true));
-        assert!(b.any_match(|m| m.is_flag_set(message::FLAG_OOB)));
-        assert!(b.any_match(|m| !m.is_flag_set(message::FLAG_OOB)));
     }
 
     // Batch header framing, cross-checked against the real jgroups-5.3.16.Final jar.

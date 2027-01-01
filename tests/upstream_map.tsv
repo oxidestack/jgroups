@@ -567,12 +567,8 @@ lib::wire::address::tests::random_uuid_is_a_uuid_and_differs_between_calls	own	-
 lib::wire::address::tests::uuid_body_roundtrip	own	-	-
 lib::wire::address::tests::write_read_address_roundtrip	own	-	-
 lib::wire::batch::tests::all_oob_mode	own	-	-
-lib::wire::batch::tests::any_match	adapted	MessageBatchTest#testAnyMatch	predicates on a flag instead of headers
 lib::wire::batch::tests::creation_and_is_empty	own	-	-
 lib::wire::batch::tests::matches_upstream_header_vector	own	-	-
-lib::wire::batch::tests::remove_if	adapted	MessageBatchTest#testRemoveWithFilter	the remove-all-matches half, on a message flag
-lib::wire::batch::tests::resize_shrinks_and_grows	own	-	-
-lib::wire::batch::tests::transfer	adapted	MessageBatchTest#testTransfer	into a non-empty batch; the source is not checked
 lib::wire::batch::tests::write_then_read_batch_roundtrip	own	-	-
 lib::wire::bits::tests::matches_upstream_vectors	own	-	-
 lib::wire::bits::tests::size_int_boundaries	ported	BitsTest#testSizeInt	-
@@ -651,6 +647,49 @@ merge_test4::multiple_views_by_same_members	ported	MergeTest4#testMultipleViewsB
 merge_test4::split_in_the_middle	ported	MergeTest4#testSplitInTheMiddle	-
 merge_test4::split_in_the_middle_2	ported	MergeTest4#testSplitInTheMiddle2	-
 merge_test4::views_by_same_coord	ported	MergeTest4#testViewsBySameCoord	-
+message_batch_test::add	ported	MessageBatchTest#testAdd	-
+message_batch_test::add_array	ported	MessageBatchTest#testAddArray	-
+message_batch_test::add_batch	ported	MessageBatchTest#testAddBatch	-
+message_batch_test::add_batch2	ported	MessageBatchTest#testAddBatch2	-
+message_batch_test::add_batch_no_resize_fail	ported	MessageBatchTest#testAddBatchNoResizeFail	-
+message_batch_test::add_batch_no_resize_ok	ported	MessageBatchTest#testAddBatchNoResizeOK	-
+message_batch_test::add_no_resize	ported	MessageBatchTest#testAddNoResize	-
+message_batch_test::any_match	adapted	MessageBatchTest#testAnyMatch	the UDP header sits under TP's id; an ObjectMessage is told by its payload
+message_batch_test::capacity_constructor	ported	MessageBatchTest#testCapacityConstructor	-
+message_batch_test::copy_constructor	ported	MessageBatchTest#testCopyConstructor	-
+message_batch_test::determine_mode	ported	MessageBatchTest#testDetermineMode	-
+message_batch_test::first_and_last	adapted	MessageBatchTest#testFirstAndLast	the two messages are told apart by destination, not by reference
+message_batch_test::is_empty	adapted	MessageBatchTest#testIsEmpty	by slot index, where Java removes through the iterator
+message_batch_test::is_empty2	adapted	MessageBatchTest#testIsEmpty2	by slot index, where Java removes through the iterator
+message_batch_test::iteration_with_addition	adapted	MessageBatchTest#testIterationWithAddition	walks the slot indices, where Java walks an iterator
+message_batch_test::iteration_with_addition2	adapted	MessageBatchTest#testIterationWithAddition2	walks the slot indices, where Java walks an iterator
+message_batch_test::iterator	ported	MessageBatchTest#testIterator	-
+message_batch_test::iterator2	ported	MessageBatchTest#testIterator2	-
+message_batch_test::iterator3	adapted	MessageBatchTest#testIterator3	by slot index, where Java removes through the iterator
+message_batch_test::iterator4	adapted	MessageBatchTest#testIterator4	by slot index, where Java removes through the iterator
+message_batch_test::iterator5	adapted	MessageBatchTest#testIterator5	by slot index, where Java removes through the iterator; its remove before the first step is a remove past the last slot
+message_batch_test::iterator6	ported	MessageBatchTest#testIterator6	-
+message_batch_test::iterator8	adapted	MessageBatchTest#testIterator8	replaces by slot index, where Java replaces through the iterator
+message_batch_test::iterator9	adapted	MessageBatchTest#testIterator9	by slot index, where Java removes through the iterator
+message_batch_test::iterator_on_empty_batch	ported	MessageBatchTest#testIteratorOnEmptyBatch	-
+message_batch_test::iterator_with_filter	adapted	MessageBatchTest#testIteratorWithFilter	Iterator::filter; PING's header sits under SHARED_LOOPBACK_PING's id
+message_batch_test::remove_and_add_again	ported	MessageBatchTest#testRemove	-
+message_batch_test::remove_if	ported	MessageBatchTest#testRemoveIf	-
+message_batch_test::remove_with_filter	adapted	MessageBatchTest#testRemoveWithFilter	the transient flag set on the field; the filter gets no null to test for
+message_batch_test::replace_duplicates	adapted	MessageBatchTest#testReplaceDuplicates	the number is the payload byte, not a serialized object
+message_batch_test::replace_if	ported	MessageBatchTest#testReplaceIf	-
+message_batch_test::resize	ported	MessageBatchTest#testResize	-
+message_batch_test::resize_never_drops_messages	own	-	the answers of JGroups's jar
+message_batch_test::set	ported	MessageBatchTest#testSet	-
+message_batch_test::set2	ported	MessageBatchTest#testSet2	-
+message_batch_test::shuffle	adapted	MessageBatchTest#testShuffle	reversed rather than shuffled, and put back with set
+message_batch_test::size	adapted	MessageBatchTest#testSize	read back as a batch: there is no readMessageList
+message_batch_test::size2	ported	MessageBatchTest#testSize2	-
+message_batch_test::stream	adapted	MessageBatchTest#testStream	iterator adapters, where Java streams
+message_batch_test::total_size	ported	MessageBatchTest#testTotalSize	-
+message_batch_test::transfer	ported	MessageBatchTest#testTransfer	-
+message_batch_test::transfer2	ported	MessageBatchTest#testTransfer2	-
+message_batch_test::transfer3	ported	MessageBatchTest#testTransfer3	-
 mixed_cluster_frames::every_captured_frame_round_trips_through_the_message_codec	own	-	-
 mixed_cluster_frames::the_captured_handshakes_are_cookie_version_and_the_senders_address	own	-	-
 oob_test::non_blocking_multicast_oob_message	adapted	OOBTest#testNonBlockingMulticastOOBMessage	SHARED_LOOPBACK instead of udp.xml
@@ -940,7 +979,6 @@ lib::protocols::discovery::tests::a_node_without_a_view_does_not_claim_to_be_a_s
 behaviour_5_3_test::time_attributes_are_read_as_jgroups_reads_them	own	-	values recorded from the jar
 behaviour_5_3_test::initial_hosts_are_read_as_jgroups_reads_them	own	-	hosts recorded from the jar
 lib::protocols::discovery::tcpping::tests::initial_hosts_file_replaces_initial_hosts_and_drops_comments	own	-	-
-lib::wire::batch::tests::the_mode_of_a_batch_is_set_once	ported	MessageBatchTest#testDetermineMode	-
 lib::protocols::fd_all3::tests::a_member_that_cannot_be_reached_does_not_hold_back_the_others_heartbeats	own	-	-
 tcp_connect_timeout_test::a_peer_that_never_answers_the_dial_does_not_hold_up_the_next_send	own	-	-
 tcp_connect_timeout_test::a_connect_that_timed_out_is_not_retried_with_acks	own	-	-
