@@ -1,57 +1,61 @@
-//! `org.jgroups.util.AckCollector` (`util/AckCollector.java`), restricted to the surface
-//! `GMS.castViewChangeAndSendJoinRsps` actually uses: `reset(expected_acks, exclude_self)`,
-//! `ack(member)`, `size`, `expected_acks`, `wait_for_all_acks(timeout)`, plus `suspect`/`retainAll`
-//! for suspicion and merge handling.
-//!
-//! Async-native like `Promise` (`tokio::sync::Mutex` + `Notify` rather than `synchronized`/
-//! `Promise<Boolean>`), same observable contract: every member already missing when
-//! `wait_for_all_acks` is called is required, and `ack` racing ahead of a not-yet-started wait is
-//! not lost (this type's `missing` set is a `HashSet` guarded by the same mutex `ack`/
-//! `wait_for_all_acks` both take, so there is no window where an ack could be dropped rather than
-//! removed from the set before `wait_for_all_acks` takes its own first look).
+//! `org.jgroups.util.AckCollector` (`util/AckCollector.java`): waits for an acknowledgement from each of a set of
+//! members. As upstream, the missing members are kept beside a `Promise<Boolean>`: the last acknowledgement sets it
+//! to `true`, `destroy` to `false`, and a reset clears it without ending a wait already under way.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{Mutex, MutexGuard};
 
+use crate::util::promise::Promise;
 use crate::wire::address::Address;
 
 /// `AckCollector`: waits for an acknowledgement from each of a set of members.
 pub struct AckCollector {
     missing: Mutex<HashSet<Address>>,
-    notify: Notify,
+    all_acked: Arc<Promise<bool>>,
 }
 
 impl AckCollector {
     /// A collector expecting no acknowledgement.
     pub fn new() -> AckCollector {
-        AckCollector { missing: Mutex::new(HashSet::new()), notify: Notify::new() }
+        AckCollector::with_members([])
+    }
+
+    /// `AckCollector(Collection<Address>)`: expects an acknowledgement from each member.
+    pub fn with_members<'a>(members: impl IntoIterator<Item = &'a Address>) -> AckCollector {
+        AckCollector { missing: Mutex::new(members.into_iter().cloned().collect()), all_acked: Promise::new() }
+    }
+
+    /// `AckCollector.reset(Collection<Address>)`.
+    pub async fn reset_to(&self, members: &[Address]) {
+        let mut missing = self.missing.lock().await;
+        missing.clear();
+        missing.extend(members.iter().cloned());
+        self.all_acked.reset().await;
     }
 
     /// `AckCollector.reset(Collection<Address>, Address... exclude)`: replaces the missing set with
-    /// `expected` minus `exclude` (the coordinator excludes itself — it installs the view locally,
+    /// `expected` minus `exclude` (the coordinator excludes itself: it installs the view locally,
     /// not over the wire, `GMS.java:552`).
     pub async fn reset<'a>(&self, expected: impl IntoIterator<Item = &'a Address>, exclude: &Address) {
         let mut missing = self.missing.lock().await;
         missing.clear();
-        for m in expected {
-            if m != exclude {
-                missing.insert(m.clone());
-            }
-        }
-        if missing.is_empty() {
-            self.notify.notify_waiters();
+        missing.extend(expected.into_iter().filter(|m| *m != exclude).cloned());
+        self.all_acked.reset().await;
+    }
+
+    /// Tells the waiters when a removal emptied the set.
+    async fn removed(&self, missing: MutexGuard<'_, HashSet<Address>>, before: usize) {
+        if before > 0 && missing.is_empty() {
+            self.all_acked.set_result(true).await;
         }
     }
 
-    /// `AckCollector.ack(Address)`: removes `member` from the missing set; wakes any waiter once the
-    /// set becomes empty.
+    /// `AckCollector.ack(Address)`: `member` has acknowledged.
     pub async fn ack(&self, member: &Address) {
-        let mut missing = self.missing.lock().await;
-        if missing.remove(member) && missing.is_empty() {
-            self.notify.notify_waiters();
-        }
+        self.suspect(std::slice::from_ref(member)).await;
     }
 
     /// `AckCollector.suspect(Address)`/`suspect(Collection)`: a suspected member's ack is no longer
@@ -62,9 +66,7 @@ impl AckCollector {
         for s in suspects {
             missing.remove(s);
         }
-        if before > 0 && missing.is_empty() {
-            self.notify.notify_waiters();
-        }
+        self.removed(missing, before).await;
     }
 
     /// `AckCollector.retainAll(Collection)`: members that left the view are no longer expected.
@@ -72,9 +74,14 @@ impl AckCollector {
         let mut missing = self.missing.lock().await;
         let before = missing.len();
         missing.retain(|m| members.contains(m));
-        if before > 0 && missing.is_empty() {
-            self.notify.notify_waiters();
-        }
+        self.removed(missing, before).await;
+    }
+
+    /// `AckCollector.destroy()`: nothing is expected any more, and a waiter is told it was not acknowledged.
+    pub async fn destroy(&self) {
+        let mut missing = self.missing.lock().await;
+        missing.clear();
+        self.all_acked.set_result(false).await;
     }
 
     /// The number of members that have not acknowledged yet.
@@ -82,23 +89,13 @@ impl AckCollector {
         self.missing.lock().await.len()
     }
 
-    /// `AckCollector.waitForAllAcks(long timeout)`: waits up to `timeout` for every expected member
-    /// to have acked, returning whether they all did (upstream throws `TimeoutException` instead;
-    /// this crate has no caller that distinguishes the reason, so a plain `bool` is simpler and
-    /// `Gms` logs/ignores either way, matching `GMS.java:559-570`'s catch-and-log-a-warning
-    /// behaviour — a missed ack never fails the join/leave it was collected for).
+    /// `AckCollector.waitForAllAcks(long timeout)`: waits up to `timeout` (zero: without limit) for every expected
+    /// member to acknowledge. `false` on the timeout, where upstream throws, and after [`AckCollector::destroy`].
     pub async fn wait_for_all_acks(&self, timeout: Duration) -> bool {
-        // register for the wake-up before looking: an ack landing between the look and the
-        // registration would otherwise be missed and cost the whole timeout
-        let notified = self.notify.notified();
         if self.missing.lock().await.is_empty() {
             return true;
         }
-        tokio::select! {
-            _ = notified => {}
-            _ = tokio::time::sleep(timeout) => {}
-        }
-        self.missing.lock().await.is_empty()
+        self.all_acked.get_result(timeout).await == Some(true)
     }
 }
 
