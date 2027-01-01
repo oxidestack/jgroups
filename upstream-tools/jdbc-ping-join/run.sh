@@ -72,7 +72,9 @@ start() { # java|rs <cluster>
     fi
 }
 
-logged() { docker logs "$P-$1" 2>&1 | grep -q -- "$2"; }
+# grep reads the log to its end: with -q it stops at the match, docker logs dies of SIGPIPE and pipefail reports the
+# line as absent
+logged() { docker logs "$P-$1" 2>&1 | grep -- "$2" >/dev/null; }
 last_view() { docker logs "$P-$1" 2>&1 | grep '^view ' | tail -1; }
 view_is() { [[ "$(last_view "$1")" == "view $2 $3 "* ]]; }
 rows() { sql "SELECT name, coord FROM jgroups WHERE cluster='$1' ORDER BY name" | tr '\n' ';'; }
