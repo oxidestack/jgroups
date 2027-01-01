@@ -29,7 +29,7 @@ use tokio_rustls::rustls::client::Resumption;
 use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use tokio_rustls::rustls::server::{NoServerSessionStorage, WebPkiClientVerifier};
-use tokio_rustls::rustls::{ClientConfig, Error, RootCertStore, ServerConfig, version};
+use tokio_rustls::rustls::{CertificateError, ClientConfig, Error, RootCertStore, ServerConfig, version};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 mod pinned;
@@ -207,12 +207,32 @@ impl Listener for TlsListener {
     }
 
     fn accept(&self) -> BoxFuture<'_, io::Result<Accepting>> {
+        Box::pin(async move { Ok(self.accept_from().await?.0) })
+    }
+
+    fn accept_from(&self) -> BoxFuture<'_, io::Result<(Accepting, Option<SocketAddr>)>> {
         Box::pin(async move {
             let stream = accept_tcp(&self.listener, self.options).await?;
+            let peer = stream.peer_addr().ok();
             let acceptor = TlsAcceptor::from(current(&self.config).server);
-            Ok(Box::pin(async move { Ok(split(within_timeout(acceptor.accept(stream)).await?)) }) as Accepting)
+            let accepting = Box::pin(async move { Ok(split(within_timeout(acceptor.accept(stream)).await?)) }) as Accepting;
+            Ok((accepting, peer))
         })
     }
+}
+
+/// What a log record says of a refused certificate: rustls's own text quotes from the certificate (its validity, names
+/// and purposes), this does not. `None` for any other error.
+pub(super) fn certificate_refusal(error: &io::Error) -> Option<&'static str> {
+    let Error::InvalidCertificate(error) = error.get_ref()?.downcast_ref::<Error>()? else { return None };
+    Some(match error {
+        CertificateError::Expired | CertificateError::ExpiredContext { .. } => "the certificate has expired",
+        CertificateError::NotValidYet | CertificateError::NotValidYetContext { .. } => "the certificate is not yet valid",
+        CertificateError::UnknownIssuer => "the certificate's issuer is not trusted",
+        CertificateError::BadSignature => "the certificate's signature does not verify",
+        CertificateError::BadEncoding => "the certificate cannot be read",
+        _ => "the certificate is not acceptable",
+    })
 }
 
 async fn within_timeout<T>(handshake: impl Future<Output = io::Result<T>>) -> io::Result<T> {

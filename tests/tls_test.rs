@@ -4,11 +4,12 @@
 
 use std::io;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jgroups::channel::JChannel;
 use jgroups::stack::ProtocolStack;
+use jgroups::transport::tcp::server::TcpServer;
 use jgroups::transport::tcp::socket::{Connection, PlainSockets, SocketFactory, SocketOptions};
 use jgroups::transport::tcp::tls::rustls::pki_types::pem::PemObject;
 use jgroups::transport::tcp::tls::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
@@ -528,6 +529,76 @@ async fn a_peer_silent_in_the_tls_handshake_is_given_up_on() {
     let dial = client.connect(addr, SocketOptions::new(true));
     let result = tokio::time::timeout(Duration::from_secs(20), dial).await.expect("the TLS handshake is not bounded");
     assert_eq!(result.err().expect("no handshake").kind(), io::ErrorKind::TimedOut);
+}
+
+// --- what is logged of a refused connection ---
+
+/// The records of the whole test binary; a test picks its own by the address of its listener.
+struct Records(Mutex<Vec<(log::Level, String)>>);
+
+impl log::Log for Records {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        self.0.lock().unwrap().push((record.level(), record.args().to_string()));
+    }
+
+    fn flush(&self) {}
+}
+
+static RECORDS: Records = Records(Mutex::new(Vec::new()));
+
+fn records_of(server: &Address) -> Vec<(log::Level, String)> {
+    let Address::IpAddress { ip, port, .. } = *server else { panic!("TCP's address is an IpAddress") };
+    let prefix = format!("JGRP000006: {}: ", SocketAddr::new(ip, port));
+    RECORDS.0.lock().unwrap().iter().filter(|(_, text)| text.starts_with(&prefix)).cloned().collect()
+}
+
+#[tokio::test]
+async fn a_refused_peer_is_logged_once_with_its_address_and_the_reason() {
+    log::set_logger(&RECORDS).unwrap();
+    log::set_max_level(log::LevelFilter::Trace);
+    let ca = ca();
+    let sockets = tls(ca.config(&ca.node("s")));
+    let (server, _up) = TcpServer::bind_with(sockets, [127, 0, 0, 1].into(), 0, 0, true, true).await.unwrap();
+    let Address::IpAddress { ip, port, .. } = *server.local_address() else { panic!("TCP's address is an IpAddress") };
+    let addr = SocketAddr::new(ip, port);
+
+    // a port probe: no warning, and it does not use up the address's turn
+    drop(TcpStream::connect(addr).await.unwrap());
+    wait_until(|| !records_of(server.local_address()).is_empty()).await;
+
+    let expired = ca.expired();
+    for _ in 0..5 {
+        let refused = tls(ca.config(&expired));
+        let connection = refused.connect(addr, SocketOptions::new(true)).await.unwrap();
+        byte_each_way(connection, b'c').await.expect_err("the server closes on it");
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let records = records_of(server.local_address());
+    let (warnings, others): (Vec<_>, Vec<_>) = records.into_iter().partition(|(level, _)| *level == log::Level::Warn);
+    assert_eq!(others.len(), 1, "the probe: {others:?}");
+    assert_eq!(others[0].0, log::Level::Trace);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let text = &warnings[0].1;
+    let (head, reason) = text.split_once("failed accepting connection from peer 127.0.0.1:").expect("the peer");
+    assert_eq!(head, format!("JGRP000006: {addr}: "));
+    // the peer's port, then the reason and nothing of the certificate
+    assert_eq!(reason.split_once(": ").expect("a reason").1, "the certificate has expired");
+    server.stop().await;
+}
+
+async fn wait_until(mut done: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("not done in time");
 }
 
 // --- pinned certificates: version 1, as Keycloak's database holds it ---

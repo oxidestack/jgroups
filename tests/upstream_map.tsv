@@ -413,6 +413,8 @@ lib::transport::tcp::connection::tests::incompatible_version_is_rejected	own	-	-
 lib::transport::tcp::server::tests::binds_an_ephemeral_port_and_reports_local_address	own	-	-
 lib::transport::tcp::server::tests::compare_by_numeric_address_then_port	own	-	-
 lib::transport::tcp::server::tests::port_range_retries_next_port_when_first_is_taken	own	-	-
+lib::transport::tcp::server::tests::an_address_is_recorded_once_in_the_quiet_time	own	-	-
+lib::transport::tcp::server::tests::more_addresses_than_the_table_holds_are_counted	own	-	-
 lib::transport::tcp::tests::a_configuration_that_asks_for_tls_in_the_xml_is_refused	own	-	-
 lib::transport::tcp::tests::a_host_name_with_both_kinds_of_address_is_taken_as_ipv4	own	-	-
 lib::transport::tcp::tests::an_ipv4_bind_addr_has_no_effect_under_prefer_ipv6_addresses	own	-	-
@@ -1205,6 +1207,7 @@ tls_test::pinned_checks_the_validity_of_the_presented_certificate_of_two	own	-	-
 tls_test::pinned_server_refuses_a_tls_1_2_client	own	-	-
 tls_test::a_client_whose_certificate_has_expired_since_is_not_let_in_by_resuming	own	-	-
 tls_test::a_server_whose_certificate_has_expired_since_is_not_accepted_by_resuming	own	-	-
+tls_test::a_refused_peer_is_logged_once_with_its_address_and_the_reason	own	-	-
 tls_test::pinned_refuses_a_trusted_certificate_whose_key_cannot_verify	own	-	-
 tls_test::a_version_1_certificate_is_refused_unless_pinned	own	-	-
 tls_test::pinned_certificates_rotate_on_a_running_channel	own	-	-

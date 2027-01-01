@@ -66,6 +66,11 @@ pub trait Listener: Send + Sync {
     fn local_addr(&self) -> io::Result<SocketAddr>;
     /// Waits for the next peer. It must not wait for anything that peer sends: that belongs in the [`Accepting`].
     fn accept(&self) -> BoxFuture<'_, io::Result<Accepting>>;
+    /// [`accept`](Self::accept) with the peer's address, which the transport names when the [`Accepting`] fails.
+    /// `None`, as this does by default, when the factory does not tell.
+    fn accept_from(&self) -> BoxFuture<'_, io::Result<(Accepting, Option<SocketAddr>)>> {
+        Box::pin(async move { Ok((self.accept().await?, None)) })
+    }
 }
 
 /// `org.jgroups.util.SocketFactory`: creates the transport's server socket and its connections.
@@ -104,9 +109,14 @@ impl Listener for PlainListener {
     }
 
     fn accept(&self) -> BoxFuture<'_, io::Result<Accepting>> {
+        Box::pin(async move { Ok(self.accept_from().await?.0) })
+    }
+
+    fn accept_from(&self) -> BoxFuture<'_, io::Result<(Accepting, Option<SocketAddr>)>> {
         Box::pin(async move {
             let stream = accept_tcp(&self.listener, self.options).await?;
-            Ok(Box::pin(std::future::ready(Ok(plain(stream)))) as Accepting)
+            let peer = stream.peer_addr().ok();
+            Ok((Box::pin(std::future::ready(Ok(plain(stream)))) as Accepting, peer))
         })
     }
 }
