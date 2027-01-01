@@ -55,7 +55,7 @@ use tokio::sync::Mutex;
 
 
 use crate::conf::ProtocolConfig;
-use crate::protocols::discovery::Discovery;
+use crate::protocols::discovery::{Discovery, PingData, Responses};
 use crate::protocols::fd_all3::SuspectTarget;
 use crate::protocols::nakack2::Nakack2;
 use crate::protocols::unicast3::Unicast3;
@@ -387,8 +387,8 @@ impl Gms {
     // ------------------------------- join: ClientGmsImpl -------------------------------
 
     /// `GMS.down(Event.CONNECT)` -> `ClientGmsImpl.join` -> `joinInternal`, `ClientGmsImpl.java:55-125`,
-    /// narrowed: no flush, no state transfer, `coords.size()>1` picks the
-    /// first deterministically rather than shuffling (see the module doc comment).
+    /// narrowed: no flush, no state transfer, several coordinators are
+    /// tried in the order found rather than shuffled (see the module doc comment).
     pub async fn join(&self, cluster_name: &str) -> Result<View, GmsError> {
         self.state.lock().await.cluster_name = Some(cluster_name.to_string());
         self.leaver_reset().await; // GMS.start: leaver.reset(); initState()
@@ -406,6 +406,8 @@ impl Gms {
 
     async fn join_internal(&self, cluster_name: &str, promise: &Arc<Promise<JoinRsp>>) -> Result<View, GmsError> {
         let mut join_attempts: u32 = 0;
+        // one collection across the rounds: a retry that hears nothing still knows the coordinators found before
+        let mut responses = Responses::new(0, false);
         loop {
             // installViewIfValidJoinRsp(join_promise, false), ClientGmsImpl.java:62: a non-blocking
             // peek for an already-arrived (possibly belated) JOIN_RSP before starting a new
@@ -416,7 +418,10 @@ impl Gms {
                 return Ok(view);
             }
 
-            let responses = self.discovery.find_members(cluster_name, true, self.config.join_timeout).await;
+            for rsp in self.discovery.find_members(cluster_name, true, self.config.join_timeout).await.into_vec() {
+                let own = rsp.sender.as_ref() == Some(&self.local_logical);
+                responses.add_response(rsp, own);
+            }
 
             // Sept 2008 (bela): return if we got a belated JoinRsp, ClientGmsImpl.java:76-78.
             if let Some(rsp) = promise.get_result_now().await
@@ -429,7 +434,7 @@ impl Gms {
                 return Ok(self.become_singleton_coordinator().await);
             }
 
-            let entries = responses.into_vec();
+            let entries: Vec<PingData> = responses.iter().cloned().collect();
             let coords = get_coords(&entries);
             if coords.is_empty() {
                 // ClientGmsImpl.firstOfAllClients, ClientGmsImpl.java:162-182.
@@ -438,19 +443,20 @@ impl Gms {
                 }
                 tokio::time::sleep(self.config.all_clients_retry_timeout).await;
             } else {
-                let coord_logical = coords[0].clone();
-                let coord_physical = entries
-                    .iter()
-                    .find(|e| e.sender.as_ref() == Some(&coord_logical))
-                    .and_then(|e| e.physical_addr.clone())
-                    .ok_or_else(|| GmsError("discovery response named a coordinator with no physical address".into()))?;
-                self.tcp.remember_physical(coord_logical.clone(), coord_physical.clone()).await;
-                self.send_join_message(&coord_logical, &coord_physical, false).await;
+                for coord_logical in coords {
+                    let coord_physical = entries
+                        .iter()
+                        .find(|e| e.sender.as_ref() == Some(&coord_logical))
+                        .and_then(|e| e.physical_addr.clone())
+                        .ok_or_else(|| GmsError("discovery response named a coordinator with no physical address".into()))?;
+                    self.tcp.remember_physical(coord_logical.clone(), coord_physical.clone()).await;
+                    self.send_join_message(&coord_logical, &coord_physical, false).await;
 
-                if let Some(rsp) = promise.get_result(self.config.join_timeout).await
-                    && let Some(view) = self.try_install_join_rsp(&rsp).await
-                {
-                    return Ok(view);
+                    if let Some(rsp) = promise.get_result(self.config.join_timeout).await
+                        && let Some(view) = self.try_install_join_rsp(&rsp).await
+                    {
+                        return Ok(view);
+                    }
                 }
             }
 
@@ -1305,5 +1311,68 @@ impl SuspectTarget for Gms {
             self.suspected_mbrs.lock().unwrap().retain(|m| m != &mbr);
             self.participant_suspected.lock().unwrap().retain(|m| m != &mbr);
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use super::*;
+    use crate::conf::StackConfig;
+    use crate::protocols::unicast3::Unicast3Config;
+    use crate::transport::tcp::{Tcp, TcpConfig};
+
+    /// The first round names `coords`, every later one is silent.
+    struct OneAnswer {
+        coords: Vec<PingData>,
+        rounds: AtomicUsize,
+    }
+
+    impl Discovery for OneAnswer {
+        fn find_members<'a>(&'a self, _: &'a str, break_on_coord_rsp: bool, _: Duration) -> BoxFuture<'a, Responses> {
+            let mut responses = Responses::new(0, break_on_coord_rsp);
+            if self.rounds.fetch_add(1, Ordering::SeqCst) == 0 {
+                for coord in &self.coords {
+                    responses.add_response(coord.clone(), false);
+                }
+            }
+            Box::pin(async move { responses })
+        }
+    }
+
+    async fn bind() -> (Arc<Tcp>, tokio::sync::mpsc::UnboundedReceiver<crate::transport::tcp::server::Received>) {
+        let cfg_xml = r#"<config><TCP bind_addr="127.0.0.1" bind_port="0" port_range="0"/></config>"#;
+        let protocols: StackConfig = crate::conf::parse(cfg_xml).unwrap();
+        let cfg = TcpConfig::from_protocol_config(protocols.iter().find(|p| p.short_name() == "TCP").unwrap()).unwrap();
+        let (tcp, rx) = Tcp::bind(&cfg).await.unwrap();
+        (Arc::new(tcp), rx)
+    }
+
+    /// `ClientGmsImpl.joinInternal` keeps what earlier discovery rounds found and sends `JOIN_REQ` to every coordinator
+    /// in it: JGroups asks two coordinators that never answer three times each before it becomes a singleton.
+    #[tokio::test]
+    async fn a_silent_discovery_round_does_not_make_a_joiner_a_singleton_at_once() {
+        let (tcp, _rx) = bind().await;
+        let mut coords = Vec::new();
+        let mut peers = Vec::new();
+        for _ in 0..2 {
+            let (peer, rx) = bind().await;
+            coords.push(PingData::full(Some(Address::random_uuid()), true, None, Some(peer.local_address().clone())).coord(true));
+            peers.push((peer, rx));
+        }
+        let discovery = Arc::new(OneAnswer { coords, rounds: AtomicUsize::new(0) });
+        let local = Address::random_uuid();
+        let unicast3 = Arc::new(Unicast3::new(local.clone(), tcp.clone(), Unicast3Config::default()));
+        let config = GmsConfig { join_timeout: Duration::from_millis(100), max_join_attempts: 3, ..GmsConfig::default() };
+        let gms = Arc::new(Gms::new(local, tcp, discovery.clone(), config, Arc::new(AtomicBool::new(false)), Vec::new(), unicast3));
+
+        let view = gms.join("silent-rounds").await.unwrap();
+
+        assert_eq!(discovery.rounds.load(Ordering::SeqCst), 3, "discovery rounds");
+        assert_eq!(view.size(), 1, "{view:?}");
+        for (_, rx) in &mut peers {
+            assert!(rx.try_recv().is_ok(), "every coordinator is sent a JOIN_REQ");
+        }
     }
 }
