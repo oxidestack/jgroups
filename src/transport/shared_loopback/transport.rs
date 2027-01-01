@@ -138,7 +138,8 @@ impl SharedLoopback {
         let Some(cluster_name) = self.cluster_name.lock().unwrap().clone() else { return };
         let multicast = msg.dest.is_none();
         let mut buf = Vec::new();
-        message::write_message(msg, multicast, &mut buf);
+        // `TP.down` puts the `TpHeader` on every message, `SHARED_LOOPBACK`'s too
+        message::write_message(&tp::with_transport_header(msg, Some(&cluster_name)), multicast, &mut buf);
 
         let table = ROUTING_TABLE.lock().unwrap();
         let Some(members) = table.get(&cluster_name) else { return };
@@ -316,13 +317,14 @@ mod tests {
         let mut msg = Message::bytes(Some(logical_dest.clone()), b"same bytes either way".to_vec());
         msg.src = Some(logical_src.clone());
 
+        let cluster = "shared_loopback_transport::byte_identical_framing";
+        tcp_a.set_cluster_name(cluster); // a connected transport, which puts its `TpHeader` on the message
         Transport::send_wire(&tcp_a, Some(&tcp_b_physical), &msg).await.unwrap();
         let (_sender, tcp_bytes) = tcp_b_rx.recv().await.unwrap();
 
         // SharedLoopback side: same logical src/dest/payload, delivered in-process.
         let (sl_a, _sl_a_rx) = SharedLoopback::new(logical_src, coord_flag());
         let (sl_b, mut sl_b_rx) = SharedLoopback::new(logical_dest.clone(), coord_flag());
-        let cluster = "shared_loopback_transport::byte_identical_framing";
         sl_a.connect(cluster);
         sl_b.connect(cluster);
 

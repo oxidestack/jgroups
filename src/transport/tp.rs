@@ -12,6 +12,8 @@
 //! explains why — routing there is keyed by logical UUID directly, matching upstream's own
 //! `SHARED_LOOPBACK.routing_table`).
 
+use std::borrow::Cow;
+
 use crate::wire::address::Address;
 use crate::wire::header::{HeaderValue, TP_RTT_REQ, TP_RTT_RSP, TpHeader};
 use crate::wire::ids::PROT_ID_TP;
@@ -66,10 +68,21 @@ pub fn decide_send(
 /// transport no `TpHeader` is attached at all, and a Java peer drops the message (`JGRP000027 ... hdr
 /// is null`).
 pub fn set_source_and_header(msg: &mut Message, local_addr: Address, cluster_name: &str) {
-    if msg.get_header(PROT_ID_TP).is_none() {
-        msg.put_header(PROT_ID_TP, HeaderValue::Tp(TpHeader::new(cluster_name)));
-    }
+    msg.put_header_if_absent(PROT_ID_TP, HeaderValue::Tp(TpHeader::new(cluster_name)));
     msg.src = Some(local_addr);
+}
+
+/// `msg` as `TP.down` sends it: with the `TpHeader` of `cluster_name`, once the transport has joined a cluster. Copied
+/// only when the header has to be added.
+pub fn with_transport_header<'a>(msg: &'a Message, cluster_name: Option<&str>) -> Cow<'a, Message> {
+    match cluster_name {
+        Some(name) if msg.get_header(PROT_ID_TP).is_none() => {
+            let mut copy = msg.clone();
+            copy.put_header(PROT_ID_TP, HeaderValue::Tp(TpHeader::new(name)));
+            Cow::Owned(copy)
+        }
+        _ => Cow::Borrowed(msg),
+    }
 }
 
 /// `TP.receive(Address, ...)`'s own-message drop (`:1229-1230`, "drop message from self; it has
