@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](README.md) · [Русский](README.ru.md) · [中文](README.zh-CN.md) · **Español**
 <!-- languages:end -->
-<!-- translation of README.md: 6e486bef40db -->
+<!-- translation of README.md: 0686274de525 -->
 
 Un port no oficial a Rust de [JGroups](https://github.com/belaban/JGroups) 5.2.28.Final, el conjunto de herramientas
 Java para la comunicación fiable en clúster: canales, pertenencia al grupo (GMS), detección de fallos, fiabilidad de
@@ -13,7 +13,8 @@ se distribuye bajo la Apache License 2.0 y está fijado en `upstream/` como refe
 Está hecho para interoperar con JGroups a nivel de protocolo: un nodo Rust y un nodo Java de la misma versión se unen
 a un mismo clúster. [mock-server](https://github.com/oxidestack/mock-server) lo usa para su modo en clúster.
 
-Estado: previo a la primera versión. El crate todavía no está publicado en crates.io; su primera versión será `0.1.0`.
+Estado: inicial, anterior a 1.0: una nueva versión menor puede cambiar la API. Publicado en
+[crates.io](https://crates.io/crates/jgroups).
 
 ## Qué cubre
 
@@ -30,7 +31,7 @@ Una configuración que nombra un protocolo fuera de esta lista se rechaza con un
 
 ## Instalación
 
-Todavía no publicado. Cuando `0.1.0` esté en crates.io, la dependencia será:
+La dependencia:
 
 ```toml
 [dependencies]
@@ -38,7 +39,7 @@ jgroups = "0.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-Hasta entonces, dependa del repositorio: `jgroups = { git = "https://github.com/oxidestack/jgroups" }`. El crate
+El crate
 necesita Rust 1.88 o posterior y funciona sobre [Tokio](https://tokio.rs).
 
 ## Ejemplo
@@ -77,7 +78,7 @@ En red, la pila nombra en su lugar `TCP` y un protocolo de descubrimiento, como 
 
 - Las guías, en inglés, ruso, chino y español: <https://oxidestack.github.io/jgroups/>, con la
   [actualización](docs/i18n/es/guide/upgrading.md) entre versiones.
-- La documentación de la API: en docs.rs cuando el crate se publique; hasta entonces, `cargo doc --open`.
+- La documentación de la API: <https://docs.rs/jgroups>.
 - Qué cambió en cada versión: [CHANGELOG.md](CHANGELOG.md).
 
 ## Compilar y probar
