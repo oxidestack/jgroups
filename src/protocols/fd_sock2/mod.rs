@@ -37,7 +37,7 @@ use crate::wire::header::{
     FD_SOCK2_CONNECT, FD_SOCK2_CONNECT_RSP, FD_SOCK2_SUSPECT, FD_SOCK2_UNSUSPECT, FdSock2Header, HeaderValue,
 };
 use crate::wire::ids::{MAGIC_HDR_FD_SOCK2, PROT_ID_FD_SOCK2};
-use crate::wire::message::Message;
+use crate::wire::message::{Message, TRANSIENT_FLAG_DONT_BLOCK};
 use crate::wire::stream::{WireError, WireReader, WireResult};
 
 /// The `@Property` attributes of `FD_SOCK2` this port reads, with upstream's defaults.
@@ -508,6 +508,10 @@ impl FdSock2 {
             message.src = Some(self.local.clone());
             let header = FdSock2Header { kind, mbrs: mbrs.to_vec(), cluster: None, server: None };
             message.put_header(PROT_ID_FD_SOCK2, HeaderValue::FdSock2(Box::new(header)));
+            // `FD_SOCK2.broadcastUnuspectMessage` marks its message, `broadcastSuspectMessage` does not
+            if kind == FD_SOCK2_UNSUSPECT {
+                message.transient_flags |= TRANSIENT_FLAG_DONT_BLOCK;
+            }
             let _ = self.transport.send_wire(Some(&physical), &message).await;
         }
     }
