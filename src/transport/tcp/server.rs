@@ -14,13 +14,20 @@ use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
 
 use super::connection;
-use super::socket::{Accepting, Connection, Listener, PlainSockets, SocketFactory, SocketOptions, SocketReader, SocketWriter};
+use super::socket::{
+    Accepting, Connection, Listener, PlainSockets, SocketFactory, SocketOptions, SocketReader, SocketWriter, SOCK_CONN_TIMEOUT, timed_out,
+};
 use crate::wire::address::Address;
+
+/// What a dial may take beyond `sock_conn_timeout`: a TLS handshake, then writing this node's address and reading the
+/// ack. JGroups waits for a silent peer without limit here, which holds up every sender waiting behind the dial.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct Conn {
     /// Tells this connection from a later one to the same peer, as object identity does upstream.
@@ -53,6 +60,8 @@ pub struct TcpServer {
     sockets: Arc<dyn SocketFactory>,
     options: SocketOptions,
     stopped: AtomicBool,
+    /// `sock_conn_timeout` in milliseconds, `0` for none.
+    sock_conn_timeout: AtomicU64,
     next_id: AtomicU64,
 }
 
@@ -96,6 +105,7 @@ impl TcpServer {
             sockets,
             options,
             stopped: AtomicBool::new(false),
+            sock_conn_timeout: AtomicU64::new(SOCK_CONN_TIMEOUT.as_millis() as u64),
             next_id: AtomicU64::new(0),
         });
 
@@ -104,6 +114,12 @@ impl TcpServer {
         *server.accept_task.lock().await = Some(accept_task);
 
         Ok((server, up_rx))
+    }
+
+    /// `BaseServer.socketConnectionTimeout(int)`: how long a connect may take, 2 s unless set; zero for no limit.
+    /// Connects made from now on use it.
+    pub fn set_sock_conn_timeout(&self, timeout: Duration) {
+        self.sock_conn_timeout.store(timeout.as_millis().min(u64::MAX.into()) as u64, Ordering::Relaxed);
     }
 
     /// The address the server listens on.
@@ -210,14 +226,19 @@ impl TcpServer {
         let _guard = EstablishingGuard::mark(self, dest.clone()).await;
 
         let sock_addr = to_socket_addr(dest)?;
-        let Connection { read: mut read_half, write: mut write_half } = self.sockets.connect(sock_addr, self.options).await?;
+        let Connection { read: mut read_half, write: mut write_half } = self.dial(sock_addr).await?;
 
-        connection::write_handshake(&mut write_half, &self.local_addr)
+        let handshake = async {
+            connection::write_handshake(&mut write_half, &self.local_addr).await?;
+            if self.use_acks {
+                connection::read_ack(&mut read_half).await?;
+            }
+            Ok(())
+        };
+        tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake)
             .await
+            .map_err(|_| timed_out("the peer did not answer the connection handshake"))?
             .map_err(handshake_to_io_error)?;
-        if self.use_acks {
-            connection::read_ack(&mut read_half).await.map_err(handshake_to_io_error)?;
-        }
 
         let mut conns = self.conns.lock().await;
         if let Some(existing) = conns.get(dest) {
@@ -234,6 +255,19 @@ impl TcpServer {
         Ok((id, write))
     }
 
+    /// The factory's connect, bounded here too: a factory of the application's may not apply `connect_timeout`.
+    async fn dial(&self, addr: SocketAddr) -> std::io::Result<Connection> {
+        let millis = self.sock_conn_timeout.load(Ordering::Relaxed);
+        let connect_timeout = (millis > 0).then(|| Duration::from_millis(millis));
+        let connect = self.sockets.connect(addr, SocketOptions { connect_timeout, ..self.options });
+        match connect_timeout {
+            Some(limit) => tokio::time::timeout(limit.saturating_add(HANDSHAKE_TIMEOUT), connect)
+                .await
+                .map_err(|_| timed_out("connect timed out"))?,
+            None => connect.await,
+        }
+    }
+
     /// `BaseServer.send(Address, byte[], int, int)`, `:222-246`. The retry-on-failure loop mirrors
     /// `send`'s own `getConnection(dest, use_acks)` (`use_acks` doubles as the retry flag,
     /// `BaseServer.java:239`) plus `getConnection(dest, true)`'s do-while-until-connected loop
@@ -246,6 +280,11 @@ impl TcpServer {
     /// removed) is what upstream relies on to converge on the winning connection rather than losing
     /// the message. Without `use_acks`, a single failed send is reported to the caller as-is,
     /// matching upstream's non-retrying fast path.
+    ///
+    /// A peer that is not there is not tried again: `getConnection(dest, true)` rethrows `ConnectException`,
+    /// `SocketTimeoutException` and `SSLException` (`BaseServer.java:324-326`). A dial runs on the sender's task, so it
+    /// delays what that task sends after it by up to `sock_conn_timeout`, as a dial on JGroups's bundler thread does;
+    /// other tasks' sends go on.
     pub async fn send(self: &Arc<Self>, dest: Option<&Address>, data: &[u8]) -> std::io::Result<()> {
         match dest {
             None => {
@@ -269,6 +308,7 @@ impl TcpServer {
             }
             let (id, write) = match self.connect_to(dest).await {
                 Ok(c) => c,
+                Err(e) if ends_the_send(e.kind()) => return Err(e),
                 Err(e) => {
                     last_err = Some(e);
                     continue;
@@ -405,6 +445,13 @@ fn to_socket_addr(addr: &Address) -> std::io::Result<SocketAddr> {
             format!("cannot dial a non-IpAddress destination: {other:?}"),
         )),
     }
+}
+
+/// The failed dials `getConnection(dest, true)` does not repeat; `InvalidData` is how rustls reports what Java throws as
+/// `SSLException`.
+fn ends_the_send(kind: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind::{ConnectionRefused, InvalidData, TimedOut};
+    matches!(kind, TimedOut | ConnectionRefused | InvalidData)
 }
 
 fn handshake_to_io_error(e: connection::HandshakeError) -> std::io::Error {
