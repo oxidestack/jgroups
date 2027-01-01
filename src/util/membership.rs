@@ -137,6 +137,11 @@ impl Membership {
         self.get_first().is_some_and(|first| first == mbr)
     }
 
+    /// `Membership.nextCoord()`: the member after the coordinator, `None` when there are fewer than two.
+    pub fn next_coord(&self) -> Option<&Address> {
+        self.members.get(1)
+    }
+
     /// `Membership.getPrevious(Address)`, `Membership.java:263-271` + `Util.pickPrevious(List,
     /// Object)`, `Util.java:3057-3070`: the circular predecessor, or `None` if `mbr` is absent or
     /// there are fewer than 2 members.
@@ -311,6 +316,16 @@ mod tests {
         assert_eq!(m.get_next(&a(2)), Some(&a(1))); // wraps around
         assert_eq!(m.get_previous(&a(1)), Some(&a(2))); // wraps around
         assert_eq!(m.get_previous(&a(2)), Some(&a(1)));
+    }
+
+    // MembershipTest#testNextCoord
+    #[test]
+    fn next_coord_is_the_second_member() {
+        let mut m = Membership::new();
+        m.add(a(1)).add(a(2));
+        assert_eq!(m.next_coord(), Some(&a(2)));
+        m.remove(&a(2));
+        assert_eq!(m.next_coord(), None);
     }
 
     // MembershipTest#testSet

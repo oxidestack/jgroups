@@ -323,6 +323,14 @@ mod tests {
         assert_eq!(l.last(), Some(10));
     }
 
+    // SeqnoListTest#testAddLast
+    #[test]
+    fn upstream_test_add_last() {
+        let mut l = SeqnoList::new(16, 0);
+        l.add(15);
+        assert_eq!((l.size(), l.first(), l.last()), (1, Some(15), Some(15)));
+    }
+
     #[test]
     fn upstream_test_get_first() {
         let mut l = SeqnoList::new(20, 0);

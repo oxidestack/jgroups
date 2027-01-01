@@ -2220,6 +2220,19 @@ mod tests {
         assert!(t.remove_many_into(true, 0, None, || &mut batch, |b, m| b.add(m)).is_none());
     }
 
+    // TableTest#testRemoveManyWithMaxBatchSize
+    #[test]
+    fn remove_many_into_message_batch_stops_at_the_maximum() {
+        let mut t: Table<Message> = Table::new(0);
+        for i in 1..=1024 {
+            t.add(i, Message::bytes(None, format!("hello-{i}").into_bytes()));
+        }
+        assert_eq!((t.size(), t.num_missing()), (1024, 0));
+        let mut batch = MessageBatch::with_capacity(128);
+        t.remove_many_into(true, 512, None, || &mut batch, |b, m| b.add(m));
+        assert_eq!((t.size(), batch.size()), (512, 512));
+    }
+
     // TableTest#testForEach
     #[test]
     fn for_each() {
