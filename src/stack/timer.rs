@@ -13,7 +13,9 @@
 //!   `MERGE3.ViewConsistencyChecker.nextInterval()` returns a constant `check_interval`). Upstream
 //!   calls `work.nextInterval()` once up front to seed the *first* delay
 //!   (`TimeScheduler3.scheduleWithDynamicInterval`, `:143-145`) — mirrored here via the caller
-//!   passing that same value in as `first_interval`.
+//!   passing that same value in as `first_interval`. As upstream, an interval of zero after a run ends the task.
+//!
+//! As upstream, a periodic task survives a run that fails: here, one that panics.
 //!
 //! Neither upstream's thread-pool sizing, `DelayQueue`, nor `non_blocking_task_handling`
 //! distinction is ported — nothing in this crate's scope depends on it, and a plain
@@ -21,7 +23,10 @@
 //! [`Duration`] so tests can configure millisecond-scale windows instead of waiting out upstream's
 //! real 40s/8s/1500ms production defaults.
 
-use std::future::Future;
+use std::future::{poll_fn, Future};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Poll;
 use std::time::Duration;
 
 use tokio::task::JoinHandle;
@@ -32,21 +37,39 @@ use tokio::task::JoinHandle;
 /// `cancel(true)`/`isDone()`.
 pub struct TaskHandle {
     join: JoinHandle<()>,
+    /// Set by [`TaskHandle::stop`]: an abort takes effect only when the runtime gets to the task.
+    stopped: AtomicBool,
 }
 
 impl TaskHandle {
-    /// `Future.cancel(true)`. Aborting a detached tokio task is fire-and-forget (no join here,
-    /// matching every call site: `stopHeartbeatSender`/`stopTimeoutChecker`/`stopInfoSender`/
-    /// `stopViewConsistencyChecker` never wait for the cancelled task to actually stop either).
-    pub fn stop(&self) {
+    /// `Future.cancel(true)`: false when the task had already ended or been stopped. It does not wait for a run under
+    /// way to stop (`stopHeartbeatSender` and its kin do not either).
+    pub fn stop(&self) -> bool {
+        let running = self.is_running();
+        self.stopped.store(true, Ordering::Release);
         self.join.abort();
+        running
     }
 
     /// `!future.isDone()` (the `isHeartbeatSenderRunning`/`isTimeoutCheckerRunning`/
     /// `isInfoSenderRunning`/`isViewConsistencyCheckerRunning` `@ManagedAttribute`s).
     pub fn is_running(&self) -> bool {
-        !self.join.is_finished()
+        !self.stopped.load(Ordering::Acquire) && !self.join.is_finished()
     }
+
+    fn spawn(task: impl Future<Output = ()> + Send + 'static) -> TaskHandle {
+        TaskHandle { join: tokio::spawn(task), stopped: AtomicBool::new(false) }
+    }
+}
+
+/// One run of a periodic task: `None` when it panicked, which the panic hook has then reported.
+async fn run<F: Future>(task: impl FnOnce() -> F) -> Option<F::Output> {
+    let mut future = std::pin::pin!(catch_unwind(AssertUnwindSafe(task)).ok()?);
+    poll_fn(|cx| match catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(cx))) {
+        Ok(poll) => poll.map(Some),
+        Err(_) => Poll::Ready(None),
+    })
+    .await
 }
 
 /// `TimeScheduler.scheduleWithFixedDelay(Runnable, long, long, TimeUnit, boolean)`. `task` is
@@ -57,16 +80,15 @@ where
     F: FnMut() -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send,
 {
-    let join = tokio::spawn(async move {
+    TaskHandle::spawn(async move {
         if !initial_delay.is_zero() {
             tokio::time::sleep(initial_delay).await;
         }
         loop {
-            task().await;
+            run(&mut task).await;
             tokio::time::sleep(delay).await;
         }
-    });
-    TaskHandle { join }
+    })
 }
 
 /// `TimeScheduler.scheduleWithDynamicInterval(TimeScheduler.Task, boolean)`. `first_interval` is
@@ -75,20 +97,23 @@ where
 /// itself so `nextInterval()` is whatever the task's own first call returns). `step` runs the task
 /// body and returns the *next* interval (the task's own fresh `nextInterval()` call after running,
 /// letting `MERGE3.InfoSender`'s randomised interval vary run to run while
-/// `ViewConsistencyChecker`'s constant `check_interval` stays constant).
+/// `ViewConsistencyChecker`'s constant `check_interval` stays constant). A `step` that returns zero is not run again.
 pub fn schedule_with_dynamic_interval<F, Fut>(first_interval: Duration, mut step: F) -> TaskHandle
 where
     F: FnMut() -> Fut + Send + 'static,
     Fut: Future<Output = Duration> + Send,
 {
-    let join = tokio::spawn(async move {
+    TaskHandle::spawn(async move {
         let mut delay = first_interval;
         loop {
             tokio::time::sleep(delay).await;
-            delay = step().await;
+            // a run that panicked gives no interval: the one before it stands
+            delay = run(&mut step).await.unwrap_or(delay);
+            if delay.is_zero() {
+                break;
+            }
         }
-    });
-    TaskHandle { join }
+    })
 }
 
 #[cfg(test)]
