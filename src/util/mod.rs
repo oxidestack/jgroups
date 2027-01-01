@@ -11,6 +11,7 @@ pub mod fixed_size_bitset;
 pub mod lazy_removal_cache;
 pub mod max_one_thread_per_sender;
 pub mod membership;
+pub mod message_cache;
 pub mod name_cache;
 pub mod promise;
 pub mod range;
