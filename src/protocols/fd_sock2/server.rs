@@ -477,6 +477,16 @@ mod tests {
         b.stop().await;
     }
 
+    /// Whether the connections the two hold to each other are the two ends of one TCP connection.
+    async fn same_connection(a: &Server, b: &Server) -> bool {
+        let half = |from: &Server, to: &Server| from.shared.lock().get(to.local_address()).map(|c| c.write.clone());
+        let (Some(x), Some(y)) = (half(a, b), half(b, a)) else {
+            return false;
+        };
+        let (x, y) = (x.lock().await, y.lock().await);
+        matches!((x.as_ref().local_addr(), y.as_ref().peer_addr()), (Ok(local), Ok(peer)) if local == peer)
+    }
+
     // two members that watch each other dial at the same time: one connection has to survive at both ends
     #[tokio::test(flavor = "multi_thread")]
     async fn two_ends_that_dial_at_once_keep_the_same_connection() {
@@ -489,7 +499,15 @@ mod tests {
             let (x, y) = (a.clone(), b.clone());
             let second = tokio::spawn(async move { y.send(x.local_address(), b"2").await });
             let _ = (first.await.unwrap(), second.await.unwrap());
-            tokio::time::sleep(Duration::from_millis(5)).await;
+            // a dial returns before the other end has taken the connection: until it has, the two ends may each hold
+            // one that is about to be closed, and what is written to it is lost or fails, as in JGroups
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !same_connection(&a, &b).await {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("run {run}: the two ends do not settle on one connection"));
             // what was written to the connection that lost may be gone; the one that stays carries on
             assert_eq!((a.shared.lock().len(), b.shared.lock().len()), (1, 1), "run {run}");
             a.send(b.local_address(), b"3").await.unwrap();
