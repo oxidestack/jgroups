@@ -37,6 +37,14 @@ API；新的修订版本（从 0.1.0 到 0.1.1）不会。
 JGroups 5.3 的线路格式与 5.2 不兼容：`0.2.0` 使用新格式，因此集群就无法逐个节点升级。请停止所有节点（包括 Java
 节点），然后让它们全部以 JGroups 5.3 或 `0.2.x` 启动。
 
+协议栈配置现在按 JGroups 的方式读取，因此以前能启动的某些配置会被拒绝或读出不同结果：
+
+- JGroups 没有的属性、无法转换的值，以及 `TCP` 除 `tls.enabled="false"` 以外的任何 `tls.*` 设置现在都会报错。
+- 没有值也没有默认值的 `${name}` 会删除该属性，而不再保留原文；`conf::vars::substitute_variable` 返回 `Option`。
+- `TCP` 的 `send_buf_size`、`recv_buf_size` 和 `linger` 现在会生效，并由 `SocketOptions` 传给套接字工厂。
+- 环境变量中的 `jgroups.bind_addr`、`jgroups.bind_port`、`jgroups.external_addr` 和 `jgroups.external_port`
+  现在会像在 JGroups 中一样覆盖传输层属性。
+
 使用 `wire` 模块或发现类型的代码需要随之修改：
 
 - `TpHeader` 新增两个字段 `flag` 和 `index`；请用 `TpHeader::new` 构造。

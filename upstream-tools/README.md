@@ -165,3 +165,13 @@ A run, not a fixture: a `jgroups-rs` node and a `jgroups-5.3.16.Final` node in o
 ```sh
 upstream-tools/frag4-join/run.sh              # requires Docker
 ```
+
+## stack-probe
+
+Records what JGroups makes of a stack configuration: every attribute of the protocols this crate runs
+(`src/conf/attributes.txt`), the value syntax, the effective attributes of a channel on `infinispan-tcp.xml` with system
+properties and environment variables set, and what it refuses (`tests/vectors/stack.vectors`).
+
+```sh
+upstream-tools/stack-probe/regenerate.sh      # requires Docker only
+```

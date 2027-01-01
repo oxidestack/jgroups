@@ -42,6 +42,16 @@ Not released yet; this section grows with the port. `0.2.x` ports JGroups 5.3.16
 The wire format of JGroups 5.3 is not compatible with 5.2's: `0.2.0` speaks it, so a cluster cannot be upgraded one
 node at a time. Stop every node, Java nodes included, then start them all on JGroups 5.3 or `0.2.x`.
 
+A stack configuration is read as JGroups reads it, so some that started before are refused or read differently:
+
+- An attribute JGroups does not have, a value it cannot convert and any `tls.*` setting of `TCP` but
+  `tls.enabled="false"` are errors now.
+- `${name}` without a value or a default removes the attribute instead of staying as text, and
+  `conf::vars::substitute_variable` returns an `Option`.
+- `TCP`'s `send_buf_size`, `recv_buf_size` and `linger` are applied, and `SocketOptions` carries them to a socket factory.
+- `jgroups.bind_addr`, `jgroups.bind_port`, `jgroups.external_addr` and `jgroups.external_port` in the environment
+  now override the transport's attributes, as in JGroups.
+
 Code that uses the wire module or the discovery types changes with it:
 
 - `TpHeader` has two new fields, `flag` and `index`; build it with `TpHeader::new`.

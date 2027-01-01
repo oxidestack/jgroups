@@ -108,8 +108,8 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/CompositeMessageTest` | out | - | message types no ported protocol creates (BatchMessage, CompositeMessage, NioMessage, ObjectWrapperSerializable) |
 | `junit-functional/tests/ConcurrentConnectTest` | in | adapted | TCP transport and its connections (BaseServer, TcpServer) |
 | `junit-functional/tests/CondVarTest` | out | - | JVM threads and thread pools |
-| `junit-functional/tests/ConfigTest` | in | not yet | XML configuration and property conversion |
-| `junit-functional/tests/ConfiguratorTest` | in | not yet | XML configuration and property conversion |
+| `junit-functional/tests/ConfigTest` | in | adapted | XML configuration and property conversion |
+| `junit-functional/tests/ConfiguratorTest` | in | adapted | XML configuration and property conversion |
 | `junit-functional/tests/ConnectStressTest` | in | not yet | GMS: join, leave, view change |
 | `junit-functional/tests/CreditMapTest` | in | partial 8/10 | flow control: UFC, MFC |
 | `junit-functional/tests/CreditTest` | in | not yet | flow control: UFC, MFC |
@@ -425,6 +425,7 @@ needs the sources: `git submodule update --init upstream`.
 | `SizeTest#testCompressHeader` | header of a protocol in no cache-stack value |
 | `SizeTest#testDhHeader` | header of a protocol in no cache-stack value |
 | `VersionTest#testIfManifestContainsImplementationVersion` | the jar manifest |
+| `ConfiguratorTest#testProgrammaticCreationAndVariableSubstitution` | Java reflection over `@Property` fields of a test class; what it checks, properties filling attributes, is compared with JGroups by `stack_infinispan_test` |
 | `UtilTest#testShuffle` | Java-only helper with no counterpart on the wire or in configuration |
 | `UtilTest#testPermutations` | Java-only helper with no counterpart on the wire or in configuration |
 | `UtilTest#testOrderedPermutation` | Java-only helper with no counterpart on the wire or in configuration |

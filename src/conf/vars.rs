@@ -1,70 +1,67 @@
-//! `${VAR:default}` substitution, port of `upstream/src/org/jgroups/util/Util.java:4846-4925`
-//! (`substituteVariable`/`_substituteVar`/`getProperty`/`_getProperty`).
+//! `${VAR:default}` substitution, port of `upstream/src/org/jgroups/util/Util.java` (`substituteVariable(String,
+//! Properties)` and `_getProperty`).
 //!
-//! Upstream resolves a variable against three tiers: an explicit `Properties` object (JGroups
-//! passes the ones set on `JChannel`/system properties helpers), the JVM's System properties, then
-//! the environment. This crate has neither a Properties layer nor JVM system properties, so only
-//! the environment tier applies — the substitution algorithm (repeat until fixed point, `\${`
-//! escapes, comma-delimited alternative names, unresolved stays literal) is otherwise identical.
+//! A name is looked up in the application's [`Properties`] (Java's system properties), then in the environment. A name
+//! may be a comma separated list of alternatives. A variable without a value and without a default disappears, and a
+//! value that comes out empty is no value at all. As in JGroups 5.3.16 there is no escape, and a `${` met before the
+//! previous one closed leaves the previous one as text.
 
-/// `Util.substituteVariable`: repeatedly resolves the first `${...}` in `val` against the
-/// environment until no more remain or a pass makes no further progress (an unresolved variable
-/// leaves its `${...}` literally in the string, which would loop forever without the
-/// no-progress check upstream also has).
-pub fn substitute_variable(val: &str) -> String {
-    let mut retval = val.to_string();
-    loop {
-        if !retval.contains("${") {
-            break;
-        }
-        let next = substitute_one(&retval);
-        if next == retval {
-            break;
-        }
-        retval = next;
-    }
-    retval
+use super::Properties;
+
+/// [`substitute_with`] from the environment alone.
+pub fn substitute_variable(val: &str) -> Option<String> {
+    substitute_with(val, &Properties::new())
 }
 
-fn substitute_one(val: &str) -> String {
-    if val.contains("\\${") {
-        // Matches upstream's blunt escape check: if the string contains an escaped marker
-        // *anywhere*, no substitution happens at all on this pass (Util.java:4863).
-        return val.to_string();
+/// `val` with its variables replaced; `None` when nothing is left. One pass: what a value brings in is not looked at
+/// again.
+pub fn substitute_with(val: &str, properties: &Properties) -> Option<String> {
+    let mut out = String::with_capacity(val.len());
+    // where the text of the open `${` starts in `val`
+    let mut open: Option<usize> = None;
+    let mut chars = val.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '$' if chars.peek().is_some_and(|(_, next)| *next == '{') => {
+                chars.next();
+                if let Some(previous) = open {
+                    out.push_str(&val[previous..at]);
+                }
+                open = Some(at);
+            }
+            '}' if open.is_some() => {
+                let start = open.take().unwrap_or(at);
+                if let Some(value) = get_property(&val[start + 2..at], properties) {
+                    out.push_str(&value);
+                }
+            }
+            _ if open.is_none() => out.push(c),
+            _ => {}
+        }
     }
-    let Some(start) = val.find("${") else {
-        return val.to_string();
-    };
-    let Some(rel_end) = val[start + 2..].find('}') else {
-        // Util.java:4867 throws IllegalArgumentException("missing \"}\" in " + val); this crate
-        // has no caller that wants a panic mid-parse, so leave the string untouched instead —
-        // callers that need strict validation can check for a literal "${" surviving.
-        return val.to_string();
-    };
-    let end = start + 2 + rel_end;
-    let spec = &val[start + 2..end];
-    let Some(resolved) = get_property(spec) else {
-        return val.to_string();
-    };
-    format!("{}{}{}", &val[..start], resolved, &val[end + 1..])
+    if let Some(start) = open {
+        out.push_str(&val[start..]);
+    }
+    (!out.is_empty()).then_some(out)
 }
 
-/// `Util.getProperty`/`_getProperty`: `spec` is `NAME` or `NAME:default`, where `NAME` may itself
-/// be a comma-delimited list of alternative environment variable names tried in order.
-fn get_property(spec: &str) -> Option<String> {
-    let (names, default) = match spec.find(':') {
-        Some(idx) => {
-            let default = spec[idx + 1..].trim();
-            (&spec[..idx], if default.is_empty() { None } else { Some(default.to_string()) })
-        }
+/// `spec` is `NAME` or `NAME:default`.
+fn get_property(spec: &str, properties: &Properties) -> Option<String> {
+    let (names, default) = match spec.split_once(':') {
+        Some((names, default)) => (names, Some(default.trim())),
         None => (spec, None),
     };
     for name in names.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        if let Ok(v) = std::env::var(name) {
+        if let Some(v) = lookup(name, properties) {
             return Some(v);
         }
     }
-    default
+    default.map(str::to_string)
+}
+
+/// `System.getProperty(name)`, then `System.getenv(name)`.
+pub(super) fn lookup(name: &str, properties: &Properties) -> Option<String> {
+    properties.get(name).cloned().or_else(|| std::env::var(name).ok())
 }
 
 #[cfg(test)]
@@ -73,7 +70,7 @@ mod tests {
 
     #[test]
     fn no_variable_is_unchanged() {
-        assert_eq!(substitute_variable("plain value"), "plain value");
+        assert_eq!(substitute_variable("plain value").as_deref(), Some("plain value"));
     }
 
     #[test]
@@ -81,7 +78,7 @@ mod tests {
         // SAFETY: test-local env mutation, single-threaded per-test via serial execution is not
         // guaranteed by cargo, so use a name unlikely to collide.
         unsafe { std::env::set_var("JGROUPS_RS_TEST_VAR_142", "resolved") };
-        assert_eq!(substitute_variable("${JGROUPS_RS_TEST_VAR_142}"), "resolved");
+        assert_eq!(substitute_variable("${JGROUPS_RS_TEST_VAR_142}").as_deref(), Some("resolved"));
         unsafe { std::env::remove_var("JGROUPS_RS_TEST_VAR_142") };
     }
 
@@ -89,17 +86,17 @@ mod tests {
     fn falls_back_to_default_when_unset() {
         unsafe { std::env::remove_var("JGROUPS_RS_TEST_VAR_142_UNSET") };
         assert_eq!(
-            substitute_variable("${JGROUPS_RS_TEST_VAR_142_UNSET:fallback}"),
-            "fallback"
+            substitute_variable("${JGROUPS_RS_TEST_VAR_142_UNSET:fallback}").as_deref(),
+            Some("fallback")
         );
     }
 
     #[test]
-    fn unresolved_without_default_stays_literal() {
+    fn unresolved_without_default_disappears() {
         unsafe { std::env::remove_var("JGROUPS_RS_TEST_VAR_142_UNSET2") };
         assert_eq!(
-            substitute_variable("prefix-${JGROUPS_RS_TEST_VAR_142_UNSET2}-suffix"),
-            "prefix-${JGROUPS_RS_TEST_VAR_142_UNSET2}-suffix"
+            substitute_variable("prefix-${JGROUPS_RS_TEST_VAR_142_UNSET2}-suffix").as_deref(),
+            Some("prefix--suffix")
         );
     }
 
@@ -107,8 +104,8 @@ mod tests {
     fn embedded_in_larger_string() {
         unsafe { std::env::set_var("JGROUPS_RS_TEST_VAR_142_HOST", "10.0.0.1") };
         assert_eq!(
-            substitute_variable("${JGROUPS_RS_TEST_VAR_142_HOST}[7800]"),
-            "10.0.0.1[7800]"
+            substitute_variable("${JGROUPS_RS_TEST_VAR_142_HOST}[7800]").as_deref(),
+            Some("10.0.0.1[7800]")
         );
         unsafe { std::env::remove_var("JGROUPS_RS_TEST_VAR_142_HOST") };
     }
@@ -118,8 +115,8 @@ mod tests {
         unsafe { std::env::remove_var("JGROUPS_RS_TEST_VAR_142_A") };
         unsafe { std::env::set_var("JGROUPS_RS_TEST_VAR_142_B", "second") };
         assert_eq!(
-            substitute_variable("${JGROUPS_RS_TEST_VAR_142_A,JGROUPS_RS_TEST_VAR_142_B:def}"),
-            "second"
+            substitute_variable("${JGROUPS_RS_TEST_VAR_142_A,JGROUPS_RS_TEST_VAR_142_B:def}").as_deref(),
+            Some("second")
         );
         unsafe { std::env::remove_var("JGROUPS_RS_TEST_VAR_142_B") };
     }

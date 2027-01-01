@@ -46,6 +46,17 @@ Todavía no publicada; esta sección crece con el port. `0.2.x` porta JGroups 5.
 El formato de transmisión de JGroups 5.3 no es compatible con el de 5.2; `0.2.0` lo habla, así que un clúster no podrá
 actualizarse nodo a nodo. Detenga todos los nodos, incluidos los Java, y arránquelos todos con JGroups 5.3 o `0.2.x`.
 
+La configuración de la pila se lee como la lee JGroups, así que algunas que antes arrancaban ahora se rechazan o se
+leen de otra forma:
+
+- Un atributo que JGroups no tiene, un valor que no puede convertir y cualquier ajuste `tls.*` de `TCP` salvo
+  `tls.enabled="false"` son ahora errores.
+- `${name}` sin valor ni valor por defecto elimina el atributo en lugar de quedar como texto, y
+  `conf::vars::substitute_variable` devuelve un `Option`.
+- `send_buf_size`, `recv_buf_size` y `linger` de `TCP` se aplican, y `SocketOptions` los lleva a la fábrica de sockets.
+- `jgroups.bind_addr`, `jgroups.bind_port`, `jgroups.external_addr` y `jgroups.external_port` del entorno ahora
+  sustituyen los atributos del transporte, como en JGroups.
+
 El código que usa el módulo `wire` o los tipos de descubrimiento cambia con él:
 
 - `TpHeader` tiene dos campos nuevos, `flag` e `index`; constrúyalo con `TpHeader::new`.

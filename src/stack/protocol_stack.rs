@@ -3,7 +3,7 @@
 
 use super::registry::{self, Loaded, ProtocolClass, PREFIX};
 use super::BuildError;
-use crate::conf::{self, vars, ProtocolConfig, StackConfig, XmlParseError};
+use crate::conf::{self, Properties, ProtocolConfig, StackConfig, XmlParseError};
 
 /// `ProtocolStack.Position`: on which side of its neighbor a protocol is inserted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,9 +34,7 @@ impl StackProtocol {
 
 impl From<ProtocolConfig> for StackProtocol {
     fn from(mut config: ProtocolConfig) -> StackProtocol {
-        for (_, value) in &mut config.attrs {
-            *value = vars::substitute_variable(value);
-        }
+        conf::substitute(&mut config, &Properties::new());
         StackProtocol::Config(config)
     }
 }
@@ -70,12 +68,32 @@ impl From<&str> for StackProtocol {
 #[derive(Debug, Clone, Default)]
 pub struct ProtocolStack {
     protocols: Vec<StackProtocol>,
+    properties: Properties,
 }
 
 impl ProtocolStack {
     /// The stack a `<config>` document describes.
     pub fn from_xml(xml: &str) -> Result<ProtocolStack, XmlParseError> {
-        Ok(conf::parse(xml)?.into())
+        ProtocolStack::from_xml_with_properties(xml, Properties::new())
+    }
+
+    /// [`from_xml`](Self::from_xml) with the application's properties, which JGroups would read from the JVM's system
+    /// properties: variables are looked up in them first, and the `jgroups.*` ones override the transport's attributes
+    /// when the channel is built (see [`Properties`]).
+    pub fn from_xml_with_properties(xml: &str, properties: Properties) -> Result<ProtocolStack, XmlParseError> {
+        let protocols = conf::parse_with(xml, &properties)?.into_iter().map(StackProtocol::Config).collect();
+        Ok(ProtocolStack { protocols, properties })
+    }
+
+    /// The protocols in stack order with the attributes a channel reads: overrides applied, sizes and times as plain
+    /// numbers. Fails for a name or a value a channel would refuse; whether the protocols are supported and fit together
+    /// is checked when the channel is built.
+    pub fn effective_attributes(&self) -> Result<Vec<ProtocolConfig>, BuildError> {
+        super::plan::effective(self)
+    }
+
+    pub(super) fn properties(&self) -> &Properties {
+        &self.properties
     }
 
     /// `ProtocolStack.addProtocol(protocol)`: puts a protocol on top.
@@ -131,7 +149,7 @@ impl From<StackConfig> for ProtocolStack {
 
 impl<P: Into<StackProtocol>> FromIterator<P> for ProtocolStack {
     fn from_iter<I: IntoIterator<Item = P>>(protocols: I) -> ProtocolStack {
-        ProtocolStack { protocols: protocols.into_iter().map(Into::into).collect() }
+        ProtocolStack { protocols: protocols.into_iter().map(Into::into).collect(), properties: Properties::new() }
     }
 }
 

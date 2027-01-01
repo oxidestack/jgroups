@@ -38,46 +38,44 @@ pub fn read_bytes_i64(input: &str) -> Result<i64, ConvertError> {
     Ok(read_bytes_f64(input)? as i64)
 }
 
-fn read_bytes_f64(input: &str) -> Result<f64, ConvertError> {
+/// `Util.readBytesDouble`: a number `Double.parseDouble` takes, with the factor of the first `k`, `m` or `g` in it;
+/// what follows that letter is not looked at. The messages are the `NumberFormatException`'s.
+pub(crate) fn read_bytes_f64(input: &str) -> Result<f64, ConvertError> {
     let lower = input.trim().to_lowercase();
-    let (numeric_part, factor) = split_suffix(&lower);
-    let num: f64 = numeric_part
-        .parse()
-        .map_err(|_| ConvertError(format!("not a byte-size value: {input:?}")))?;
-    Ok(num * factor as f64)
+    let (number, factor) = [('k', 1e3), ('m', 1e6), ('g', 1e9)]
+        .iter()
+        .find_map(|(suffix, factor)| lower.find(*suffix).map(|at| (&lower[..at], *factor)))
+        .unwrap_or((&lower, 1.0));
+    let number = number.trim();
+    // `d` and `f` are the type suffixes Java's parser takes; Rust's `inf` and `nan` are not Java's
+    let digits = number.strip_suffix(['d', 'f']).unwrap_or(number);
+    let java = digits.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.' | b'e'));
+    match digits.parse::<f64>() {
+        Ok(n) if java => Ok(n * factor),
+        _ if number.is_empty() => Err(ConvertError("empty String".into())),
+        _ => Err(ConvertError(format!("For input string: {number:?}"))),
+    }
 }
 
-/// `Util.readBytes`'s suffix search: it looks for the *first* matching character/substring in
-/// scan order `k, kb, m, mb, g, gb`, cutting the numeric part there — note that because `k` is
-/// tested before `kb`, `"1kb"` matches on the `k` at index 1 exactly the same as `"1k"` would,
-/// so the trailing `b` is silently dropped from consideration; this reproduces that quirk rather
-/// than "fixing" it, since upstream's actual behaviour is the oracle for this converter.
-fn split_suffix(lower: &str) -> (&str, i64) {
-    if let Some(idx) = lower.find('k') {
-        return (&lower[..idx], 1_000);
-    }
-    if let Some(idx) = lower.find('m') {
-        return (&lower[..idx], 1_000_000);
-    }
-    if let Some(idx) = lower.find('g') {
-        return (&lower[..idx], 1_000_000_000);
-    }
-    (lower, 1)
-}
-
-/// `Util.readDurationLong` into milliseconds, which JGroups 5.3 applies to every attribute declared as a time: a
-/// decimal number with an optional `ms`, `s`, `m`, `h` or `d` suffix in either case, milliseconds without one. `None` for
-/// anything else.
-pub fn read_duration(input: &str) -> Option<Duration> {
+/// `Util.readDurationLong` in milliseconds: a decimal number with the factor of the first `ms`, `s`, `m`, `h` or `d`
+/// found, in that order. `None` for what is not one.
+pub(crate) fn read_millis(input: &str) -> Option<i64> {
     let lower = input.trim().to_ascii_lowercase();
-    // the first suffix found in this order, as `Util.readDuration` searches
     let suffixes = [("ms", 1.0), ("s", 1e3), ("m", 6e4), ("h", 36e5), ("d", 864e5)];
     let (number, factor) = suffixes
         .iter()
         .find_map(|(suffix, factor)| lower.find(suffix).map(|at| (&lower[..at], *factor)))
         .unwrap_or((&lower, 1.0));
-    let millis = number.parse::<f64>().ok()? * factor;
-    (millis.is_finite() && millis >= 0.0).then(|| Duration::from_millis(millis as u64))
+    // a `BigDecimal`: no spaces, no type suffix
+    let decimal = number.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.' | b'e'));
+    let millis = number.parse::<f64>().ok().filter(|_| decimal)? * factor;
+    millis.is_finite().then_some(millis as i64)
+}
+
+/// `Util.readDurationLong` for the times a protocol takes, which are not negative: a number with an optional `ms`,
+/// `s`, `m`, `h` or `d`, milliseconds without one.
+pub fn read_duration(input: &str) -> Option<Duration> {
+    u64::try_from(read_millis(input)?).ok().map(Duration::from_millis)
 }
 
 /// `Util.parseCommaDelimitedStrings` as used by the comma-delimited-hosts and bind_addr
