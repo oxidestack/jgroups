@@ -24,7 +24,7 @@ use tokio_rustls::rustls::server::WebPkiClientVerifier;
 use tokio_rustls::rustls::{ClientConfig, Error, RootCertStore, ServerConfig, version};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
-use super::socket::{Accepting, Connection, Listener, SocketFactory, SocketOptions, accept_tcp, connect_tcp};
+use super::socket::{Accepting, Connection, Listener, SocketFactory, SocketOptions, accept_tcp, connect_tcp, listen};
 use crate::transport::BoxFuture;
 
 /// The rustls this module is built on: its certificate, key and root store types make a [`TlsConfig`].
@@ -123,7 +123,7 @@ fn current(config: &RwLock<TlsConfig>) -> TlsConfig {
 impl SocketFactory for TlsSockets {
     fn bind(&self, addr: SocketAddr, options: SocketOptions) -> BoxFuture<'_, io::Result<Box<dyn Listener>>> {
         Box::pin(async move {
-            let listener = TcpListener::bind(addr).await?;
+            let listener = listen(addr, options).await?;
             Ok(Box::new(TlsListener { listener, options, config: self.config.clone() }) as Box<dyn Listener>)
         })
     }

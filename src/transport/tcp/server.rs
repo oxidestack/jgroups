@@ -89,9 +89,26 @@ impl TcpServer {
         tcp_nodelay: bool,
     ) -> std::io::Result<(Arc<TcpServer>, mpsc::UnboundedReceiver<Received>)> {
         let options = SocketOptions::new(tcp_nodelay);
+        TcpServer::bind_external(sockets, bind_addr, bind_port, port_range, use_acks, options, None).await
+    }
+
+    /// `external` is the address and port (`0`: the bound one) peers are told, `BaseServer.localAddress`.
+    pub(crate) async fn bind_external(
+        sockets: Arc<dyn SocketFactory>,
+        bind_addr: IpAddr,
+        bind_port: u16,
+        port_range: u16,
+        use_acks: bool,
+        options: SocketOptions,
+        external: Option<(IpAddr, u16)>,
+    ) -> std::io::Result<(Arc<TcpServer>, mpsc::UnboundedReceiver<Received>)> {
         let listener = bind_with_port_range(sockets.as_ref(), bind_addr, bind_port, port_range, options).await?;
         let actual_port = listener.local_addr()?.port();
-        let local_addr = Address::IpAddress { ip: bind_addr, scope_id: 0, port: actual_port };
+        let (ip, port) = match external {
+            Some((ip, port)) => (ip, if port > 0 { port } else { actual_port }),
+            None => (bind_addr, actual_port),
+        };
+        let local_addr = Address::IpAddress { ip, scope_id: 0, port };
         let (up_tx, up_rx) = mpsc::unbounded_channel();
 
         let server = Arc::new(TcpServer {
