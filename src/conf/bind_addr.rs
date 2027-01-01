@@ -2,15 +2,21 @@
 //! (`getAddress(String, StackType)`) and the comma-list-first-that-resolves-wins behaviour of
 //! `conf/PropertyConverters.java:183-200` (the `InetAddress` branch of `Default.convert`).
 //!
-//! In scope: a literal IP address, a resolvable hostname, and the `loopback` keyword (an
-//! `AddressScope.LOOPBACK` lookup upstream, which on every host this crate runs on resolves to the
-//! same address as `Util.getLoopback()`/`InetAddress.getLoopbackAddress()` — `127.0.0.1`).
+//! In scope: a literal IP address, a resolvable hostname, and the `loopback` keyword (`127.0.0.1`, or
+//! `::1` under `java.net.preferIPv6Addresses`).
+//!
+//! As in JGroups, an address is looked up in the family the properties `java.net.preferIPv4Stack` and
+//! `java.net.preferIPv6Addresses` name, and one of the other family is left out. Without either, both are
+//! taken and a host name with both gives its IPv4 address.
 //!
 //! Also in scope (`helm_clustered_convergence`: `jgroups-kubernetes.xml` binds
 //! `match-interface:eth0,site_local,loopback`, and falling through to loopback left every pod
 //! unreachable): the `global`/`site_local`/`link_local`/`non_loopback` `AddressScope` keywords and
 //! `match-interface:<regex>` / `match-address:<regex>` (`Util.getAddressByPatternMatch`), over the
-//! up IPv4 addresses of the host's interfaces (`getifaddrs`; the stack type is IPv4).
+//! addresses of the host's interfaces that are up (`getifaddrs`).
+//!
+//! On a host with several non-loopback addresses the first in `getifaddrs` order is taken. JGroups takes
+//! one in the order of a hash of the addresses, so name the address where it matters.
 //!
 //! Out of scope, and returns a descriptive [`BindAddrError::Unsupported`] rather than silently
 //! doing the wrong thing: `match-host:` (reverse lookup) and `custom:` (`Util.getAddressByCustomCode`,
@@ -18,6 +24,8 @@
 //! rule).
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
+
+use super::Properties;
 
 /// Why a `bind_addr` value gave no address to bind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +66,18 @@ impl StackType {
             StackType::IPv6 => ip.is_ipv6(),
             StackType::Dual => true,
         }
+    }
+}
+
+/// `Util.getIpStackType()` on a host with both kinds of address: `Dual` unless a property names one.
+pub(crate) fn stack_of(properties: &Properties) -> StackType {
+    let set = |name| super::vars::lookup(name, properties).is_some_and(|v| v.eq_ignore_ascii_case("true"));
+    if set("java.net.preferIPv4Stack") {
+        StackType::IPv4
+    } else if set("java.net.preferIPv6Addresses") {
+        StackType::IPv6
+    } else {
+        StackType::Dual
     }
 }
 
@@ -127,44 +147,75 @@ pub fn get_non_loopback_address(stack: StackType) -> Option<IpAddr> {
     get_address_by_scope(AddressScope::NonLoopback, stack)
 }
 
+/// The address `TCP` binds without a `bind_addr` (`Configurator.setDefaultAddressValues`): a non-loopback one, IPv4
+/// unless `stack` is IPv6, and loopback on a host with none. A link-local IPv6 address is passed over: it cannot be
+/// bound without its scope.
+pub(crate) fn default_address(stack: StackType) -> IpAddr {
+    let family = if stack == StackType::IPv6 { StackType::IPv6 } else { StackType::IPv4 };
+    interfaces()
+        .into_iter()
+        .map(|(_, ip)| ip)
+        .filter(|ip| {
+            family.takes(ip) && !ip.is_loopback() && !matches!(ip, IpAddr::V6(v6) if v6.is_unicast_link_local())
+        })
+        // an IPv4 address the host gave itself (169.254/16) only when there is no other
+        .min_by_key(|ip| matches!(ip, IpAddr::V4(v4) if v4.is_link_local()))
+        .unwrap_or_else(|| get_loopback(family))
+}
+
 /// `Util.getByName(String, StackType)`: a literal address or a host name; `None` when it has no address of the family.
+/// `Dual` answers with an IPv4 address of a name that has both (`InetAddress.getByName`).
 pub fn get_by_name(host: &str, stack: StackType) -> Option<IpAddr> {
+    look_up(host, stack).ok().flatten()
+}
+
+/// [`get_by_name`] telling a name that does not resolve (`Err`) from one with no address of the family (`Ok(None)`).
+fn look_up(host: &str, stack: StackType) -> std::io::Result<Option<IpAddr>> {
     if let Ok(ip) = host.parse::<IpAddr>() {
-        return stack.takes(&ip).then_some(ip);
+        let ip = ip.to_canonical();
+        return Ok(stack.takes(&ip).then_some(ip));
     }
-    (host, 0u16).to_socket_addrs().ok()?.map(|sa| sa.ip()).find(|ip| stack.takes(ip))
+    Ok((host, 0u16).to_socket_addrs()?.map(|sa| sa.ip()).filter(|ip| stack.takes(ip)).min_by_key(IpAddr::is_ipv6))
 }
 
 /// Resolves a `bind_addr` attribute value, which upstream allows as a comma-delimited list of
 /// alternatives (`PropertyConverters.java:185-197`): the first entry that resolves wins.
 pub fn resolve_bind_addr(spec: &str) -> Result<IpAddr, BindAddrError> {
+    resolve_in(spec, StackType::Dual)?.ok_or_else(|| BindAddrError::Unresolved(spec.to_string()))
+}
+
+/// [`resolve_bind_addr`] in the family of `stack`. `None`: a lone value with no address of that family, which JGroups
+/// leaves out as if the attribute were not there; a list with none is refused.
+pub(crate) fn resolve_in(spec: &str, stack: StackType) -> Result<Option<IpAddr>, BindAddrError> {
     let candidates = crate::conf::convert::parse_comma_delimited(spec);
     let candidates = if candidates.is_empty() { vec![spec.trim().to_string()] } else { candidates };
 
     let mut last_err: Option<BindAddrError> = None;
     for candidate in &candidates {
-        match resolve_one(candidate) {
-            Ok(addr) => return Ok(addr),
+        match resolve_one(candidate, stack) {
+            Ok(Some(addr)) => return Ok(Some(addr)),
+            Ok(None) if candidates.len() == 1 => return Ok(None),
+            Ok(None) => {}
             Err(e) => last_err = Some(e),
         }
     }
     Err(last_err.unwrap_or_else(|| BindAddrError::Unresolved(spec.to_string())))
 }
 
-fn resolve_one(value: &str) -> Result<IpAddr, BindAddrError> {
+fn resolve_one(value: &str, stack: StackType) -> Result<Option<IpAddr>, BindAddrError> {
     // `AddressScope.valueOf` is tried first, before pattern, custom and host name
     let unresolved = || BindAddrError::Unresolved(value.to_string());
     match AddressScope::from_keyword(value) {
-        Some(AddressScope::Loopback) => return Ok(get_loopback(StackType::IPv4)),
-        Some(scope) => return get_address_by_scope(scope, StackType::IPv4).ok_or_else(unresolved),
+        Some(AddressScope::Loopback) => return Ok(Some(get_loopback(stack))),
+        Some(scope) => return get_address_by_scope(scope, stack).map(Some).ok_or_else(unresolved),
         None => {}
     }
     let lower = value.to_ascii_lowercase();
     if let Some(pattern) = value_after(value, "match-interface:") {
-        return match_by(pattern, value, |name, _| name.to_string());
+        return match_by(pattern, value, stack, |name, _| name.to_string()).map(Some);
     }
     if let Some(pattern) = value_after(value, "match-address:") {
-        return match_by(pattern, value, |_, ip| ip.to_string());
+        return match_by(pattern, value, stack, |_, ip| ip.to_string()).map(Some);
     }
     if lower.starts_with("match") {
         return Err(BindAddrError::Unsupported(format!("{value} (match-host)")));
@@ -173,7 +224,7 @@ fn resolve_one(value: &str) -> Result<IpAddr, BindAddrError> {
         return Err(BindAddrError::Unsupported(format!("{value} (custom: reflection-loaded code)")));
     }
 
-    get_by_name(value, StackType::Dual).ok_or_else(|| BindAddrError::Unresolved(value.to_string()))
+    look_up(value, stack).map_err(|_| unresolved())
 }
 
 fn value_after<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
@@ -186,11 +237,16 @@ fn value_after<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
 
 /// `Util.getAddressByPatternMatch`: the first address of the first interface whose name (or address string)
 /// matches the whole regular expression.
-fn match_by(pattern: &str, value: &str, subject: impl Fn(&str, &IpAddr) -> String) -> Result<IpAddr, BindAddrError> {
+fn match_by(
+    pattern: &str,
+    value: &str,
+    stack: StackType,
+    subject: impl Fn(&str, &IpAddr) -> String,
+) -> Result<IpAddr, BindAddrError> {
     let re = regex::Regex::new(&format!("^(?:{})$", pattern.trim())).map_err(|e| BindAddrError::Unsupported(format!("{value} ({e})")))?;
     interfaces()
         .into_iter()
-        .find(|(name, ip)| ip.is_ipv4() && re.is_match(&subject(name, ip)))
+        .find(|(name, ip)| ip.is_ipv6() == (stack == StackType::IPv6) && re.is_match(&subject(name, ip)))
         .map(|(_, ip)| ip)
         .ok_or_else(|| BindAddrError::Unresolved(value.to_string()))
 }

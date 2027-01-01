@@ -52,6 +52,13 @@ A stack configuration is read as JGroups reads it, so some that started before a
 - `jgroups.bind_addr`, `jgroups.bind_port`, `jgroups.external_addr` and `jgroups.external_port` in the environment
   now override the transport's attributes, as in JGroups.
 - `FdSock2Config` has two new fields, `external_addr` and `external_port`; build it with `..Default::default()`.
+- `TCP` without `bind_addr` listens on a non-loopback address of the host, as JGroups does, where it listened on
+  `127.0.0.1`. The transport's port, and `FD_SOCK2`'s, are now reachable from the network: check your firewall, or
+  set `bind_addr="127.0.0.1"` to keep a node local. A host with several such addresses should name one. `TcpConfig`
+  read from a configuration has the same default.
+- `java.net.preferIPv4Stack=true` and `java.net.preferIPv6Addresses=true`, given as properties of the stack or in the
+  environment, now decide the address family as in JGroups: a `bind_addr` of `TCP` or `FD_SOCK2` of the other family
+  is ignored. Without them a host name with both kinds of address gives its IPv4 address.
 
 Code that uses the wire module or the discovery types changes with it:
 

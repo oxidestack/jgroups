@@ -129,6 +129,7 @@ lib::conf::xml::tests::of_a_duplicate_attribute_the_last_wins	own	-	-
 lib::conf::xml::tests::empty_protocol_has_no_attrs	own	-	-
 lib::conf::xml::tests::parses_minimal_tcp_tcpping_stack	own	-	-
 lib::conf::xml::tests::rejects_non_config_root	own	-	-
+lib::protocols::discovery::dns_ping::tests::addresses_of_the_other_family_are_not_asked	own	-	-
 lib::protocols::discovery::dns_ping::tests::config_defaults_when_attributes_absent	own	-	-
 lib::protocols::discovery::dns_ping::tests::config_parses_from_xml_including_the_kubernetes_stack_shape	own	-	-
 lib::protocols::discovery::dns_ping::tests::dns_response_naming_an_unreachable_peer_finds_no_responses	adapted	DNS_PINGTest#test_not_matching_dns_response	against the resolver seam
@@ -349,6 +350,10 @@ lib::transport::tcp::server::tests::binds_an_ephemeral_port_and_reports_local_ad
 lib::transport::tcp::server::tests::compare_by_numeric_address_then_port	own	-	-
 lib::transport::tcp::server::tests::port_range_retries_next_port_when_first_is_taken	own	-	-
 lib::transport::tcp::tests::a_configuration_that_asks_for_tls_in_the_xml_is_refused	own	-	-
+lib::transport::tcp::tests::a_host_name_with_both_kinds_of_address_is_taken_as_ipv4	own	-	-
+lib::transport::tcp::tests::an_ipv4_bind_addr_has_no_effect_under_prefer_ipv6_addresses	own	-	-
+lib::transport::tcp::tests::an_ipv6_bind_addr_has_no_effect_under_prefer_ipv4_stack	own	-	-
+lib::transport::tcp::tests::tcp_without_bind_addr_takes_a_non_loopback_address	own	-	-
 lib::transport::tcp::tls::pinned::tests::a_trusted_certificate_behind_another_is_no_help	own	-	-
 lib::transport::tcp::tls::pinned::tests::both_ends_of_the_validity_are_inside_it	own	-	-
 lib::transport::tcp::tests::an_unknown_member_is_asked_for_once_in_two_seconds	own	-	-

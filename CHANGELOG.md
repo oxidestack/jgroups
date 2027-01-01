@@ -16,6 +16,23 @@ This branch opens the `0.2.x` line, the port of JGroups 5.3.16.Final, in progres
 and the code speaks 5.3.16.Final's wire format. `0.1.x` stays the port of 5.2.28.Final, released from the `main`
 branch until `0.2.0` is ready ([README](README.md#version-lines)).
 
+### Action required
+
+- `TCP` without `bind_addr` listens on a non-loopback address of the host, as JGroups does, where it listened on
+  `127.0.0.1`: the transport's port, and `FD_SOCK2`'s, are now reachable from the network. Set
+  `bind_addr="127.0.0.1"` to keep a node local
+  ([upgrade guide](docs/guide/upgrading.md#upgrading-to-020)).
+
+### Bug fixes
+
+- Under `java.net.preferIPv4Stack` an IPv6 `bind_addr` of `TCP` or `FD_SOCK2` is ignored, and under
+  `java.net.preferIPv6Addresses` an IPv4 one; a `FD_SOCK2` `bind_addr` of the other family than the transport's is
+  ignored too, as in JGroups.
+- A host name with both kinds of address in `bind_addr` gives its IPv4 address, and `DNS_PING` asks the addresses of
+  the transport's family alone.
+- The discovery of `MERGE3` is no longer sent as an initial one, so `max_rank_to_reply` does not silence members it
+  asks.
+
 ## [0.1.0] - 2026-11-19
 
 The first release, published to crates.io from the commit tagged `v0.1.0`. It has no earlier version to upgrade from.
