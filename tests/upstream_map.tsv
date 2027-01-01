@@ -201,7 +201,6 @@ lib::protocols::discovery::dns_ping::tests::request_and_response_round_trip_over
 lib::protocols::discovery::dns_ping::tests::the_family_is_the_bound_one_and_not_the_external_address	own	-	-
 lib::protocols::discovery::dns_ping::tests::validate_fails_when_dns_query_is_empty	ported	DNS_PINGTest#test_failing_on_no_dns_query	-
 lib::protocols::discovery::dns_ping::tests::validate_passes_for_an_unresolved_variable_left_literal	own	-	-
-lib::protocols::discovery::dns_ping::tests::validate_rejects_srv_record_type	own	-	-
 lib::protocols::discovery::file_ping::tests::a_member_is_a_server_once_it_has_a_view	own	-	-
 lib::protocols::discovery::ping_data::tests::coord_implies_server	own	-	-
 lib::protocols::discovery::ping_data::tests::cross_checked_against_real_jgroups_vectors	own	-	-
@@ -1465,3 +1464,9 @@ channel_test::send_message_needs_an_open_and_connected_channel	own	-	-
 lib::protocols::gms::protocol::tests::a_coordinator_ignores_a_late_join_response	own	-	-
 channel_reconnect_test::a_protocol_that_extends_a_ported_one_is_the_same_after_a_reconnect	own	-	-
 channel_reconnect_test::file_ping_is_the_same_after_a_reconnect_and_writes_the_new_address	own	-	-
+dns_ping_srv_test::srv_entries_resolve_to_their_targets_and_ports	adapted	AddressedDNSResolverTest#test_parsing_srv_entries	a name server of the test's instead of MockDirContext; targets are names, since upstream's IP literals are asked of the server too
+dns_ping_member_test::a_member_is_found_by_the_port_of_its_srv_record	own	-	-
+lib::protocols::discovery::dns_ping::tests::an_srv_record_is_asked_on_its_own_port_unless_transport_ports_are_probed	own	-	-
+lib::protocols::discovery::resolver::server::tests::the_hosts_name_servers_are_those_of_resolv_conf	own	-	-
+lib::protocols::discovery::resolver::server::tests::a_dns_address_without_a_port_is_asked_on_53	own	-	-
+dns_ping_srv_test::a_long_answer_comes_over_tcp_and_is_bounded	own	-	-

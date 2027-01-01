@@ -32,7 +32,7 @@ pub mod tcpping;
 pub use dns_ping::{DnsPing, DnsPingConfig};
 pub use ping_data::{marshal, unmarshal, PingData};
 pub use protocol::TcpPing;
-pub use resolver::{DnsRecordType, DnsResolver, FixtureDnsResolver, SystemDnsResolver};
+pub use resolver::{DnsRecordType, DnsResolver, FixtureDnsResolver, ServerDnsResolver, SystemDnsResolver, MAX_ANSWERS, MAX_HOSTS};
 pub use responses::Responses;
 
 use crate::util::name_cache;

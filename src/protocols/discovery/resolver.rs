@@ -1,29 +1,31 @@
-//! DNS resolution for `dns.DNS_PING`. Port of the A-record path of
-//! `upstream/src/org/jgroups/protocols/dns/DefaultDNSResolver.java` (`resolveAEntries`,
-//! `InetAddress.getAllByName`) behind a pluggable [`DnsResolver`] trait so tests can supply a
-//! fixture instead of live DNS — the same role upstream's own test doubles play
-//! (`tests/.../dns/MockDNSResolverBuilder.java`, `AddressedDNSResolver.java`).
+//! DNS resolution for `dns.DNS_PING`: `DefaultDNSResolver` and `AddressedDNSResolver`
+//! (`upstream/src/org/jgroups/protocols/dns/`) behind the [`DnsResolver`] trait, so tests and applications can put in
+//! their own.
 //!
-//! **SRV records are out of scope.** `DNSResolver.DNSRecordType` upstream has `A` and `SRV`; only
-//! `A` is ported. Nothing in MockServer's two shipped stacks or `jgroups-kubernetes.xml` uses SRV
-//! (`dns.DNS_PING` with record type `A`), and `DNS_PING.findMembers`'s
-//! SRV-only branch (`probe_transport_ports`/keeping the resolved port) only matters for SRV.
+//! A records come from the system resolver ([`SystemDnsResolver`]). SRV records and a `dns_address` take a resolver
+//! that speaks DNS itself: [`ServerDnsResolver`].
+//!
+//! What a name server answers is untrusted: no more than [`MAX_ANSWERS`] records of an answer are read, and no more
+//! than [`MAX_HOSTS`] addresses come out of one query.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 
-/// `DNSResolver.DNSRecordType`. Only `A` is actually resolved (see the module doc comment); `Srv`
-/// exists so `DnsPingConfig` can parse and reject `dns_record_type="SRV"` with a clear error
-/// rather than silently mis-treating it as `A`.
+/// How many records of one answer are read.
+pub const MAX_ANSWERS: usize = 256;
+
+/// How many addresses one query gives, its SRV targets' among them.
+pub const MAX_HOSTS: usize = 1024;
+
+/// `DNSResolver.DNSRecordType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DnsRecordType {
     /// An A record: an IPv4 or IPv6 address.
     A,
-    /// An SRV record; parsed so it can be rejected.
+    /// An SRV record: a host and a port.
     Srv,
 }
 
-/// `org.jgroups.protocols.dns.DNSResolver` (the interface, not a concrete implementation):
-/// `resolveIps(String, DNSRecordType)`, A-record path only.
+/// `org.jgroups.protocols.dns.DNSResolver`: `resolveIps(String, DNSRecordType)`. Called on a thread that may block.
 pub trait DnsResolver: Send + Sync {
     /// Resolves one query. Returns the empty vec on any resolution failure — matches
     /// `DefaultDNSResolver.resolveAEntries`'s own `catch (UnknownHostException)` (logged and
@@ -31,14 +33,16 @@ pub trait DnsResolver: Send + Sync {
     /// criterion that an unresolved `${JGROUPS_DNS_QUERY}` (a literal, non-hostname string once
     /// substitution leaves it unresolved) fails to resolve *silently*, not as an error.
     fn resolve(&self, query: &str, record_type: DnsRecordType) -> Vec<IpAddr>;
+
+    /// [`resolve`](Self::resolve) with the port of each address, 0 where the record has none. A resolver of SRV records
+    /// overrides it.
+    fn resolve_with_ports(&self, query: &str, record_type: DnsRecordType) -> Vec<SocketAddr> {
+        self.resolve(query, record_type).into_iter().map(|ip| SocketAddr::new(ip, 0)).collect()
+    }
 }
 
-/// `DefaultDNSResolver.resolveAEntries`: `InetAddress.getAllByName(dnsQuery)` via the OS resolver.
-/// The port upstream's overload accepts (`resolveAEntries(dnsQuery, srcPort)`) is always `"0"` on
-/// this path (`resolveAEntries(String)` delegates with `"0"`) and is discarded here too, for the
-/// same reason `DnsPingConfig::resolve_targets` discards it: `DNS_PING.findMembers`'s `A`-type
-/// branch never reads `ip.getPort()`, only `ip.getIpAddress()` (`DNS_PING.java`, the loop building
-/// `cluster_members`).
+/// `DefaultDNSResolver.resolveAEntries`: `InetAddress.getAllByName(dnsQuery)`, the system resolver, which has no SRV
+/// records.
 pub struct SystemDnsResolver;
 
 impl DnsResolver for SystemDnsResolver {
@@ -46,10 +50,17 @@ impl DnsResolver for SystemDnsResolver {
         if record_type != DnsRecordType::A {
             return Vec::new();
         }
-        use std::net::ToSocketAddrs;
-        (query, 0u16).to_socket_addrs().map(|it| it.map(|sa| sa.ip()).collect()).unwrap_or_default()
+        system_addresses(query)
     }
 }
+
+fn system_addresses(host: &str) -> Vec<IpAddr> {
+    use std::net::ToSocketAddrs;
+    (host, 0u16).to_socket_addrs().map(|it| it.take(MAX_ANSWERS).map(|sa| sa.ip()).collect()).unwrap_or_default()
+}
+
+mod server;
+pub use server::ServerDnsResolver;
 
 /// A fixture resolver for tests: a fixed `(query, record_type) -> addresses` map, matching the role
 /// of upstream's `MockDNSResolverBuilder`/`AddressedDNSResolver` test doubles. Preserves insertion
@@ -58,7 +69,7 @@ impl DnsResolver for SystemDnsResolver {
 /// comment).
 #[derive(Default)]
 pub struct FixtureDnsResolver {
-    entries: std::collections::HashMap<(String, DnsRecordTypeKey), Vec<IpAddr>>,
+    entries: std::collections::HashMap<(String, DnsRecordTypeKey), Vec<SocketAddr>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -83,13 +94,23 @@ impl FixtureDnsResolver {
 
     /// `MockDNSResolverBuilder.add(dnsRecord, recordType, address)`.
     pub fn add(mut self, query: &str, record_type: DnsRecordType, addr: IpAddr) -> FixtureDnsResolver {
-        self.entries.entry((query.to_string(), record_type.into())).or_default().push(addr);
+        self.entries.entry((query.to_string(), record_type.into())).or_default().push(SocketAddr::new(addr, 0));
+        self
+    }
+
+    /// An SRV record with its target's address already looked up.
+    pub fn add_srv(mut self, query: &str, addr: SocketAddr) -> FixtureDnsResolver {
+        self.entries.entry((query.to_string(), DnsRecordTypeKey::Srv)).or_default().push(addr);
         self
     }
 }
 
 impl DnsResolver for FixtureDnsResolver {
     fn resolve(&self, query: &str, record_type: DnsRecordType) -> Vec<IpAddr> {
+        self.resolve_with_ports(query, record_type).into_iter().map(|a| a.ip()).collect()
+    }
+
+    fn resolve_with_ports(&self, query: &str, record_type: DnsRecordType) -> Vec<SocketAddr> {
         self.entries.get(&(query.to_string(), record_type.into())).cloned().unwrap_or_default()
     }
 }
@@ -136,7 +157,7 @@ mod tests {
 
     #[test]
     fn system_resolver_returns_empty_for_srv_record_type() {
-        // SRV is out of scope (module doc comment); the system resolver never attempts it.
+        // `getaddrinfo` has no SRV records
         let addrs = SystemDnsResolver.resolve("localhost", DnsRecordType::Srv);
         assert!(addrs.is_empty());
     }

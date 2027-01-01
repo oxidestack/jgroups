@@ -13,8 +13,8 @@
 //! reuse unchanged — only the protocol id differs, see that module's doc comment) exactly like
 //! `protocol.rs`'s `TcpPing` does.
 //!
-//! **In scope:** `dns_query` (comma-delimited, `DNS_PING.getMembers`), `dns_record_type="A"` only
-//! (SRV is out of scope — see `resolver.rs`'s doc comment), `num_discovery_runs`
+//! **In scope:** `dns_query` (comma-delimited, `DNS_PING.getMembers`), `dns_record_type` `A` and `SRV`, `dns_address`
+//! and `probe_transport_ports`, `num_discovery_runs`
 //! (`find_members` splits its timeout into that many runs and re-resolves and re-sends the
 //! discovery requests in each, so peers that were not listening yet are found; `TcpPing` still runs
 //! one round), the A-record target-window expansion
@@ -28,12 +28,10 @@
 //! into the field by code passes and then fails to resolve as a host name, silently, as
 //! `DefaultDNSResolver.resolveAEntries` swallows `UnknownHostException`.
 //!
-//! **Out of scope:** `dns_context_factory`/`dns_address`
-//! (`javax.naming`-specific, JVM-only plumbing this crate excludes — this crate's
-//! [`DnsResolver`] trait stands in for the whole `DNSResolver`
-//! interface/`DirContext` layer), `probe_transport_ports` (SRV-only), and `fetchFromDns`'s
-//! `@ManagedOperation` (JMX, which this crate excludes).
+//! **Out of scope:** `dns_context_factory` (the JNDI class that does the queries; [`DnsResolver`] stands in for
+//! `DNSResolver` and its `DirContext`) and `fetchFromDns`'s `@ManagedOperation` (JMX).
 
+use std::collections::HashSet;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -50,7 +48,7 @@ use crate::wire::header::HeaderValue;
 use crate::wire::ids::PROT_ID_DNS_PING;
 use crate::wire::message::{Message, Payload};
 
-use super::resolver::{DnsRecordType, DnsResolver, SystemDnsResolver};
+use super::resolver::{DnsRecordType, DnsResolver, ServerDnsResolver, SystemDnsResolver};
 use crate::protocols::MemberAddress;
 use super::{handle_ping, remember_members, send_discovery_requests, wanted, Answers, Discovery, DiscoveryEvent, PingData, Responses};
 
@@ -65,10 +63,12 @@ pub struct DnsPingConfig {
     /// missing/empty fails [`validate`](DnsPingConfig::validate), matching
     /// `validateProperties()`.
     pub dns_query: String,
-    /// `dns_record_type`, default `"A"` (`DEFAULT_DNS_RECORD_TYPE`). Only `A` is ported; parsing
-    /// any other value is a config error (SRV is out of scope, see the module doc comment) rather
-    /// than a silently-wrong resolution.
+    /// `dns_record_type`, `A` (the default) or `SRV`.
     pub record_type: DnsRecordType,
+    /// `dns_address`: the name server to ask, `host` or `host:port`; empty for the system's.
+    pub dns_address: String,
+    /// `probe_transport_ports`: an SRV record's host is asked on the transport's ports as well as on the record's.
+    pub probe_transport_ports: bool,
     /// `num_discovery_runs`, default 1 (`Discovery.java`'s own default) — parsed for fidelity with
     /// `jgroups-kubernetes.xml` (`num_discovery_runs="3"`); not otherwise consulted, see the module
     /// doc comment.
@@ -85,6 +85,8 @@ impl Default for DnsPingConfig {
         DnsPingConfig {
             dns_query: String::new(),
             record_type: DnsRecordType::A,
+            dns_address: String::new(),
+            probe_transport_ports: false,
             num_discovery_runs: 1,
             return_entire_cache: false,
             max_rank_to_reply: 0,
@@ -116,6 +118,12 @@ impl DnsPingConfig {
                 other => return Err(DnsPingConfigError(format!("invalid dns_record_type: {other:?}"))),
             };
         }
+        if let Some(v) = cfg.get("dns_address") {
+            out.dns_address = v.to_string();
+        }
+        if let Some(v) = cfg.get("probe_transport_ports") {
+            out.probe_transport_ports = crate::conf::convert::parse_bool(v);
+        }
         if let Some(v) = cfg.get("num_discovery_runs") {
             out.num_discovery_runs = v.parse().map_err(|_| DnsPingConfigError(format!("invalid num_discovery_runs: {v:?}")))?;
         }
@@ -130,60 +138,80 @@ impl DnsPingConfig {
 
     /// `DNS_PING.validateProperties()`, called from `init()`: only a missing or empty `dns_query` fails, whatever the
     /// string says.
-    /// Also rejects `record_type == Srv` (out of scope, module doc comment) rather than silently resolving nothing forever; upstream has no equivalent check here (its
-    /// `DNSRecordType.valueOf` failure surfaces later, inside `findMembers`/`fetchFromDns`) but
-    /// failing fast at the same point as the empty-query check is more useful than a discovery loop
-    /// that can never succeed.
     pub fn validate(&self) -> Result<(), DnsPingConfigError> {
         if self.dns_query.trim().is_empty() {
             return Err(DnsPingConfigError("dns_query can not be null or empty".into()));
         }
-        if self.record_type == DnsRecordType::Srv {
-            return Err(DnsPingConfigError("dns_record_type \"SRV\" is not supported yet (A records only)".into()));
-        }
         Ok(())
     }
 
+    /// Whether only a resolver that speaks DNS can serve this configuration.
+    fn needs_name_server(&self) -> bool {
+        self.record_type == DnsRecordType::Srv || !self.dns_address.is_empty()
+    }
+
     /// `DNS_PING.findMembers`'s target-construction loop (`DNS_PING.java`, the body after
-    /// `getMembers`): for every IP every comma-separated query resolves to, add one candidate per
-    /// port in `transport_port..=transport_port+port_range` (`transport_port`/`port_range` are the
-    /// *transport's* configured values — see the module doc comment). Deduplicates and preserves
+    /// `getMembers`): an SRV record's address is a candidate on its own port, alone unless `probe_transport_ports`;
+    /// every other one gets a candidate per port in `transport_port..=transport_port+port_range`
+    /// (`transport_port`/`port_range` are the *transport's* configured values — see the module doc comment). No more
+    /// than [`MAX_TARGETS`] come out. Deduplicates and preserves
     /// first-seen order, matching upstream's `Set<PhysicalAddress> cluster_members = new
     /// LinkedHashSet<>()`. Self-exclusion (`cluster_members.remove(physical_addr)`) is not done
     /// here — it already happens in the shared `send_discovery_requests`'s `dest == local_physical`
     /// check, exactly as `TcpPingConfig::resolve_initial_hosts` also relies on it.
     pub fn resolve_targets<R: DnsResolver + ?Sized>(&self, resolver: &R, transport_port: u16, port_range: u16) -> Vec<SocketAddr> {
         let mut out: Vec<SocketAddr> = Vec::new();
-        for ip in get_members(&self.dns_query, resolver, self.record_type) {
-            for i in 0..=port_range {
-                let addr = SocketAddr::new(ip, transport_port.saturating_add(i));
-                if !out.contains(&addr) {
-                    out.push(addr);
+        let mut seen = HashSet::new();
+        let mut add = |addr: SocketAddr| {
+            if out.len() < MAX_TARGETS && seen.insert(addr) {
+                out.push(addr);
+            }
+        };
+        for found in queries(&self.dns_query).flat_map(|q| resolver.resolve_with_ports(q, self.record_type)) {
+            if self.record_type == DnsRecordType::Srv && found.port() > 0 {
+                add(found);
+                if !self.probe_transport_ports {
+                    continue;
                 }
+            }
+            for i in 0..=port_range {
+                add(SocketAddr::new(found.ip(), transport_port.saturating_add(i)));
             }
         }
         out
     }
 }
 
+/// How many addresses one discovery is sent to.
+pub const MAX_TARGETS: usize = 4096;
+
+fn queries(dns_query: &str) -> impl Iterator<Item = &str> {
+    dns_query.split(',').map(str::trim).filter(|q| !q.is_empty())
+}
+
 /// `DNS_PING.getMembers(String, DNSResolver.DNSRecordType)`: resolves every comma-separated query
 /// in `dns_query`, concatenating the results in order (a plain `List`, upstream: duplicates across
 /// different queries are kept, unlike `resolve_targets`'s post-expansion dedup).
 pub fn get_members<R: DnsResolver + ?Sized>(dns_query: &str, resolver: &R, record_type: DnsRecordType) -> Vec<IpAddr> {
-    let mut out = Vec::new();
-    for query in dns_query.split(',') {
-        let query = query.trim();
-        if query.is_empty() {
-            continue;
-        }
-        out.extend(resolver.resolve(query, record_type));
+    queries(dns_query).flat_map(|query| resolver.resolve(query, record_type)).collect()
+}
+
+fn default_resolver(config: &DnsPingConfig) -> Box<dyn DnsResolver> {
+    if config.needs_name_server() {
+        return Box::new(ServerDnsResolver::new(Some(&config.dns_address)));
     }
-    out
+    Box::new(SystemDnsResolver)
 }
 
 // ==================================================================================
 // DnsPing: the Protocol + Discovery face (mirrors protocol.rs's TcpPing)
 // ==================================================================================
+
+/// [`DnsPingConfig::resolve_targets`] on a thread that may block, as resolving does.
+async fn resolve(config: Arc<DnsPingConfig>, resolver: Arc<dyn DnsResolver>, bind_port: u16, port_range: u16) -> Vec<SocketAddr> {
+    let resolved = tokio::task::spawn_blocking(move || config.resolve_targets(resolver.as_ref(), bind_port, port_range)).await;
+    resolved.unwrap_or_default()
+}
 
 /// Keeps the targets of the family of `bound`, the address the transport listens on.
 fn retain_family(targets: &mut Vec<SocketAddr>, bound: Option<IpAddr>) {
@@ -192,13 +220,13 @@ fn retain_family(targets: &mut Vec<SocketAddr>, bound: Option<IpAddr>) {
     }
 }
 
-/// `dns.DNS_PING` (`protocols/dns/DNS_PING.java`): discovery that finds the members' addresses by resolving DNS A records.
+/// `dns.DNS_PING` (`protocols/dns/DNS_PING.java`): discovery that finds the members' addresses by resolving DNS records.
 pub struct DnsPing {
     tcp: Arc<dyn Transport>,
     /// `TP.getBindPort()` and `getPortRange()` as configured: a record without a port is asked on these.
     bind_port: u16,
     port_range: u16,
-    config: DnsPingConfig,
+    config: Arc<DnsPingConfig>,
     resolver: Arc<dyn DnsResolver>,
     local: MemberAddress,
     cluster_name: Mutex<Option<String>>,
@@ -214,9 +242,10 @@ pub struct DnsPing {
 
 impl DnsPing {
     /// Builds the protocol over `tcp`, which is configured with `bind_port` and `port_range`, resolving names with the
-    /// system resolver.
+    /// system resolver, or with [`ServerDnsResolver`] for SRV records and a `dns_address`.
     pub fn new(tcp: Arc<dyn Transport>, bind_port: u16, port_range: u16, config: DnsPingConfig, local_logical: Address, is_coord: Arc<AtomicBool>) -> DnsPing {
-        DnsPing::with_resolver(tcp, bind_port, port_range, config, local_logical, is_coord, Box::new(SystemDnsResolver))
+        let resolver = default_resolver(&config);
+        DnsPing::with_resolver(tcp, bind_port, port_range, config, local_logical, is_coord, resolver)
     }
 
     /// Test-only (and, in principle, a future `DNS_PING.setDNSResolver` equivalent) constructor:
@@ -226,7 +255,7 @@ impl DnsPing {
         tcp: Arc<dyn Transport>, bind_port: u16, port_range: u16, config: DnsPingConfig, local_logical: Address, is_coord: Arc<AtomicBool>,
         resolver: Box<dyn DnsResolver>,
     ) -> DnsPing {
-        DnsPing { local: MemberAddress::new(local_logical, tcp.local_address().clone()), tcp, bind_port, port_range, config, resolver: resolver.into(), cluster_name: Mutex::new(None), is_coord, response_txs: Mutex::new(Vec::new()), members: Default::default() }
+        DnsPing { local: MemberAddress::new(local_logical, tcp.local_address().clone()), tcp, bind_port, port_range, config: Arc::new(config), resolver: resolver.into(), cluster_name: Mutex::new(None), is_coord, response_txs: Mutex::new(Vec::new()), members: Default::default() }
     }
 
     /// Sets the cluster name its discovery requests carry and incoming ones are filtered on.
@@ -236,8 +265,8 @@ impl DnsPing {
 
     /// What the query resolves to in the family the transport is bound to: a JGroups `TCP` cannot connect to the other,
     /// and under `java.net.preferIPv4Stack` does not resolve it.
-    fn targets(&self) -> Vec<SocketAddr> {
-        let mut targets = self.config.resolve_targets(self.resolver.as_ref(), self.bind_port, self.port_range);
+    async fn targets(&self) -> Vec<SocketAddr> {
+        let mut targets = resolve(self.config.clone(), self.resolver.clone(), self.bind_port, self.port_range).await;
         retain_family(&mut targets, self.tcp.bind_ip());
         targets
     }
@@ -263,7 +292,7 @@ impl DnsPing {
         // the query resolves to nothing, keep resolving for one more `timeout` before the runs start.
         let settle_until = tokio::time::Instant::now() + timeout;
         while tokio::time::Instant::now() < settle_until
-            && self.targets().is_empty()
+            && self.targets().await.is_empty()
         {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
@@ -274,7 +303,7 @@ impl DnsPing {
         let start = tokio::time::Instant::now();
         let deadline = start + timeout;
         'runs: for run in 0..runs {
-            let targets = self.targets();
+            let targets = self.targets().await;
             send_discovery_requests(&*self.tcp, &targets, &self.local.logical(), &local_physical, cluster_name, break_on_coord_rsp, None, PROT_ID_DNS_PING).await;
             let run_end = if run + 1 == runs { deadline } else { start + timeout * (run + 1) / runs };
             while let Ok(Some((pd, overwrite))) = tokio::time::timeout_at(run_end, rx.recv()).await {
@@ -292,7 +321,7 @@ impl DnsPing {
     fn address_finder(&self, cluster_name: &str) -> AddressFinder {
         // weak: the transport keeps the finder
         let (tcp, local, physical) = (Arc::downgrade(&self.tcp), self.local.logical(), self.local.physical());
-        let (cluster, config, resolver): (Arc<str>, _, _) = (cluster_name.into(), Arc::new(self.config.clone()), self.resolver.clone());
+        let (cluster, config, resolver): (Arc<str>, _, _) = (cluster_name.into(), self.config.clone(), self.resolver.clone());
         let (bind_port, port_range) = (self.bind_port, self.port_range);
         Arc::new(move |mut members| {
             let (tcp, local, cluster, config, resolver) = (tcp.clone(), local.clone(), cluster.clone(), config.clone(), resolver.clone()); let physical = physical.clone();
@@ -301,9 +330,8 @@ impl DnsPing {
                 if members.is_empty() {
                     return;
                 }
-                // the system resolver blocks
-                let resolved = tokio::task::spawn_blocking(move || config.resolve_targets(resolver.as_ref(), bind_port, port_range)).await;
-                let (Ok(mut targets), Some(tcp)) = (resolved, tcp.upgrade()) else { return };
+                let mut targets = resolve(config, resolver, bind_port, port_range).await;
+                let Some(tcp) = tcp.upgrade() else { return };
                 retain_family(&mut targets, tcp.bind_ip());
                 let wanted = wanted(&members);
                 send_discovery_requests(&*tcp, &targets, &local, &physical, &cluster, false, wanted, PROT_ID_DNS_PING).await;
@@ -396,6 +424,19 @@ mod tests {
     // ---------------------------- pure DnsPingConfig tests ----------------------------
     // Ports of dns.DNS_PINGTest's non-networking methods.
 
+    /// `DNS_PING.findMembers` with SRV records: the record's port, the transport's ports only if asked for, and a
+    /// bound on the targets.
+    #[test]
+    fn an_srv_record_is_asked_on_its_own_port_unless_transport_ports_are_probed() {
+        let resolver = FixtureDnsResolver::new().add_srv("q", "10.0.0.1:8888".parse().unwrap()).add_srv("q", "10.0.0.2:0".parse().unwrap());
+        let mut cfg = DnsPingConfig { dns_query: "q".into(), record_type: DnsRecordType::Srv, ..DnsPingConfig::default() };
+        let targets = |cfg: &DnsPingConfig| cfg.resolve_targets(&resolver, 7800, 1).iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(targets(&cfg), ["10.0.0.1:8888", "10.0.0.2:7800", "10.0.0.2:7801"]);
+        cfg.probe_transport_ports = true;
+        assert_eq!(targets(&cfg), ["10.0.0.1:8888", "10.0.0.1:7800", "10.0.0.1:7801", "10.0.0.2:7800", "10.0.0.2:7801"]);
+        assert_eq!(cfg.resolve_targets(&resolver, 1000, u16::MAX - 1000).len(), MAX_TARGETS);
+    }
+
     /// Port of `DNS_PINGTest#test_failing_on_no_dns_query`.
     #[test]
     fn validate_fails_when_dns_query_is_empty() {
@@ -410,12 +451,6 @@ mod tests {
         // resolve later. From a configuration file it never gets here (`conf::attributes`).
         let cfg = DnsPingConfig { dns_query: "${JGROUPS_DNS_QUERY}".to_string(), ..Default::default() };
         assert!(cfg.validate().is_ok());
-    }
-
-    #[test]
-    fn validate_rejects_srv_record_type() {
-        let cfg = DnsPingConfig { dns_query: "test".to_string(), record_type: DnsRecordType::Srv, ..Default::default() };
-        assert!(cfg.validate().is_err());
     }
 
     #[test]
