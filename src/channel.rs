@@ -332,8 +332,12 @@ impl JChannel {
         self.shared.tcp.local_address()
     }
 
-    /// `JChannel.setName`: the logical name is also the `NameCache` entry of the local address.
+    /// `JChannel.setName`: the logical name is also the `NameCache` entry of the local address. A connected channel
+    /// keeps the name it has, as in JGroups 5.3.
     pub async fn set_name(&self, name: &str) {
+        if self.is_connected() {
+            return;
+        }
         *self.name.lock().await = Some(name.to_string());
         crate::util::name_cache::add(self.local_address(), name);
     }

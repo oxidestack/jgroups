@@ -266,7 +266,15 @@ impl RunningStack {
                 }
                 // one frame can carry several messages (JGroups' bundler sends `LIST` frames)
                 frame = incoming.frames.recv() => match frame {
-                    Some((sender, bytes)) => (0, self.transport.decode_received_all(sender, &bytes)),
+                    Some((sender, bytes)) => {
+                        let mut messages = self.transport.decode_received_all(sender, &bytes);
+                        for (to, mut answer) in self.transport.take_round_trips(&mut messages) {
+                            answer.src = Some(self.local_address.clone());
+                            // a lost answer is a lost sample, no more
+                            let _ = self.transport.send_wire(Some(&to), &answer).await;
+                        }
+                        (0, messages)
+                    }
                     None => return,
                 },
             };

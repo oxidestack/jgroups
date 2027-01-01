@@ -29,6 +29,9 @@ use crate::wire::address::Address;
 /// ack. JGroups waits for a silent peer without limit here, which holds up every sender waiting behind the dial.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// `BasicTCP.peer_addr_read_timeout`'s default.
+const PEER_ADDR_READ_TIMEOUT: Duration = Duration::from_millis(1000);
+
 struct Conn {
     /// Tells this connection from a later one to the same peer, as object identity does upstream.
     id: u64,
@@ -90,6 +93,8 @@ pub struct TcpServer {
     waiting: std::sync::Mutex<HashMap<Address, Waiting>>,
     /// `sock_conn_timeout` in milliseconds, `0` for none.
     sock_conn_timeout: AtomicU64,
+    /// `peer_addr_read_timeout` in milliseconds, `0` for none.
+    peer_addr_read_timeout: AtomicU64,
     next_id: AtomicU64,
 }
 
@@ -152,6 +157,7 @@ impl TcpServer {
             stopped: AtomicBool::new(false),
             waiting: std::sync::Mutex::default(),
             sock_conn_timeout: AtomicU64::new(SOCK_CONN_TIMEOUT.as_millis() as u64),
+            peer_addr_read_timeout: AtomicU64::new(PEER_ADDR_READ_TIMEOUT.as_millis() as u64),
             next_id: AtomicU64::new(0),
         });
 
@@ -166,6 +172,12 @@ impl TcpServer {
     /// Connects made from now on use it.
     pub fn set_sock_conn_timeout(&self, timeout: Duration) {
         self.sock_conn_timeout.store(timeout.as_millis().min(u64::MAX.into()) as u64, Ordering::Relaxed);
+    }
+
+    /// `TcpServer.peerAddressReadTimeout(int)`: how long an accepted connection may take to say who it is, 1 s unless
+    /// set; zero for no limit. Connections accepted from now on use it.
+    pub fn set_peer_addr_read_timeout(&self, timeout: Duration) {
+        self.peer_addr_read_timeout.store(timeout.as_millis().min(u64::MAX.into()) as u64, Ordering::Relaxed);
     }
 
     fn dialing(&self) -> std::sync::MutexGuard<'_, HashMap<Address, DialSlot>> {
@@ -218,12 +230,19 @@ impl TcpServer {
     /// `hasConnection` already sees it; `dialing` reproduces that visibility without needing a
     /// placeholder connection object.
     async fn handle_accept(self: Arc<Self>, accepting: Accepting) {
-        // a failed TLS handshake ends here: the peer never reaches the connection map
-        let Ok(Connection { read: mut read_half, write: mut write_half }) = accepting.await else { return };
-        let peer_addr = match connection::read_handshake(&mut read_half).await {
-            Ok(a) => a,
-            Err(_) => return, // upstream logs and closes; nothing to deliver up
+        // `TcpConnection.readPeerAddress` reads with `peer_addr_read_timeout` as `SO_TIMEOUT`, which bounds a TLS
+        // handshake too; here it bounds each of the two as a whole
+        let limit = match self.peer_addr_read_timeout.load(Ordering::Relaxed) {
+            0 => Duration::MAX,
+            millis => Duration::from_millis(millis),
         };
+        // a failed TLS handshake ends here: the peer never reaches the connection map
+        let Ok(Ok(Connection { read: mut read_half, write: mut write_half })) = tokio::time::timeout(limit, accepting).await
+        else {
+            return;
+        };
+        // upstream logs and closes; nothing to deliver up
+        let Ok(Ok(peer_addr)) = tokio::time::timeout(limit, connection::read_handshake(&mut read_half)).await else { return };
 
         let conn_exists = self.conns.lock().await.contains_key(&peer_addr) || self.dialing().contains_key(&peer_addr);
         let replace = conn_exists && compare_ip_addresses(&self.local_addr, &peer_addr) == std::cmp::Ordering::Less;
@@ -237,12 +256,8 @@ impl TcpServer {
             if let Some(old_conn) = conns.insert(peer_addr, conn) {
                 old_conn.read_task.abort();
             }
-        } else {
-            if self.use_acks {
-                let _ = connection::write_frame(&mut write_half, &connection::ACK_FAIL).await;
-            }
-            // drop(read_half); drop(write_half) at end of scope closes the rejected socket.
         }
+        // else both halves drop here, which closes the rejected socket without an answer
     }
 
     /// A connection with its reader (`TcpConnection.Receiver.run`). However the reading ends, the reader removes its

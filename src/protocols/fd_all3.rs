@@ -310,32 +310,17 @@ impl FdAll3 {
         *slot = Some(handle);
     }
 
-    /// `FailureDetection.HeartbeatSender.run()`, `:337-347`. Sent as one unicast per current
-    /// member (excluding self), resolved through `Transport::physical_for` — see
-    /// `protocols::gms::protocol::Gms::multicast_view`'s doc comment for why this crate always
-    /// resolves-and-unicasts rather than relying on a `dest=None` fan-out shortcut.
-    ///
-    /// No member's send is awaited: dialling a dead member takes long, and the others would miss
-    /// heartbeats and suspect this one. JGroups hands the multicast to its bundler and goes on.
+    /// `FailureDetection.HeartbeatSender.run()`: one multicast. The transport waits for no dial, so a member that
+    /// cannot be reached holds back no other member's heartbeat.
     async fn send_heartbeat(&self) {
         if self.mcast_sent.swap(false, Ordering::SeqCst) {
             return; // suppress: some other multicast already went out this interval
         }
-        let members = self.state.lock().await.members.clone();
-        for member in &members {
-            if member == &self.local_logical {
-                continue;
-            }
-            let Some(physical) = self.tcp.physical_for(member).await else { continue };
-            let mut msg = Message::empty(Some(member.clone()));
-            msg.src = Some(self.local_logical.clone());
-            msg.transient_flags |= message::TRANSIENT_FLAG_DONT_LOOPBACK;
-            msg.put_header(PROT_ID_FD_ALL3, HeaderValue::Heartbeat(crate::wire::header::HeartbeatHeader));
-            let tcp = self.tcp.clone();
-            tokio::spawn(async move {
-                let _ = tcp.send_wire(Some(&physical), &msg).await;
-            });
-        }
+        let mut msg = Message::empty(None);
+        msg.src = Some(self.local_logical.clone());
+        msg.transient_flags |= message::TRANSIENT_FLAG_DONT_LOOPBACK;
+        msg.put_header(PROT_ID_FD_ALL3, HeaderValue::Heartbeat(crate::wire::header::HeartbeatHeader));
+        let _ = self.tcp.send_wire(None, &msg).await;
     }
 
     /// `FailureDetection.TimeoutChecker.run()`, `:354-377`.
@@ -498,14 +483,13 @@ mod tests {
         (fd, called, reported)
     }
 
-    /// A transport whose sends to `dead` never end, as a dial to a host that is gone; it reports the other ones.
-    struct DeadMember {
+    /// A transport that reports what is sent: the physical address it was given and the message.
+    struct Sent {
         local: Address,
-        dead: Address,
-        sent: tokio::sync::mpsc::UnboundedSender<Address>,
+        sent: tokio::sync::mpsc::UnboundedSender<(Option<Address>, Message)>,
     }
 
-    impl Transport for DeadMember {
+    impl Transport for Sent {
         fn local_address(&self) -> &Address {
             &self.local
         }
@@ -515,13 +499,9 @@ mod tests {
         fn physical_for<'a>(&'a self, logical: &'a Address) -> SBoxFuture<'a, Option<Address>> {
             Box::pin(async move { Some(logical.clone()) })
         }
-        fn send_wire<'a>(&'a self, dest: Option<&'a Address>, _: &'a Message) -> SBoxFuture<'a, std::io::Result<()>> {
+        fn send_wire<'a>(&'a self, dest: Option<&'a Address>, msg: &'a Message) -> SBoxFuture<'a, std::io::Result<()>> {
             Box::pin(async move {
-                let dest = dest.expect("a heartbeat has a destination").clone();
-                if dest == self.dead {
-                    std::future::pending::<()>().await;
-                }
-                let _ = self.sent.send(dest);
+                let _ = self.sent.send((dest.cloned(), msg.clone()));
                 Ok(())
             })
         }
@@ -533,17 +513,21 @@ mod tests {
         }
     }
 
+    // `HeartbeatSender.run`: one `EmptyMessage` without a destination; the jar's carries no flags
+    // (`flags.FD_ALL3.0.mcast=0`). That a dead member holds back no other is the transport's part
+    // (`tests/tcp_multicast_test.rs`).
     #[tokio::test]
-    async fn a_member_that_cannot_be_reached_does_not_hold_back_the_others_heartbeats() {
+    async fn a_heartbeat_is_one_multicast() {
         let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
-        let transport = DeadMember { local: a(1), dead: a(2), sent };
-        let fd = FdAll3::new(a(1), Arc::new(transport), FdAll3Config::default());
+        let fd = FdAll3::new(a(1), Arc::new(Sent { local: a(1), sent }), FdAll3Config::default());
         fd.state.lock().await.members = vec![a(1), a(2), a(3)];
+        fd.send_heartbeat().await;
 
-        for _ in 0..2 {
-            tokio::time::timeout(Duration::from_secs(5), fd.send_heartbeat()).await.expect("the heartbeat run ends");
-            assert_eq!(tokio::time::timeout(Duration::from_secs(5), received.recv()).await.unwrap(), Some(a(3)));
-        }
+        let (physical, msg) = received.try_recv().expect("a heartbeat");
+        assert!(received.try_recv().is_err(), "more than one send");
+        assert_eq!((physical, msg.dest.clone(), msg.src.clone(), msg.flags), (None, None, Some(a(1)), 0));
+        assert!(msg.is_transient_flag_set(message::TRANSIENT_FLAG_DONT_LOOPBACK));
+        assert!(msg.get_header(PROT_ID_FD_ALL3).is_some());
     }
 
     #[test]
