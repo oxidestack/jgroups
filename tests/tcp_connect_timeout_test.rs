@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use jgroups::transport::tcp::connection;
 use jgroups::transport::tcp::server::TcpServer;
 use jgroups::transport::tcp::{sock_conn_timeout, Tcp, TcpConfig};
 use jgroups::wire::message::Message;
@@ -148,4 +149,54 @@ async fn sock_conn_timeout_of_the_configuration_bounds_the_dial() {
     assert_eq!(failed.unwrap_err().kind(), ErrorKind::TimedOut);
     assert!(start.elapsed() < Duration::from_millis(1500), "took {:?}", start.elapsed());
     tcp.stop().await;
+}
+
+/// `BaseServer.getConnection` holds its lock while it connects: whoever else wants the same peer meanwhile waits and
+/// uses that connection. A second connection would replace the first on the other side, losing what was written to it.
+#[tokio::test]
+async fn sends_to_a_peer_being_dialled_share_one_connection() {
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dest = address(peer.local_addr().unwrap());
+    let (a, _a_rx) = node(false).await;
+    let sends: Vec<_> = (0u8..8)
+        .map(|i| {
+            let (a, dest) = (a.clone(), dest.clone());
+            tokio::spawn(async move { a.send(Some(&dest), &[i]).await })
+        })
+        .collect();
+    for send in sends {
+        send.await.unwrap().unwrap();
+    }
+    let (first, _) = peer.accept().await.unwrap();
+    let (mut first, _write) = first.into_split();
+    connection::read_handshake(&mut first).await.unwrap();
+    let mut got = Vec::new();
+    for _ in 0..8 {
+        let frame = timeout(Duration::from_secs(5), connection::read_frame(&mut first)).await;
+        got.extend(frame.expect("a message went to another connection").unwrap());
+    }
+    got.sort_unstable();
+    assert_eq!(got, (0u8..8).collect::<Vec<_>>());
+    assert!(timeout(Duration::from_millis(200), peer.accept()).await.is_err(), "a second connection was opened");
+    a.stop().await;
+}
+
+/// Messages waiting for a dial go the way it goes, as those JGroups's bundler holds for one destination: they do not
+/// each wait out a timeout of their own.
+#[tokio::test]
+async fn sends_waiting_for_a_dial_that_fails_fail_with_it() {
+    let (_held, silent) = silent_peer().await;
+    let (a, _a_rx) = node(false).await;
+    let start = Instant::now();
+    let sends: Vec<_> = (0..5)
+        .map(|_| {
+            let (a, silent) = (a.clone(), silent.clone());
+            tokio::spawn(async move { a.send(Some(&silent), b"lost").await })
+        })
+        .collect();
+    for send in sends {
+        assert_eq!(send.await.unwrap().unwrap_err().kind(), ErrorKind::TimedOut);
+    }
+    assert!(start.elapsed() < Duration::from_millis(3500), "held up for {:?}", start.elapsed());
+    a.stop().await;
 }
