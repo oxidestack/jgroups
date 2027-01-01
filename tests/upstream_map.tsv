@@ -939,7 +939,7 @@ time_scheduler_test::scheduler_with_fixed_delay	adapted	TimeSchedulerTest#testSc
 time_scheduler_test::stress	adapted	TimeSchedulerTest#testStress	a TaskHandle in place of the scheduler's Future; the runtime's task count in place of size()
 time_scheduler_test::task_cancellation_after_has_run	adapted	TimeSchedulerTest#testTaskCancellationAfterHasRun	a TaskHandle in place of the scheduler's Future; the runtime's task count in place of size(); on tokio's paused clock
 time_scheduler_test::task_cancellation_before_task_has_run	adapted	TimeSchedulerTest#testTaskCancellationBeforeTaskHasRun	a TaskHandle in place of the scheduler's Future; the runtime's task count in place of size(); on tokio's paused clock
-unicast_retransmit_test::large_retransmission	adapted	UNICAST_RetransmitTest#testLargeRetransmission	SHARED_LOOPBACK; it has no bundler, so no bundle size to set
+unicast_retransmit_test::large_retransmission	adapted	UNICAST_RetransmitTest#testLargeRetransmission	SHARED_LOOPBACK; it has no bundler, so no bundle size to set; 30 s for upstream's 10 s, of which the jar takes 9.5 s in ticks of the retransmit task
 unicast_test::regular_message_reception	adapted	UNICAST_ConnectionTests#testRegularMessageReception	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack
 unicast_test::both_channels_closing	adapted	UNICAST_ConnectionTests#testBothChannelsClosing	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack
 unicast_test::a_closing_unilaterally	adapted	UNICAST_ConnectionTests#testAClosingUnilaterally	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack
