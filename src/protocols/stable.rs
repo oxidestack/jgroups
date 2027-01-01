@@ -200,6 +200,7 @@ impl Stable {
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
         msg.set_flag(message::FLAG_NO_RELIABILITY);
+        msg.set_flag(message::FLAG_NO_FC);
         msg.put_header(PROT_ID_STABLE, HeaderValue::Stable(StableHeader { kind: STABLE_GOSSIP, view_id: Some(view.view_id.clone()) }));
         let _ = self.tcp.send_wire(Some(&physical), &msg).await;
     }
@@ -263,6 +264,8 @@ impl Stable {
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
         msg.set_flag(message::FLAG_NO_RELIABILITY);
+        msg.set_flag(message::FLAG_NO_RELAY);
+        msg.set_flag(message::FLAG_NO_FC);
         msg.transient_flags |= message::TRANSIENT_FLAG_DONT_LOOPBACK;
         msg.put_header(PROT_ID_STABLE, HeaderValue::Stable(StableHeader { kind: STABILITY, view_id: Some(view_id) }));
         // The header carries the full `ViewId` (creator included): `STABLE.handleStabilityMessage` on a
