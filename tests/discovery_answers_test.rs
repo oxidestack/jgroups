@@ -44,6 +44,8 @@ struct Join {
     to_b: Vec<Vec<PingData>>,
     /// A to E; A is the coordinator.
     members: Vec<Address>,
+    /// Whether E asked for the address of a member it did not know yet. What it was sent since is not in `to_joiner`.
+    asked: bool,
 }
 
 /// Members A to D with `attribute`, then E.
@@ -94,6 +96,7 @@ async fn join(cluster: &str, attributes: &[(&str, &str)]) -> Join {
         to_joiner: seen.0.lock().unwrap().clone(),
         to_b: b_seen.0.lock().unwrap().clone(),
         members: members.iter().map(|m| m.address().unwrap()).collect(),
+        asked: seen.1.load(Ordering::SeqCst),
     };
     for member in members.iter().rev() {
         member.close().await;
@@ -145,11 +148,19 @@ async fn only_the_members_of_a_low_enough_rank_answer() {
 // is, one response a member, and those members where the joiner is
 #[tokio::test(flavor = "multi_thread")]
 async fn a_coordinator_passes_on_its_addresses_when_a_member_joins() {
-    let joined = join("cache-on-join", &[]).await;
-    let e = &joined.members[4];
     let named = |responses: &[Vec<PingData>]| {
         responses.iter().filter(|list| list.len() == 1).filter_map(|list| list[0].sender.clone()).collect::<Vec<_>>()
     };
+
+    // E may need an address before A has passed it on, and asks: such a join says nothing about what A passes on
+    let mut joined = join("cache-on-join", &[]).await;
+    for _ in 0..9 {
+        if !joined.asked || named(&joined.to_joiner).len() == 8 {
+            break;
+        }
+        joined = join("cache-on-join", &[]).await;
+    }
+    let e = &joined.members[4];
 
     // each of A to D answers E's discovery for itself; the rest is from A, about B to E
     let told = named(&joined.to_joiner);
