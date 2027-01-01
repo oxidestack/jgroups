@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, Mutex};
 
+use crate::protocols::gms::ViewListener;
 use crate::stack::{BoxFuture, Protocol};
 use crate::transport::Transport;
 use crate::wire::address::Address;
@@ -18,7 +19,7 @@ use crate::wire::header::HeaderValue;
 use crate::wire::ids::PROT_ID_TCPPING;
 use crate::wire::message::{Message, Payload};
 
-use super::{handle_ping_message, remember_members, send_discovery_requests, tcpping::TcpPingConfig, Discovery, DiscoveryEvent, PingData, Responses};
+use super::{handle_ping, remember_members, send_discovery_requests, tcpping::TcpPingConfig, Answers, Discovery, DiscoveryEvent, PingData, Responses};
 
 /// `TCPPING` (`protocols/TCPPING.java`): discovery by asking a static list of hosts.
 pub struct TcpPing {
@@ -32,13 +33,17 @@ pub struct TcpPing {
     /// indirectly; we don't have a live `gms` reference here to avoid a reference cycle, so `Gms`
     /// just keeps this flag current instead — see `Gms::set_is_coord`).
     is_coord: Arc<AtomicBool>,
-    response_tx: Mutex<Option<mpsc::UnboundedSender<PingData>>>,
+    /// One per discovery running: a join's and `MERGE3`'s can overlap (`Discovery.ping_responses`). The flag of each
+    /// answer is whether it overwrites an earlier one.
+    response_txs: Mutex<Vec<mpsc::UnboundedSender<(PingData, bool)>>>,
+    /// The members of the installed view, coordinator first.
+    members: std::sync::Mutex<Vec<Address>>,
 }
 
 impl TcpPing {
     /// Builds the protocol over `tcp`.
     pub fn new(tcp: Arc<dyn Transport>, config: TcpPingConfig, local_logical: Address, is_coord: Arc<AtomicBool>) -> TcpPing {
-        TcpPing { tcp, config, local_logical, cluster_name: Mutex::new(None), is_coord, response_tx: Mutex::new(None) }
+        TcpPing { tcp, config, local_logical, cluster_name: Mutex::new(None), is_coord, response_txs: Mutex::new(Vec::new()), members: Default::default() }
     }
 
     /// Sets the cluster name its discovery requests carry and incoming ones are filtered on.
@@ -57,17 +62,18 @@ impl TcpPing {
         let local_physical = self.tcp.local_address().clone();
 
         let (tx, mut rx) = mpsc::unbounded_channel();
-        *self.response_tx.lock().await = Some(tx);
+        self.response_txs.lock().await.push(tx);
         send_discovery_requests(&*self.tcp, &targets, &self.local_logical, &local_physical, cluster_name, true, None, PROT_ID_TCPPING).await;
 
         let mut responses = Responses::new(0, break_on_coord_rsp);
         let deadline = tokio::time::Instant::now() + timeout;
-        while let Ok(Some(pd)) = tokio::time::timeout_at(deadline, rx.recv()).await {
-            if responses.add_response(pd, false) {
+        while let Ok(Some((pd, overwrite))) = tokio::time::timeout_at(deadline, rx.recv()).await {
+            if responses.add_response(pd, overwrite) {
                 break;
             }
         }
-        *self.response_tx.lock().await = None;
+        drop(rx);
+        self.response_txs.lock().await.retain(|tx| !tx.is_closed());
         responses
     }
 
@@ -78,7 +84,13 @@ impl TcpPing {
         };
         let cluster_name = self.cluster_name.lock().await.clone().unwrap_or_default();
         let is_coord = self.is_coord.load(Ordering::SeqCst);
-        let event = handle_ping_message(
+        let answers = Answers {
+            members: self.members.lock().unwrap().clone(),
+            is_coord,
+            return_entire_cache: self.config.return_entire_cache,
+            max_rank_to_reply: self.config.max_rank_to_reply,
+        };
+        let event = handle_ping(
             &*self.tcp,
             &hdr,
             payload,
@@ -86,20 +98,22 @@ impl TcpPing {
             &self.local_logical,
             self.tcp.local_address(),
             &cluster_name,
-            is_coord,
+            &answers,
             PROT_ID_TCPPING,
         )
         .await;
         // `Discovery.handle` adds a requester to the running discovery as it does a response (`addResponse(data, false)`),
         // whether or not it answers: nodes that start together learn of each other from the requests alone
+        // an answer a member gives about itself overwrites what was known of it (`handleDiscoveryResponse`)
+        let response = matches!(event, DiscoveryEvent::Response(_));
         let list = match event {
             DiscoveryEvent::Response(list) | DiscoveryEvent::RequestAnswered(list) | DiscoveryEvent::RequestIgnored(list) => list,
             DiscoveryEvent::ClusterMismatch | DiscoveryEvent::Malformed => return,
         };
         remember_members(&*self.tcp, &list, sender_physical).await;
-        if let Some(tx) = &*self.response_tx.lock().await {
-            for pd in list {
-                let _ = tx.send(pd);
+        for tx in self.response_txs.lock().await.iter() {
+            for pd in &list {
+                let _ = tx.send((pd.clone(), response && pd.sender == msg.src));
             }
         }
     }
@@ -119,6 +133,13 @@ impl TcpPing {
 impl Discovery for TcpPing {
     fn find_members<'a>(&'a self, cluster_name: &'a str, break_on_coord_rsp: bool, timeout: Duration) -> BoxFuture<'a, Responses> {
         Box::pin(async move { TcpPing::find_members(self, cluster_name, break_on_coord_rsp, timeout).await })
+    }
+}
+
+impl ViewListener for TcpPing {
+    fn on_view_change<'a>(&'a self, members: &'a [Address]) -> BoxFuture<'a, ()> {
+        *self.members.lock().unwrap() = members.to_vec();
+        Box::pin(std::future::ready(()))
     }
 }
 

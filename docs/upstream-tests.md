@@ -244,7 +244,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit/tests/ConnectTest` | in | not yet | channel life cycle (JChannel), every stack |
 | `junit/tests/Deadlock2Test` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit/tests/DiscardTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
-| `junit/tests/DiscoveryTest2` | in | not yet | discovery responses and their cache |
+| `junit/tests/DiscoveryTest2` | in | adapted | discovery responses and their cache |
 | `junit/tests/DuplicateTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
 | `junit/tests/FifoOrderTest` | in | not yet | channel life cycle (JChannel), every stack |
 | `junit/tests/FlushTest` | out | - | FLUSH and state transfer: in no cache-stack value |

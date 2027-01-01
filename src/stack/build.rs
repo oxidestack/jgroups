@@ -128,6 +128,7 @@ fn build_protocols(
 
     // `Event.FIND_MBRS` stops at the first discovery protocol below `GMS`, the topmost one
     let mut discovery: Option<Arc<dyn Discovery>> = None;
+    let mut view_listeners: Vec<Arc<dyn ViewListener>> = Vec::new();
     for (at, planned) in order.iter().enumerate() {
         if let (Some(class), Some(config)) = (&planned.class, &planned.config) {
             let created = class.create(config, &stack.context(at as u64, planned.id))?;
@@ -136,6 +137,7 @@ fn build_protocols(
         } else if planned.is("TCPPING") {
             let config = config(at).map(TcpPingConfig::from_protocol_config).transpose().map_err(invalid)?.unwrap_or_default();
             let p = Arc::new(TcpPing::new(below(at), config, local.clone(), is_coord.clone()));
+            view_listeners.push(p.clone());
             protocols[at] = Some(p.clone());
             discovery = Some(p);
         } else if planned.is("DNS_PING") {
@@ -145,6 +147,7 @@ fn build_protocols(
             // start — mirrored here rather than deferred to the first `find_members` call.
             config.validate().map_err(invalid)?;
             let p = Arc::new(DnsPing::new(below(at), ports.bind_port, ports.port_range, config, local.clone(), is_coord.clone()));
+            view_listeners.push(p.clone());
             protocols[at] = Some(p.clone());
             discovery = Some(p);
         } else if planned.is("SHARED_LOOPBACK_PING") {
@@ -155,7 +158,6 @@ fn build_protocols(
     }
     let discovery = discovery.ok_or_else(|| BuildError("stack config has no discovery protocol".into()))?;
 
-    let mut view_listeners: Vec<Arc<dyn ViewListener>> = Vec::new();
     let flow_control = |at: usize| config(at).map(FlowControlConfig::from_protocol_config).transpose().map_err(invalid);
 
     let mut ufc = None;

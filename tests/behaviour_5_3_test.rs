@@ -166,6 +166,9 @@ async fn control_messages_carry_the_flags_jgroups_gives_them() {
         java.entry(k).or_default().insert(v.parse().unwrap());
     }
     let seen = seen.lock().unwrap();
+    // a retransmission (XMIT_RSP) keeps the flags of the message it repeats, whichever that was
+    let sent: BTreeSet<i16> = java.iter().filter(|(k, _)| k.starts_with("NAKACK2.")).flat_map(|(_, v)| v.clone()).collect();
+    java.insert("NAKACK2.3.ucast".to_string(), sent);
     let mut wrong = Vec::new();
     for (key, want) in &java {
         match seen.get(key) {
