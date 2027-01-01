@@ -48,6 +48,8 @@ JGroups 5.3 的线路格式与 5.2 不兼容：`0.2.0` 使用新格式，因此�
 - 未设置 `bind_addr` 的 `TCP` 现在与 JGroups 一样监听主机的非回环地址，此前监听 `127.0.0.1`。传输层端口和
   `FD_SOCK2` 端口现在可从网络访问：请检查防火墙，或设置 `bind_addr="127.0.0.1"` 使节点仅限本机。主机有多个此类地址时请
   指定其一。从配置读取的 `TcpConfig` 默认值相同。
+- 未设置自身 `bind_addr` 的 `FD_SOCK2` 现在与 JGroups 一样监听主机的所有地址，无论 `TCP` 绑定到哪个地址。若不想让它
+  暴露在网络上，请给 `FD_SOCK2` 设置 `bind_addr`，或设置两者都会读取的 `jgroups.bind_addr`。
 - 作为协议栈属性或环境变量给出的 `java.net.preferIPv4Stack=true` 和 `java.net.preferIPv6Addresses=true` 现在与
   JGroups 一样决定地址族：`TCP` 或 `FD_SOCK2` 中另一地址族的 `bind_addr` 会被忽略。两者都未设置时，同时具有两类地址的
   主机名取其 IPv4 地址。

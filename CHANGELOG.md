@@ -22,6 +22,8 @@ branch until `0.2.0` is ready ([README](README.md#version-lines)).
   `127.0.0.1`: the transport's port, and `FD_SOCK2`'s, are now reachable from the network. Set
   `bind_addr="127.0.0.1"` to keep a node local
   ([upgrade guide](docs/guide/upgrading.md#upgrading-to-020)).
+- `FD_SOCK2` without a `bind_addr` of its own listens on every address of the host, as JGroups does, whatever `TCP` is
+  bound to. Give it a `bind_addr`, or set `jgroups.bind_addr`, to keep it off the network.
 
 ### Bug fixes
 
@@ -30,6 +32,8 @@ branch until `0.2.0` is ready ([README](README.md#version-lines)).
   ignored too, as in JGroups.
 - A host name with both kinds of address in `bind_addr` gives its IPv4 address, and `DNS_PING` asks the addresses of
   the transport's family alone.
+- `num_discovery_runs` repeats the discovery of a join alone, not that of `MERGE3`.
+- `TCPPING` and `DNS_PING` take the address family from `bind_addr`, not from `external_addr`.
 - The discovery of `MERGE3` is no longer sent as an initial one, so `max_rank_to_reply` does not silence members it
   asks.
 
