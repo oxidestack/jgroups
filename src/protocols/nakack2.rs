@@ -35,7 +35,7 @@ use crate::protocols::gms::ViewListener;
 use crate::stack::{AsyncProtocol, BoxFuture};
 use crate::transport::Transport;
 use crate::util::seqno_list::SeqnoList;
-use crate::util::table::Table;
+use crate::util::table::{Table, request_size};
 use crate::wire::address::Address;
 use crate::wire::header::{HeaderValue, NakAckHeader2, NAKACK_HIGHEST_SEQNO, NAKACK_MSG, NAKACK_XMIT_REQ, NAKACK_XMIT_RSP};
 use crate::wire::ids::PROT_ID_NAKACK2;
@@ -281,7 +281,7 @@ impl Nakack2 {
         for sender in senders {
             let (num_missing, missing, highest_deliverable) = {
                 let table = st.received.get(&sender).unwrap();
-                (table.num_missing(), table.missing(self.config.max_xmit_req_size), table.highest_deliverable())
+                (table.num_missing(), table.missing(request_size(self.config.max_xmit_req_size)), table.highest_deliverable())
             };
             // What was dropped as too far ahead is no gap yet, so it is asked for apart from the gaps.
             if let Some((from, to)) = st.received.get_mut(&sender).unwrap().request_beyond(self.config.max_xmit_req_size) {
@@ -1106,6 +1106,21 @@ mod tests {
         run_rounds(&a, &b, 200).await;
 
         assert_eq!(seqnos(&b.nakack2.drain_ready().await), (1..=100).collect::<Vec<_>>());
+    }
+
+    // A forged seqno inside the window is a gap like any other, so only the size of one request can be bounded.
+    #[tokio::test]
+    async fn a_forged_seqno_inside_the_window_is_asked_for_in_bounded_requests() {
+        let (a, b) = new_pair().await;
+        let mut forged = Message::empty(None);
+        forged.src = Some(a.nakack2.local_logical.clone());
+        forged.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_message_header(1 << 20)));
+        b.nakack2.up_message(a.tcp.local_address().clone(), forged).await;
+
+        let requests = run_rounds(&a, &b, 3).await;
+
+        assert!(!requests.is_empty());
+        assert!(requests.iter().all(|list| list.to_vec().len() <= 1 << 16));
     }
 
     // No message exists at the forged seqno, so the sender has nothing to answer with.
