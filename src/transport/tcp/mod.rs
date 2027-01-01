@@ -88,6 +88,42 @@ impl TcpConfig {
     }
 }
 
+/// The `TCP` attributes about its sockets that [`TcpConfig`] does not have.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SocketSettings {
+    /// `TP.external_addr`: the address members are told to connect to, behind a NAT.
+    pub external_addr: Option<IpAddr>,
+    /// `TP.external_port`: the port that goes with [`external_addr`](Self::external_addr); `0` is the bound one.
+    pub external_port: u16,
+    /// `BasicTCP.send_buf_size` in bytes; `0` leaves the system's.
+    pub send_buf_size: usize,
+    /// `BasicTCP.recv_buf_size` in bytes; `0` leaves the system's.
+    pub recv_buf_size: usize,
+    /// `BasicTCP.linger`: `SO_LINGER`, set when more than zero seconds.
+    pub linger: Option<Duration>,
+}
+
+impl SocketSettings {
+    /// Reads the `TCP` element's attributes.
+    pub fn from_protocol_config(cfg: &ProtocolConfig) -> Result<SocketSettings, TcpConfigError> {
+        let number = |name: &str| match cfg.get(name) {
+            Some(v) => crate::conf::convert::read_bytes_i64(v).map_err(|e| TcpConfigError(format!("invalid {name}: {}", e.0))),
+            None => Ok(0),
+        };
+        let external_addr = cfg
+            .get("external_addr")
+            .map(crate::conf::bind_addr::resolve_bind_addr)
+            .transpose()
+            .map_err(|e| TcpConfigError(format!("external_addr: {e}")))?;
+        let external_port = number("external_port")?;
+        let external_port = u16::try_from(external_port).map_err(|_| TcpConfigError(format!("invalid external_port: {external_port}")))?;
+        let linger = u64::try_from(number("linger")?).ok().filter(|s| *s > 0).map(Duration::from_secs);
+        let size = |name: &str| number(name).map(|v| usize::try_from(v).unwrap_or(0));
+        Ok(SocketSettings { external_addr, external_port, send_buf_size: size("send_buf_size")?, recv_buf_size: size("recv_buf_size")?, linger })
+    }
+}
+
 /// `TCP`'s `sock_conn_timeout` attribute, for [`Tcp::set_sock_conn_timeout`]: 2 s when left out (`BasicTCP.java:39`),
 /// zero for no limit; a time with an optional `ms`, `s`, `m`, `h` or `d` suffix.
 pub fn sock_conn_timeout(cfg: &ProtocolConfig) -> Result<Duration, TcpConfigError> {
@@ -201,8 +237,23 @@ impl Tcp {
         config: &TcpConfig,
         sockets: Arc<dyn SocketFactory>,
     ) -> std::io::Result<(Tcp, mpsc::UnboundedReceiver<server::Received>)> {
+        Tcp::bind_configured(config, &SocketSettings::default(), sockets).await
+    }
+
+    /// [`bind_with`](Self::bind_with) with what `settings` asks of the sockets.
+    pub async fn bind_configured(
+        config: &TcpConfig,
+        settings: &SocketSettings,
+        sockets: Arc<dyn SocketFactory>,
+    ) -> std::io::Result<(Tcp, mpsc::UnboundedReceiver<server::Received>)> {
+        let mut options = socket::SocketOptions::new(config.tcp_nodelay);
+        options.send_buf_size = Some(settings.send_buf_size).filter(|size| *size > 0);
+        options.recv_buf_size = Some(settings.recv_buf_size).filter(|size| *size > 0);
+        options.linger = settings.linger;
+        let external = settings.external_addr.map(|ip| (ip, settings.external_port));
         let (server, up_rx) =
-            TcpServer::bind_with(sockets, config.bind_addr, config.bind_port, config.port_range, config.use_acks, config.tcp_nodelay).await?;
+            TcpServer::bind_external(sockets, config.bind_addr, config.bind_port, config.port_range, config.use_acks, options, external)
+                .await?;
         Ok((
             Tcp {
                 server,
