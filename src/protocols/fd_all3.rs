@@ -314,6 +314,9 @@ impl FdAll3 {
     /// member (excluding self), resolved through `Transport::physical_for` — see
     /// `protocols::gms::protocol::Gms::multicast_view`'s doc comment for why this crate always
     /// resolves-and-unicasts rather than relying on a `dest=None` fan-out shortcut.
+    ///
+    /// No member's send is awaited: dialling a dead member takes long, and the others would miss
+    /// heartbeats and suspect this one. JGroups hands the multicast to its bundler and goes on.
     async fn send_heartbeat(&self) {
         if self.mcast_sent.swap(false, Ordering::SeqCst) {
             return; // suppress: some other multicast already went out this interval
@@ -328,7 +331,10 @@ impl FdAll3 {
             msg.src = Some(self.local_logical.clone());
             msg.transient_flags |= message::TRANSIENT_FLAG_DONT_LOOPBACK;
             msg.put_header(PROT_ID_FD_ALL3, HeaderValue::Heartbeat(crate::wire::header::HeartbeatHeader));
-            let _ = self.tcp.send_wire(Some(&physical), &msg).await;
+            let tcp = self.tcp.clone();
+            tokio::spawn(async move {
+                let _ = tcp.send_wire(Some(&physical), &msg).await;
+            });
         }
     }
 
@@ -490,6 +496,54 @@ mod tests {
         let fd = FdAll3::new(local, Arc::new(sl), config);
         fd.set_suspect_target(target);
         (fd, called, reported)
+    }
+
+    /// A transport whose sends to `dead` never end, as a dial to a host that is gone; it reports the other ones.
+    struct DeadMember {
+        local: Address,
+        dead: Address,
+        sent: tokio::sync::mpsc::UnboundedSender<Address>,
+    }
+
+    impl Transport for DeadMember {
+        fn local_address(&self) -> &Address {
+            &self.local
+        }
+        fn remember_physical<'a>(&'a self, _: Address, _: Address) -> SBoxFuture<'a, ()> {
+            Box::pin(async {})
+        }
+        fn physical_for<'a>(&'a self, logical: &'a Address) -> SBoxFuture<'a, Option<Address>> {
+            Box::pin(async move { Some(logical.clone()) })
+        }
+        fn send_wire<'a>(&'a self, dest: Option<&'a Address>, _: &'a Message) -> SBoxFuture<'a, std::io::Result<()>> {
+            Box::pin(async move {
+                let dest = dest.expect("a heartbeat has a destination").clone();
+                if dest == self.dead {
+                    std::future::pending::<()>().await;
+                }
+                let _ = self.sent.send(dest);
+                Ok(())
+            })
+        }
+        fn decode_received(&self, _: Address, _: &[u8]) -> Option<(Address, Message)> {
+            None
+        }
+        fn stop<'a>(&'a self) -> SBoxFuture<'a, ()> {
+            Box::pin(async {})
+        }
+    }
+
+    #[tokio::test]
+    async fn a_member_that_cannot_be_reached_does_not_hold_back_the_others_heartbeats() {
+        let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let transport = DeadMember { local: a(1), dead: a(2), sent };
+        let fd = FdAll3::new(a(1), Arc::new(transport), FdAll3Config::default());
+        fd.state.lock().await.members = vec![a(1), a(2), a(3)];
+
+        for _ in 0..2 {
+            tokio::time::timeout(Duration::from_secs(5), fd.send_heartbeat()).await.expect("the heartbeat run ends");
+            assert_eq!(tokio::time::timeout(Duration::from_secs(5), received.recv()).await.unwrap(), Some(a(3)));
+        }
     }
 
     #[test]
