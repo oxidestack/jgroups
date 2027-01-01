@@ -76,7 +76,7 @@ impl TcpPing {
 
         let (tx, mut rx) = mpsc::unbounded_channel();
         self.response_txs.lock().await.push(tx);
-        send_discovery_requests(&*self.tcp, &targets, &self.local_logical, &local_physical, cluster_name, true, None, PROT_ID_TCPPING).await;
+        send_discovery_requests(&*self.tcp, &targets, &self.local_logical, &local_physical, cluster_name, break_on_coord_rsp, None, PROT_ID_TCPPING).await;
 
         let mut responses = Responses::new(0, break_on_coord_rsp);
         let deadline = tokio::time::Instant::now() + timeout;

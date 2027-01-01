@@ -257,7 +257,7 @@ impl DnsPing {
         let deadline = start + timeout;
         'runs: for run in 0..runs {
             let targets = self.config.resolve_targets(self.resolver.as_ref(), self.bind_port, self.port_range);
-            send_discovery_requests(&*self.tcp, &targets, &self.local_logical, &local_physical, cluster_name, true, None, PROT_ID_DNS_PING).await;
+            send_discovery_requests(&*self.tcp, &targets, &self.local_logical, &local_physical, cluster_name, break_on_coord_rsp, None, PROT_ID_DNS_PING).await;
             let run_end = if run + 1 == runs { deadline } else { start + timeout * (run + 1) / runs };
             while let Ok(Some((pd, overwrite))) = tokio::time::timeout_at(run_end, rx.recv()).await {
                 if responses.add_response(pd, overwrite) {

@@ -170,6 +170,7 @@ lib::protocols::discovery::tcpping::tests::unresolvable_host_is_reported_not_fat
 lib::protocols::discovery::tcpping::tests::whitespace_around_tokens_is_trimmed	own	-	-
 lib::protocols::discovery::tests::a_ping_teaches_the_name_cache_the_senders_logical_name	own	-	-
 lib::protocols::discovery::tests::cluster_name_mismatch_is_dropped_silently	own	-	-
+lib::protocols::discovery::tests::only_the_discovery_of_a_join_is_an_initial_one	own	-	-
 lib::protocols::discovery::tests::request_and_response_round_trip_over_real_sockets	own	-	-
 lib::protocols::discovery::tests::socket_addr_converts_to_ip_address	own	-	-
 lib::protocols::fc::mfc::tests::multicast_sender_blocks_then_unblocks_once_every_member_replenishes	adapted	FlowControlUnitTest#testMulticastBlocking	MFC alone with injected credits instead of a cluster
