@@ -888,3 +888,7 @@ tls_test::a_key_that_is_not_the_certificates_is_refused	own	-	-
 tls_test::a_replaced_configuration_applies_to_the_next_connection_and_keeps_the_view	own	-	-
 behaviour_5_3_test::control_messages_carry_the_flags_jgroups_gives_them	own	-	flags recorded from the jar
 lib::protocols::gms::protocol::tests::the_request_for_the_current_view_carries_jgroups_flags	own	-	flags recorded from the jar
+discovery_answers_test::every_member_answers_once_with_every_member_of_the_view	adapted	DiscoveryTest2#testReturnEntireCache	over TCPPING on loopback; checks what each response lists instead of the address caches; no MERGE3, no send_cache_on_join
+discovery_answers_test::only_the_members_of_a_low_enough_rank_answer	own	-	-
+discovery_requester_test::a_members_own_response_overwrites_what_its_request_said	own	-	-
+lib::protocols::discovery::tests::a_node_without_a_view_does_not_claim_to_be_a_server	own	-	-

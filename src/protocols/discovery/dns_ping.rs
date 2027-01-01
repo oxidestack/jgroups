@@ -41,6 +41,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, Mutex};
 
 use crate::conf::ProtocolConfig;
+use crate::protocols::gms::ViewListener;
 use crate::stack::{BoxFuture, Protocol};
 use crate::transport::Transport;
 use crate::wire::address::Address;
@@ -49,7 +50,7 @@ use crate::wire::ids::PROT_ID_DNS_PING;
 use crate::wire::message::{Message, Payload};
 
 use super::resolver::{DnsRecordType, DnsResolver, SystemDnsResolver};
-use super::{handle_ping_message, remember_members, send_discovery_requests, Discovery, DiscoveryEvent, PingData, Responses};
+use super::{handle_ping, remember_members, send_discovery_requests, Answers, Discovery, DiscoveryEvent, PingData, Responses};
 
 // ==================================================================================
 // DnsPingConfig: the @Property surface + findMembers's pure target-resolution logic
@@ -70,11 +71,22 @@ pub struct DnsPingConfig {
     /// `jgroups-kubernetes.xml` (`num_discovery_runs="3"`); not otherwise consulted, see the module
     /// doc comment.
     pub num_discovery_runs: i32,
+    /// `Discovery.return_entire_cache`: answer with every known member of the view, not with this one alone.
+    pub return_entire_cache: bool,
+    /// `Discovery.max_rank_to_reply`: at a node's first discovery only the members up to this place in the view
+    /// answer; 0, the default, lets all of them.
+    pub max_rank_to_reply: usize,
 }
 
 impl Default for DnsPingConfig {
     fn default() -> DnsPingConfig {
-        DnsPingConfig { dns_query: String::new(), record_type: DnsRecordType::A, num_discovery_runs: 1 }
+        DnsPingConfig {
+            dns_query: String::new(),
+            record_type: DnsRecordType::A,
+            num_discovery_runs: 1,
+            return_entire_cache: false,
+            max_rank_to_reply: 0,
+        }
     }
 }
 
@@ -104,6 +116,12 @@ impl DnsPingConfig {
         }
         if let Some(v) = cfg.get("num_discovery_runs") {
             out.num_discovery_runs = v.parse().map_err(|_| DnsPingConfigError(format!("invalid num_discovery_runs: {v:?}")))?;
+        }
+        if let Some(v) = cfg.get("return_entire_cache") {
+            out.return_entire_cache = crate::conf::convert::parse_bool(v);
+        }
+        if let Some(v) = cfg.get("max_rank_to_reply") {
+            out.max_rank_to_reply = v.parse().map_err(|_| DnsPingConfigError(format!("invalid max_rank_to_reply: {v:?}")))?;
         }
         Ok(out)
     }
@@ -180,7 +198,11 @@ pub struct DnsPing {
     /// Shared with `protocols::gms::Gms`, same role as `TcpPing::is_coord` — see that type's doc
     /// comment.
     is_coord: Arc<AtomicBool>,
-    response_tx: Mutex<Option<mpsc::UnboundedSender<PingData>>>,
+    /// One per discovery running: a join's and `MERGE3`'s can overlap (`Discovery.ping_responses`). The flag of each
+    /// answer is whether it overwrites an earlier one.
+    response_txs: Mutex<Vec<mpsc::UnboundedSender<(PingData, bool)>>>,
+    /// The members of the installed view, coordinator first.
+    members: std::sync::Mutex<Vec<Address>>,
 }
 
 impl DnsPing {
@@ -197,7 +219,7 @@ impl DnsPing {
         tcp: Arc<dyn Transport>, bind_port: u16, port_range: u16, config: DnsPingConfig, local_logical: Address, is_coord: Arc<AtomicBool>,
         resolver: Box<dyn DnsResolver>,
     ) -> DnsPing {
-        DnsPing { tcp, bind_port, port_range, config, resolver, local_logical, cluster_name: Mutex::new(None), is_coord, response_tx: Mutex::new(None) }
+        DnsPing { tcp, bind_port, port_range, config, resolver, local_logical, cluster_name: Mutex::new(None), is_coord, response_txs: Mutex::new(Vec::new()), members: Default::default() }
     }
 
     /// Sets the cluster name its discovery requests carry and incoming ones are filtered on.
@@ -212,7 +234,7 @@ impl DnsPing {
         let local_physical = self.tcp.local_address().clone();
 
         let (tx, mut rx) = mpsc::unbounded_channel();
-        *self.response_tx.lock().await = Some(tx);
+        self.response_txs.lock().await.push(tx);
 
         // `num_discovery_runs`: the window `timeout` is split into that many runs; each run re-resolves the
         // DNS query and sends the discovery requests again, so a peer whose transport was not yet listening (pods that
@@ -237,13 +259,14 @@ impl DnsPing {
             let targets = self.config.resolve_targets(self.resolver.as_ref(), self.bind_port, self.port_range);
             send_discovery_requests(&*self.tcp, &targets, &self.local_logical, &local_physical, cluster_name, true, None, PROT_ID_DNS_PING).await;
             let run_end = if run + 1 == runs { deadline } else { start + timeout * (run + 1) / runs };
-            while let Ok(Some(pd)) = tokio::time::timeout_at(run_end, rx.recv()).await {
-                if responses.add_response(pd, false) {
+            while let Ok(Some((pd, overwrite))) = tokio::time::timeout_at(run_end, rx.recv()).await {
+                if responses.add_response(pd, overwrite) {
                     break 'runs;
                 }
             }
         }
-        *self.response_tx.lock().await = None;
+        drop(rx);
+        self.response_txs.lock().await.retain(|tx| !tx.is_closed());
         responses
     }
 
@@ -254,7 +277,13 @@ impl DnsPing {
         };
         let cluster_name = self.cluster_name.lock().await.clone().unwrap_or_default();
         let is_coord = self.is_coord.load(Ordering::SeqCst);
-        let event = handle_ping_message(
+        let answers = Answers {
+            members: self.members.lock().unwrap().clone(),
+            is_coord,
+            return_entire_cache: self.config.return_entire_cache,
+            max_rank_to_reply: self.config.max_rank_to_reply,
+        };
+        let event = handle_ping(
             &*self.tcp,
             &hdr,
             payload,
@@ -262,22 +291,31 @@ impl DnsPing {
             &self.local_logical,
             self.tcp.local_address(),
             &cluster_name,
-            is_coord,
+            &answers,
             PROT_ID_DNS_PING,
         )
         .await;
         // `Discovery.handle` adds a requester to the running discovery as it does a response (`addResponse(data, false)`),
         // whether or not it answers: nodes that start together learn of each other from the requests alone
+        // an answer a member gives about itself overwrites what was known of it (`handleDiscoveryResponse`)
+        let response = matches!(event, DiscoveryEvent::Response(_));
         let list = match event {
             DiscoveryEvent::Response(list) | DiscoveryEvent::RequestAnswered(list) | DiscoveryEvent::RequestIgnored(list) => list,
             DiscoveryEvent::ClusterMismatch | DiscoveryEvent::Malformed => return,
         };
         remember_members(&*self.tcp, &list, sender_physical).await;
-        if let Some(tx) = &*self.response_tx.lock().await {
-            for pd in list {
-                let _ = tx.send(pd);
+        for tx in self.response_txs.lock().await.iter() {
+            for pd in &list {
+                let _ = tx.send((pd.clone(), response && pd.sender == msg.src));
             }
         }
+    }
+}
+
+impl ViewListener for DnsPing {
+    fn on_view_change<'a>(&'a self, members: &'a [Address]) -> BoxFuture<'a, ()> {
+        *self.members.lock().unwrap() = members.to_vec();
+        Box::pin(std::future::ready(()))
     }
 }
 
@@ -304,6 +342,7 @@ impl Discovery for DnsPing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocols::discovery::handle_ping_message;
     use crate::protocols::discovery::resolver::FixtureDnsResolver;
     use crate::transport::tcp::{Tcp, TcpConfig};
 
