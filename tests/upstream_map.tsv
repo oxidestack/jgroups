@@ -873,3 +873,16 @@ tcp_frame_length_test::a_length_beyond_what_is_sent_is_not_allocated	own	-	-
 tcp_frame_length_test::a_negative_length_is_an_error	own	-	-
 tcp_frame_length_test::an_ack_of_negative_length_is_an_error	own	-	-
 socket_factory_test::the_transport_takes_its_sockets_from_the_factory	own	-	-
+tls_test::only_nodes_with_a_certificate_of_the_ca_form_the_view	adapted	TLSTest#testTLS	TLS 1.3 with client authentication instead of TLSv1.2; certificates name 127.0.0.1; the rogue node presents its self-signed certificate and trusts the CA
+tls_test::two_certificates_of_one_ca_connect	own	-	-
+tls_test::a_client_without_a_certificate_is_refused	own	-	-
+tls_test::a_tls_1_2_client_is_refused	own	-	-
+tls_test::a_client_with_a_rogue_certificate_under_the_cas_name_is_refused	own	-	-
+tls_test::a_server_with_a_rogue_certificate_under_the_cas_name_is_refused	own	-	-
+tls_test::a_client_of_another_ca_is_refused	own	-	-
+tls_test::a_server_of_another_ca_is_refused	own	-	-
+tls_test::a_client_with_an_expired_certificate_is_refused	own	-	-
+tls_test::a_server_with_an_expired_certificate_is_refused	own	-	-
+tls_test::a_dialled_certificate_must_name_the_address_or_the_configured_name	own	-	-
+tls_test::a_key_that_is_not_the_certificates_is_refused	own	-	-
+tls_test::a_replaced_configuration_applies_to_the_next_connection_and_keeps_the_view	own	-	-

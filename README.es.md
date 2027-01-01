@@ -28,6 +28,10 @@ y dentro de ese alcance cualquier diferencia con el comportamiento de JGroups es
 - **Pertenencia y detección de fallos**: `GMS`, `MERGE3`, `FD_ALL3`, `VERIFY_SUSPECT2`.
 - **Entrega fiable, control de flujo, fragmentación**: `NAKACK2`, `UNICAST3`, `STABLE`, `UFC`, `MFC`, `FRAG2`.
 - **Configuración**: el XML de pila de JGroups, con la sustitución `${VAR:default}` tal como la hace JGroups.
+- **TLS**: con la feature de cargo `tls`, TLS 1.3 con autenticación del cliente en los sockets de `TCP`, sobre rustls.
+  La aplicación aporta los certificados (`transport::tcp::tls`) y puede reemplazarlos con el canal en marcha; el
+  certificado del par al que se conecta debe nombrar la dirección marcada o un nombre configurado. Los atributos XML
+  `tls.*` no están portados.
 
 Una configuración que nombra un protocolo fuera de esta lista se rechaza con un mensaje que lo nombra. Una aplicación
 puede añadir protocolos, protocolos de descubrimiento y cabeceras propios: implemente `stack::Protocol` y regístrelo con

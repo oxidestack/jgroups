@@ -27,6 +27,9 @@ for, and within that scope a difference from JGroups's behaviour is a bug.
 - **Membership and failure detection**: `GMS`, `MERGE3`, `FD_ALL3`, `VERIFY_SUSPECT2`.
 - **Reliable delivery, flow control, fragmentation**: `NAKACK2`, `UNICAST3`, `STABLE`, `UFC`, `MFC`, `FRAG2`.
 - **Configuration**: the JGroups stack XML, with `${VAR:default}` substitution as JGroups does it.
+- **TLS**: with the cargo feature `tls`, TLS 1.3 with client authentication on `TCP`'s sockets, over rustls. The
+  application gives the certificates (`transport::tcp::tls`) and can replace them while the channel runs; a dialled
+  peer's certificate must name the address dialled or a configured name. The XML `tls.*` attributes are not ported.
 
 A configuration that names a protocol outside this list is refused with a message naming it. An application can add
 protocols, discovery protocols and headers of its own: implement `stack::Protocol` and register it with

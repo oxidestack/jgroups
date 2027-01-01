@@ -1,0 +1,170 @@
+//! TLS 1.3 with client authentication on `TCP`'s sockets, over rustls (cargo feature `tls`): [`TlsSockets`] is the
+//! [`SocketFactory`] that does what `DefaultSocketFactory(SSLContext)` does upstream with a server socket that needs a
+//! client certificate. Both sides of every connection present a certificate, and both verify the other's with
+//! rustls-webpki against the roots of their [`TlsConfig`].
+//!
+//! Where the certificates, keys and roots come from is the application's business. [`TlsSockets::replace`] swaps them
+//! while the channel runs: the next connection uses the new ones, and established connections are left as they are.
+//!
+//! Where this is stricter than JGroups:
+//! - a certificate a node dials must name, in a subject alternative name, the address dialled or the
+//!   [`server_name`](TlsConfig::server_name) the configuration expects. Java's `SSLSocket` checks no name;
+//! - certificates are X.509 version 3: webpki refuses a version 1 certificate.
+
+use std::io;
+use std::net::SocketAddr;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncWrite, BufWriter};
+use tokio::net::TcpListener;
+use tokio_rustls::rustls::crypto::ring;
+use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use tokio_rustls::rustls::server::WebPkiClientVerifier;
+use tokio_rustls::rustls::{ClientConfig, Error, RootCertStore, ServerConfig, version};
+use tokio_rustls::{TlsAcceptor, TlsConnector};
+
+use super::socket::{Accepting, Connection, Listener, SocketFactory, SocketOptions, accept_tcp, connect_tcp};
+use crate::transport::BoxFuture;
+
+/// The rustls this module is built on: its certificate, key and root store types make a [`TlsConfig`].
+pub use tokio_rustls::rustls;
+
+/// How long a handshake may take. A peer that says nothing would otherwise hold its socket, and the sender waiting on
+/// an outbound connection, for ever.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// One node's certificate and key, and the roots its peers' certificates must chain to. TLS 1.3 only; client
+/// authentication is required.
+#[derive(Clone)]
+pub struct TlsConfig {
+    client: Arc<ClientConfig>,
+    server: Arc<ServerConfig>,
+    server_name: Option<ServerName<'static>>,
+}
+
+impl TlsConfig {
+    /// `cert_chain` (the node's own certificate first) and `key` are presented both to the peers that connect and to
+    /// those connected to; `roots` are the certificate authorities trusted in either direction.
+    ///
+    /// Fails when the key does not fit the certificate or `roots` is empty.
+    pub fn new(cert_chain: Vec<CertificateDer<'static>>, key: PrivateKeyDer<'static>, roots: RootCertStore) -> Result<TlsConfig, Error> {
+        // `ring`, which has no post-quantum key exchange: rustls marks it deprecated for that. JGroups on Java 21 offers
+        // none either, and `aws-lc-rs`, which does, needs a C toolchain.
+        #[allow(deprecated)]
+        let provider = Arc::new(ring::default_provider());
+        let roots = Arc::new(roots);
+        // mandatory unless `allow_unauthenticated` is asked for, which it is not
+        let verifier = WebPkiClientVerifier::builder_with_provider(roots.clone(), provider.clone())
+            .build()
+            .map_err(|e| Error::General(e.to_string()))?;
+        let server = ServerConfig::builder_with_provider(provider.clone())
+            .with_protocol_versions(&[&version::TLS13])?
+            .with_client_cert_verifier(verifier)
+            .with_single_cert(cert_chain.clone(), key.clone_key())?;
+        let client = ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&version::TLS13])?
+            .with_root_certificates(roots)
+            .with_client_auth_cert(cert_chain, key)?;
+        Ok(TlsConfig { client: Arc::new(client), server: Arc::new(server), server_name: None })
+    }
+
+    /// The name every dialled peer's certificate must carry, for certificates that do not name the nodes' addresses
+    /// (one name shared by the cluster, say). Without it, the IP address dialled.
+    pub fn server_name(mut self, name: ServerName<'static>) -> TlsConfig {
+        self.server_name = Some(name);
+        self
+    }
+}
+
+impl std::fmt::Debug for TlsConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TlsConfig").field("server_name", &self.server_name).finish_non_exhaustive()
+    }
+}
+
+/// The TLS socket factory. Keep an `Arc` of it to [`replace`](Self::replace) the configuration later.
+///
+/// ```no_run
+/// # use std::sync::Arc;
+/// # use jgroups::channel::JChannel;
+/// # use jgroups::stack::ProtocolStack;
+/// # use jgroups::transport::tcp::tls::{TlsConfig, TlsSockets};
+/// # async fn example(stack: ProtocolStack, config: TlsConfig, next: TlsConfig) -> Result<(), Box<dyn std::error::Error>> {
+/// let tls = Arc::new(TlsSockets::new(config));
+/// let channel = JChannel::builder(stack).socket_factory(tls.clone()).build().await?;
+/// channel.connect("demo").await?;
+/// // later, when the certificates rotate
+/// tls.replace(next);
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug)]
+pub struct TlsSockets {
+    config: Arc<RwLock<TlsConfig>>,
+}
+
+impl TlsSockets {
+    /// A factory whose connections use `config`.
+    pub fn new(config: TlsConfig) -> TlsSockets {
+        TlsSockets { config: Arc::new(RwLock::new(config)) }
+    }
+
+    /// Uses `config` for every connection made or accepted from now on; established ones keep what they were made with.
+    pub fn replace(&self, config: TlsConfig) {
+        *self.config.write().unwrap_or_else(|e| e.into_inner()) = config;
+    }
+}
+
+fn current(config: &RwLock<TlsConfig>) -> TlsConfig {
+    config.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+impl SocketFactory for TlsSockets {
+    fn bind(&self, addr: SocketAddr, options: SocketOptions) -> BoxFuture<'_, io::Result<Box<dyn Listener>>> {
+        Box::pin(async move {
+            let listener = TcpListener::bind(addr).await?;
+            Ok(Box::new(TlsListener { listener, options, config: self.config.clone() }) as Box<dyn Listener>)
+        })
+    }
+
+    fn connect(&self, addr: SocketAddr, options: SocketOptions) -> BoxFuture<'_, io::Result<Connection>> {
+        Box::pin(async move {
+            let stream = connect_tcp(addr, options).await?;
+            let TlsConfig { client, server_name, .. } = current(&self.config);
+            let name = server_name.unwrap_or_else(|| ServerName::IpAddress(addr.ip().into()));
+            let stream = within_timeout(TlsConnector::from(client).connect(name, stream)).await?;
+            Ok(split(stream))
+        })
+    }
+}
+
+struct TlsListener {
+    listener: TcpListener,
+    options: SocketOptions,
+    config: Arc<RwLock<TlsConfig>>,
+}
+
+impl Listener for TlsListener {
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+
+    fn accept(&self) -> BoxFuture<'_, io::Result<Accepting>> {
+        Box::pin(async move {
+            let stream = accept_tcp(&self.listener, self.options).await?;
+            let acceptor = TlsAcceptor::from(current(&self.config).server);
+            Ok(Box::pin(async move { Ok(split(within_timeout(acceptor.accept(stream)).await?)) }) as Accepting)
+        })
+    }
+}
+
+async fn within_timeout<T>(handshake: impl Future<Output = io::Result<T>>) -> io::Result<T> {
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "TLS handshake timed out"))?
+}
+
+fn split(stream: impl AsyncRead + AsyncWrite + Send + 'static) -> Connection {
+    let (read, write) = tokio::io::split(stream);
+    // a frame is written as its length, then its bytes: buffered, a small one leaves as one record
+    Connection { read: Box::new(read), write: Box::new(BufWriter::new(write)) }
+}
