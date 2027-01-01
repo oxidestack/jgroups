@@ -12,6 +12,12 @@ channel_test::send_on_a_disconnected_channel_fails	ported	ChannelTest#testSendOn
 channel_test::view_change	ported	ChannelTest#testViewChange	-
 channel_test::view_change_2	ported	ChannelTest#testViewChange2	-
 concurrent_connect_test::test_concurrent_connect	adapted	ConcurrentConnectTest#testConcurrentConnect	two bare TcpServers instead of two channels with injected singleton views
+configurator_test::adding_above_top	adapted	ConfiguratorTest#testAddingAboveTop	a ProtocolStack before the channel, over SHARED_LOOPBACK instead of UDP and PING
+configurator_test::adding_below_bottom	adapted	ConfiguratorTest#testAddingBelowBottom	a ProtocolStack before the channel, over SHARED_LOOPBACK instead of UDP and PING
+configurator_test::attribute_values_are_parsed	adapted	ConfigTest#test1	the attributes as the channel reads them instead of the getters of a Java TCP
+configurator_test::insertion	adapted	ConfiguratorTest#testInsertion	a ProtocolStack before the channel, over SHARED_LOOPBACK instead of UDP and PING
+configurator_test::removal_of_bottom	adapted	ConfiguratorTest#testRemovalOfBottom	a ProtocolStack before the channel, over SHARED_LOOPBACK instead of UDP and PING
+configurator_test::removal_of_top	adapted	ConfiguratorTest#testRemovalOfTop	a ProtocolStack before the channel, over SHARED_LOOPBACK instead of UDP and PING
 delta_view_test::delta_view_for_a_view_we_do_not_hold_asks_for_the_full_view	adapted	DeltaViewTest#testViewCannotBeCreatedFromDeltaView	a test protocol sends a delta view with a wrong reference view
 delta_view_test::delta_view_is_applied_to_the_current_view	adapted	DeltaViewTest#testDeltaViews	a test protocol rewrites the coordinator's full view into the delta view
 delta_view_test::our_coordinator_sends_delta_views_after_its_first_view	own	-	-
@@ -38,7 +44,7 @@ gms_multicast_test::the_coordinator_multicasts_view_through_nakack2	own	-	-
 jgroups_kubernetes_test::jgroups_kubernetes_bind_addr_resolves_to_a_site_local_or_loopback_address	own	-	-
 jgroups_kubernetes_test::jgroups_kubernetes_xml_parses_with_the_expected_protocol_list	own	-	-
 jgroups_kubernetes_test::two_nodes_discover_each_other_via_dns_ping_and_form_a_view	adapted	DNS_PINGTest#test_valid_dns_response	real resolver and localhost instead of a mocked DNS answer
-jgroups_kubernetes_test::unresolved_dns_query_stays_literal_and_the_stack_still_builds_and_connects	own	-	-
+jgroups_kubernetes_test::an_unset_dns_query_is_refused_as_jgroups_refuses_it	own	-	-
 join_delay_test::connect_to_a_second_cluster_while_connected_is_a_noop	own	-	-
 join_delay_test::delayed_join_response_retries_and_still_converges	own	-	-
 join_delay_test::delayed_join_response_with_a_much_shorter_join_timeout_still_converges	own	-	-
@@ -93,13 +99,13 @@ lib::conf::convert::tests::k_suffix_is_1000	own	-	-
 lib::conf::convert::tests::m_suffix_is_1_000_000	own	-	-
 lib::conf::convert::tests::plain_integer	own	-	-
 lib::conf::tests::substitutes_variables_in_attributes	own	-	-
-lib::conf::tests::unresolved_variable_without_default_stays_literal	own	-	-
+lib::conf::tests::unresolved_variable_without_default_removes_the_attribute	own	-	-
 lib::conf::vars::tests::comma_delimited_alternatives_tried_in_order	own	-	-
 lib::conf::vars::tests::embedded_in_larger_string	own	-	-
 lib::conf::vars::tests::falls_back_to_default_when_unset	own	-	-
 lib::conf::vars::tests::no_variable_is_unchanged	own	-	-
 lib::conf::vars::tests::resolves_from_environment	own	-	-
-lib::conf::vars::tests::unresolved_without_default_stays_literal	own	-	-
+lib::conf::vars::tests::unresolved_without_default_disappears	own	-	-
 lib::conf::xml::tests::dotted_name_short_name_resolves_last_segment	own	-	-
 lib::conf::xml::tests::duplicate_attribute_is_a_parse_error	own	-	-
 lib::conf::xml::tests::empty_protocol_has_no_attrs	own	-	-
@@ -702,6 +708,16 @@ stack_config_test::explicit_gms_alone_gets_the_defaulted_layers_below_it	own	-	-
 stack_config_test::explicit_stable_alone_gets_the_defaulted_layers_around_it	own	-	-
 stack_config_test::gms_below_nakack2_fails_as_jgroups_fails	own	-	-
 stack_config_test::stable_below_nakack2_fails_as_jgroups_fails	own	-	-
+stack_infinispan_test::a_fragment_that_does_not_fit_the_configured_bundle_is_refused	own	-	-
+stack_infinispan_test::a_tls_attribute_is_never_accepted_silently	own	-	-
+stack_infinispan_test::an_override_the_configuration_lacks_is_jgroups_value_too	own	-	-
+stack_infinispan_test::every_attribute_the_file_or_a_property_sets_has_jgroups_value	own	-	-
+stack_infinispan_test::sizes_and_times_convert_as_jgroups_converts_them	own	-	-
+stack_infinispan_test::the_protocol_list_is_jgroups_own	own	-	-
+stack_infinispan_test::the_protocols_settings_are_jgroups_effective_values	own	-	-
+stack_infinispan_test::two_nodes_on_the_stack_form_a_view_exchange_large_messages_and_survive_a_leave	own	-	-
+stack_infinispan_test::variables_are_substituted_as_jgroups_substitutes_them	own	-	-
+stack_infinispan_test::what_jgroups_refuses_is_refused	own	-	-
 tcp_server_test::test_close_on_blocked_send	adapted	TcpServerTest#testCloseOnBlockedSend	asserts that stop() returns while a send is stuck; the blocked writer thread upstream guards against does not exist
 up_handler_test::a_spliced_protocol_above_the_reliable_layer_sees_both_direct_and_drain_ready_redriven_messages	own	-	-
 up_handler_test::once_an_up_handler_is_installed_receive_never_sees_anything_more	own	-	-

@@ -30,6 +30,7 @@ use crate::protocols::fc::{FlowControlConfig, Mfc, Ufc};
 use crate::protocols::fd_all3::{FdAll3, FdAll3Config, SuspectTarget};
 use crate::protocols::fd_sock2::{FdSock2, FdSock2Config};
 use crate::protocols::frag2::{Frag2, Frag2Config};
+use crate::protocols::frag4::Frag4Config;
 use crate::protocols::gms::{Gms, GmsConfig, ViewListener};
 use crate::protocols::merge3::{Merge3, Merge3Config};
 use crate::protocols::nakack2::{Nakack2, Nakack2Config};
@@ -40,7 +41,7 @@ use crate::transport::bundler::BundlerConfig;
 use crate::transport::discard::Discard;
 use crate::transport::shared_loopback::{SharedLoopback, SharedLoopbackDiscovery};
 use crate::transport::tcp::socket::SocketFactory;
-use crate::transport::tcp::{Tcp, TcpConfig, sock_conn_timeout};
+use crate::transport::tcp::{SocketSettings, Tcp, TcpConfig, sock_conn_timeout};
 use crate::transport::Transport;
 use crate::wire::address::Address;
 
@@ -98,7 +99,7 @@ pub(crate) async fn build_stack(
         let discard = Discard::new(Arc::new(sl), local.clone());
         let (running, incoming) =
             RunningStack::new("SHARED_LOOPBACK", discard.clone(), frames, local.clone(), is_coord.clone(), order.len() as u64);
-        let ports = Ports { bind_port: 0, port_range: 0 };
+        let ports = Ports { bind_port: 0, port_range: 0, bind_addr: None, bundler: BundlerConfig::default() };
         return Ok((build_protocols(running, &order, discard.clone(), Some(discard), ports, local, is_coord)?, incoming));
     }
 
@@ -106,9 +107,16 @@ pub(crate) async fn build_stack(
     let transport_config = transport_plan.config.as_ref().unwrap_or(&default_config);
     let config = TcpConfig::from_protocol_config(transport_config).map_err(invalid)?;
     let connect_timeout = sock_conn_timeout(transport_config).map_err(invalid)?;
-    let (tcp, frames) = Tcp::bind_with(&config, sockets).await?;
+    let settings = SocketSettings::from_protocol_config(transport_config).map_err(invalid)?;
+    let (tcp, frames) = Tcp::bind_configured(&config, &settings, sockets).await?;
     tcp.set_sock_conn_timeout(connect_timeout);
-    let ports = Ports { bind_port: tcp.bind_port(), port_range: tcp.port_range() };
+    let max_size = match transport_config.get("bundler.max_size") {
+        Some(v) => v.parse().unwrap_or(0),
+        None => BundlerConfig::default().max_size,
+    };
+    let bundler = BundlerConfig { max_size, ..BundlerConfig::default() };
+    check_frag_size(&order, &bundler)?;
+    let ports = Ports { bind_port: tcp.bind_port(), port_range: tcp.port_range(), bind_addr: Some(config.bind_addr), bundler };
     let tcp: Arc<dyn Transport> = Arc::new(tcp);
     let (running, incoming) = RunningStack::new("TCP", tcp.clone(), frames, local.clone(), is_coord.clone(), order.len() as u64);
     match build_protocols(running, &order, tcp.clone(), None, ports, local, is_coord) {
@@ -120,10 +128,26 @@ pub(crate) async fn build_stack(
     }
 }
 
-/// The ports `TCP` is configured with, which `dns.DNS_PING` asks its peers on.
+/// What the protocols take from the transport: its ports, which `dns.DNS_PING` asks its peers on, among them.
 struct Ports {
     bind_port: u16,
     port_range: u16,
+    /// Where the transport listens, which is not what it tells its peers when it has an `external_addr`.
+    bind_addr: Option<std::net::IpAddr>,
+    /// The transport's bundler, which a fragment has to fit.
+    bundler: BundlerConfig,
+}
+
+/// `FRAG2.init()`: a fragment has to fit a bundle (`FRAG4` checks itself against the default one).
+fn check_frag_size(order: &[Planned], bundler: &BundlerConfig) -> Result<(), BuildError> {
+    for planned in order.iter().filter(|p| p.name == "FRAG4") {
+        let size = planned.config.as_ref().and_then(|c| c.get("frag_size")).and_then(|v| v.parse::<usize>().ok());
+        let size = size.unwrap_or(Frag4Config::default().frag_size);
+        if size >= bundler.max_size {
+            return Err(BuildError(format!("frag_size ({size}) has to be < TP.max_bundle_size ({})", bundler.max_size)));
+        }
+    }
+    Ok(())
 }
 
 fn build_protocols(
@@ -190,7 +214,7 @@ fn build_protocols(
     let mut frag2 = None;
     if let Some(at) = find("FRAG2") {
         let config = config(at).map(Frag2Config::from_protocol_config).transpose().map_err(invalid)?.unwrap_or_default();
-        let p = Frag2::new_checked(config, &BundlerConfig::default()).map_err(invalid)?;
+        let p = Frag2::new_checked(config, &ports.bundler).map_err(invalid)?;
         view_listeners.push(p.clone());
         protocols[at] = Some(p.clone());
         frag2 = Some(p);
@@ -209,10 +233,12 @@ fn build_protocols(
                 "FD_SOCK2 needs TCP: SHARED_LOOPBACK has no IP address to listen on".into(),
             ));
         }
-        let config = config(at)
+        let mut config = config(at)
             .map(FdSock2Config::from_protocol_config)
             .transpose()?
             .unwrap_or_default();
+        // `FD_SOCK2.start()`: without a `bind_addr` of its own it takes the transport's, not its external address
+        config.bind_addr = config.bind_addr.or(ports.bind_addr);
         let p = FdSock2::new(local.clone(), below(at), config);
         view_listeners.push(p.clone());
         protocols[at] = Some(p.clone());

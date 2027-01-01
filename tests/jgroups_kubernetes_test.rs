@@ -8,9 +8,8 @@
 //!   comma-list-first-match-wins logic (`conf::bind_addr::resolve_bind_addr`) to `eth0`'s address,
 //!   another private address, or `loopback`;
 //! - a stack built from the file, with only `bind_addr` substituted to something this sandbox can
-//!   actually bind and `JGROUPS_DNS_QUERY` deliberately left unset, builds and connects without
-//!   erroring — an unresolved variable stays literal, as upstream, proven through
-//!   `stack::build_stack`, not just `conf::vars` in isolation;
+//!   actually bind and `JGROUPS_DNS_QUERY` deliberately left unset, is refused: an unresolved
+//!   variable without a default removes its attribute, and `DNS_PING` needs `dns_query`;
 //! - two real nodes, using the file's own protocol list but a real (not fixture) DNS name
 //!   (`localhost`, which every environment resolves to loopback), discover each other via
 //!   `dns.DNS_PING` and form a two-member view over real sockets — the literal "produces a working
@@ -36,7 +35,8 @@ fn jgroups_kubernetes_xml_parses_with_the_expected_protocol_list() {
 
     let dns_ping = &protocols[1];
     assert_eq!(dns_ping.fully_qualified_name(), "org.jgroups.protocols.dns.DNS_PING");
-    assert_eq!(dns_ping.get("dns_query"), Some("${JGROUPS_DNS_QUERY}"));
+    // unset and without a default, so the attribute is gone, as in JGroups
+    assert_eq!(dns_ping.get("dns_query"), None);
     assert_eq!(dns_ping.get("dns_record_type"), Some("A"));
     assert_eq!(dns_ping.get("num_discovery_runs"), Some("3"));
 }
@@ -52,22 +52,17 @@ fn jgroups_kubernetes_bind_addr_resolves_to_a_site_local_or_loopback_address() {
     assert!(resolved.is_loopback() || matches!(resolved, std::net::IpAddr::V4(v4) if v4.is_private()), "{resolved}");
 }
 
-/// Proven through the real `stack::build_stack` path (not just
-/// `conf::vars::substitute_variable` in isolation): `JGROUPS_DNS_QUERY` deliberately left unset, so
-/// `dns_query` stays the literal `"${JGROUPS_DNS_QUERY}"` — non-empty, so `DnsPingConfig::validate`
-/// passes and the stack builds and connects (as a singleton, since nothing resolves) without
-/// erroring, exactly matching upstream's own behaviour.
+/// With `JGROUPS_DNS_QUERY` left unset `dns_query` is not set at all, which `DNS_PING.validateProperties` refuses.
 #[tokio::test]
-async fn unresolved_dns_query_stays_literal_and_the_stack_still_builds_and_connects() {
+async fn an_unset_dns_query_is_refused_as_jgroups_refuses_it() {
     unsafe { std::env::remove_var("JGROUPS_DNS_QUERY") };
 
     // bind_addr substituted to something this sandbox can actually bind (see module doc comment);
-    // everything else — including the unresolved dns_query — is the file verbatim.
+    // everything else is the file verbatim.
     let xml = KUBERNETES_XML.replace(r#"bind_addr="match-interface:eth0,site_local,loopback""#, r#"bind_addr="loopback""#).replace(r#"bind_port="7800""#, r#"bind_port="0""#);
 
-    let channel = JChannel::new(&xml).await.expect("a stack with an unresolved dns_query must still build, not error");
-    let view = channel.connect("kubernetes-test").await.expect("connect must not error just because DNS_PING found nobody");
-    assert_eq!(view.size(), 1, "nothing resolves, so this node becomes its own singleton coordinator");
+    let error = JChannel::new(&xml).await.err().expect("refused");
+    assert_eq!(error.0, "dns_query can not be null or empty");
 }
 
 /// The literal "produces a working stack" claim: two real nodes, same protocol list as

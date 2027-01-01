@@ -24,7 +24,7 @@
 use super::protocol_stack::{ProtocolStack, StackProtocol};
 use super::registry::{self, Loaded, ProtocolClass};
 use super::BuildError;
-use crate::conf::ProtocolConfig;
+use crate::conf::{attributes, Properties, ProtocolConfig};
 use crate::protocols::discovery::file_ping::{self, FilePingConfig};
 use crate::protocols::frag4::{self, Frag4Config};
 use crate::protocols::red::{self, RedConfig};
@@ -61,15 +61,20 @@ impl Planned {
     }
 
     /// Finds the protocol a stack names, as `Configurator.createProtocols` loads its class.
-    fn load(protocol: &StackProtocol) -> Result<Planned, BuildError> {
+    fn load(protocol: &StackProtocol, properties: &Properties) -> Result<Planned, BuildError> {
+        let resolved = |short: &str, config: &ProtocolConfig| {
+            let mut config = config.clone();
+            attributes::resolve(short, &mut config, properties).map_err(|e| BuildError(e.0))?;
+            Ok::<_, BuildError>(config)
+        };
         let (class, id, config) = match protocol {
-            StackProtocol::Config(config) if red::is_red(&config.name) => (red::class(RedConfig::default()), 0, config.clone()),
+            StackProtocol::Config(config) if red::is_red(&config.name) => (red::class(RedConfig::default()), 0, resolved("RED", config)?),
             StackProtocol::Class(class) => (class.clone(), registry::protocol_id(class.name()), ProtocolConfig::new(class.name())),
             StackProtocol::Config(config) => match registry::load(&config.name)? {
                 // ported as an application's protocol is made, so that it hears of views and of start and stop
-                Loaded::JGroups("FILE_PING", id) => (file_ping::class(FilePingConfig::default()), id, config.clone()),
-                Loaded::JGroups("FRAG4", id) => (frag4::class(Frag4Config::default()), id, config.clone()),
-                Loaded::JGroups(name, id) => return Ok(Planned { name: name.to_string(), id, config: Some(config.clone()), class: None }),
+                Loaded::JGroups("FILE_PING", id) => (file_ping::class(FilePingConfig::default()), id, resolved("FILE_PING", config)?),
+                Loaded::JGroups("FRAG4", id) => (frag4::class(Frag4Config::default()), id, resolved("FRAG4", config)?),
+                Loaded::JGroups(name, id) => return Ok(Planned { name: name.to_string(), id, config: Some(resolved(name, config)?), class: None }),
                 Loaded::Application(class, id) => (class, id, config.clone()),
             },
         };
@@ -142,7 +147,7 @@ pub fn supported_protocols() -> Vec<&'static str> {
 fn load_all(stack: &ProtocolStack) -> Result<Vec<Planned>, BuildError> {
     let mut planned = Vec::with_capacity(stack.protocols().len() + DEFAULTED.len());
     for protocol in stack.protocols() {
-        let p = Planned::load(protocol)?;
+        let p = Planned::load(protocol, stack.properties())?;
         if p.class.is_none() && !is_supported_protocol(&p.name) {
             let name = p.config.as_ref().map_or(p.name.as_str(), |c| c.name.as_str());
             return Err(BuildError(format!("unsupported protocol {name}: jgroups-rs runs {}, {}", TRANSPORTS.join(", "), KNOWN.join(", "))));
@@ -150,6 +155,13 @@ fn load_all(stack: &ProtocolStack) -> Result<Vec<Planned>, BuildError> {
         planned.push(p);
     }
     Ok(planned)
+}
+
+/// [`ProtocolStack::effective_attributes`].
+pub(super) fn effective(stack: &ProtocolStack) -> Result<Vec<ProtocolConfig>, BuildError> {
+    // one this crate does not run is listed too: an application reads `JDBC_PING2`'s before putting its class there
+    let planned = stack.protocols().iter().map(|p| Planned::load(p, stack.properties()));
+    planned.map(|p| p.map(|p| p.config.unwrap_or_else(|| ProtocolConfig::new(&p.name)))).collect()
 }
 
 /// The transport of the stack and the protocols above it in the stack's own order (bottom first), with the defaulted
