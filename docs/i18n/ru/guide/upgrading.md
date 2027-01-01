@@ -53,6 +53,7 @@
 - `send_buf_size`, `recv_buf_size` и `linger` у `TCP` применяются к сокетам, а `SocketOptions` передаёт их фабрике сокетов.
 - `jgroups.bind_addr`, `jgroups.bind_port`, `jgroups.external_addr` и `jgroups.external_port` из окружения теперь
   переопределяют атрибуты транспорта, как в JGroups.
+- У `FdSock2Config` два новых поля, `external_addr` и `external_port`; создавайте его с `..Default::default()`.
 
 Код, использующий модуль `wire` или типы обнаружения, меняется вместе с форматом:
 

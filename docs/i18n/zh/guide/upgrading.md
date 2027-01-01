@@ -44,6 +44,7 @@ JGroups 5.3 的线路格式与 5.2 不兼容：`0.2.0` 使用新格式，因此�
 - `TCP` 的 `send_buf_size`、`recv_buf_size` 和 `linger` 现在会生效，并由 `SocketOptions` 传给套接字工厂。
 - 环境变量中的 `jgroups.bind_addr`、`jgroups.bind_port`、`jgroups.external_addr` 和 `jgroups.external_port`
   现在会像在 JGroups 中一样覆盖传输层属性。
+- `FdSock2Config` 新增两个字段 `external_addr` 和 `external_port`；请用 `..Default::default()` 构造。
 
 使用 `wire` 模块或发现类型的代码需要随之修改：
 

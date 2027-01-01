@@ -174,6 +174,7 @@ lib::protocols::fd_all3::tests::bitmap_needs_to_suspect_once_every_bit_clear	por
 lib::protocols::fd_all3::tests::config_computes_ceil_bits	own	-	-
 lib::protocols::fd_all3::tests::timeout_checker_suspects_a_silent_member_and_reports_when_local_is_first_eligible	own	-	-
 lib::protocols::fd_all3::tests::view_change_seeds_bitmaps_for_new_members_without_resetting_existing_ones	own	-	-
+lib::protocols::fd_sock2::server::tests::a_server_with_an_external_address_tells_its_peers_that_one	own	-	-
 lib::protocols::frag2::tests::a_departed_sender_s_incomplete_reassembly_table_is_dropped_on_view_change	own	-	-
 lib::protocols::frag2::tests::a_message_over_frag_size_is_split_into_multiple_fragments	own	-	-
 lib::protocols::frag2::tests::a_message_under_frag_size_is_not_fragmented	own	-	-
@@ -713,6 +714,7 @@ stack_infinispan_test::a_tls_attribute_is_never_accepted_silently	own	-	-
 stack_infinispan_test::an_override_the_configuration_lacks_is_jgroups_value_too	own	-	-
 stack_infinispan_test::every_attribute_the_file_or_a_property_sets_has_jgroups_value	own	-	-
 stack_infinispan_test::sizes_and_times_convert_as_jgroups_converts_them	own	-	-
+stack_infinispan_test::the_external_address_is_what_another_member_gets_and_dials	own	-	-
 stack_infinispan_test::the_protocol_list_is_jgroups_own	own	-	-
 stack_infinispan_test::the_protocols_settings_are_jgroups_effective_values	own	-	-
 stack_infinispan_test::two_nodes_on_the_stack_form_a_view_exchange_large_messages_and_survive_a_leave	own	-	-

@@ -13,8 +13,7 @@
 //! learns the cluster's name and a member's address by asking, and by taking the place of a watched member's
 //! connection and closing it makes a live member suspected, which `VERIFY_SUSPECT2` then checks over the transport.
 //!
-//! Needs `TCP`: `SHARED_LOOPBACK` has no IP address to listen on. Not ported: `external_addr`, `external_port`,
-//! `linger`, the suspect history and the JMX operations.
+//! Needs `TCP`: `SHARED_LOOPBACK` has no IP address to listen on. Not ported: `linger`, the suspect history and the JMX operations.
 
 mod server;
 
@@ -45,6 +44,11 @@ use crate::wire::stream::{WireError, WireReader, WireResult};
 pub struct FdSock2Config {
     /// `bind_addr`: the interface to listen on; `None` is the transport's.
     pub bind_addr: Option<IpAddr>,
+    /// `external_addr`: the address the server tells its peers instead of the one it listens on, behind a NAT.
+    pub external_addr: Option<IpAddr>,
+    /// `external_port`: the port that goes with [`external_addr`](Self::external_addr); `0` is the bound one. It says
+    /// nothing without that address, as in JGroups.
+    pub external_port: u16,
     /// `offset`: from the transport's port to the first port tried (default 100).
     pub offset: u32,
     /// `port_range`: how many further ports are tried (default 3).
@@ -65,6 +69,8 @@ impl Default for FdSock2Config {
     fn default() -> FdSock2Config {
         FdSock2Config {
             bind_addr: None,
+            external_addr: None,
+            external_port: 0,
             offset: 100,
             port_range: 3,
             client_bind_port: 0,
@@ -90,6 +96,11 @@ impl FdSock2Config {
             let resolved = crate::conf::bind_addr::resolve_bind_addr(v);
             out.bind_addr = Some(resolved.map_err(|e| BuildError(format!("FD_SOCK2: {e}")))?);
         }
+        if let Some(v) = cfg.get("external_addr") {
+            let resolved = crate::conf::bind_addr::resolve_bind_addr(v);
+            out.external_addr = Some(resolved.map_err(|e| BuildError(format!("FD_SOCK2: external_addr: {e}")))?);
+        }
+        read(cfg, "external_port", &mut out.external_port)?;
         read(cfg, "offset", &mut out.offset)?;
         read(cfg, "port_range", &mut out.port_range)?;
         read(cfg, "client_bind_port", &mut out.client_bind_port)?;
@@ -260,8 +271,11 @@ impl FdSock2 {
             return Err(BuildError("FD_SOCK2 needs a transport with an IP address (TCP)".into()));
         };
         let ports = self.config.ports(port);
-        let settings =
-            Settings { connect_timeout: self.config.connect_timeout, client_bind_port: self.config.client_bind_port };
+        let settings = Settings {
+            connect_timeout: self.config.connect_timeout,
+            client_bind_port: self.config.client_bind_port,
+            external: self.config.external_addr.map(|ip| (ip, self.config.external_port)),
+        };
         let (incoming, mut frames) = mpsc::channel(64);
         let server = Server::bind(self.config.bind_addr.unwrap_or(ip), &ports, settings, incoming)
             .await
