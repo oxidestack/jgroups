@@ -55,7 +55,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/FlowControlUnitTest` | in | adapted | flow control: UFC, MFC |
 | `junit-functional/protocols/GMS_MergeTest` | in | adapted | merge: MERGE3 and GMS |
 | `junit-functional/protocols/INJECT_VIEWTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
-| `junit-functional/protocols/MFC_Test` | in | partial 1/3 | flow control: UFC, MFC |
+| `junit-functional/protocols/MFC_Test` | in | adapted | flow control: UFC, MFC |
 | `junit-functional/protocols/NAKACK2_NoRetransmissionTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
 | `junit-functional/protocols/NAKACK2_RetransmissionTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
 | `junit-functional/protocols/NAKACK_Delivery_Test` | in | adapted | NAKACK2 delivery, retransmission and digests |

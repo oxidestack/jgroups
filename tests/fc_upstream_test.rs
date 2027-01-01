@@ -1,14 +1,16 @@
-//! Upstream's flow control tests that connect channels: `FlowControlUnitTest`, `UFC_Test` and `FCTest` of JGroups
-//! 5.3.16. A thread blocked in `JChannel.send` is here a send that has not returned, counted by
+//! Upstream's flow control tests that connect channels: `FlowControlUnitTest`, `UFC_Test`, `MFC_Test` and `FCTest` of JGroups
+//! 5.3.16. Their `UFC_NB` and `MFC_NB` rows are not run. A thread blocked in `JChannel.send` is here a send that has not returned, counted by
 //! `Ufc::num_waiting_to` or `Mfc::num_waiting`; upstream's `RpcDispatcher` calls are plain messages.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use jgroups::channel::{JChannel, UpHandler};
-use jgroups::stack::BoxFuture;
+use jgroups::stack::{BoxFuture, Position, Protocol, ProtocolClass};
 use jgroups::wire::address::Address;
+use jgroups::wire::header::{FC_REPLENISH, HeaderValue, NAKACK_MSG};
+use jgroups::wire::ids::{PROT_ID_MFC, PROT_ID_NAKACK2};
 use jgroups::wire::message::{FLAG_OOB, Message, Payload, TRANSIENT_FLAG_DONT_LOOPBACK};
 use jgroups::wire::view::View;
 use tokio::sync::mpsc;
@@ -105,6 +107,118 @@ async fn ufc_blocking_and_stop() {
     install_view_without(&[&b, &d]).await;
     for channel in [&d, &c, &b] {
         channel.close().await;
+    }
+}
+
+// -------------------------------------------------- MFC_Test --------------------------------------------------
+
+/// `MFC_Test.inject`: `MFC` with `max_credits` of 10,000 above `GMS`.
+const MFC_10000: &str = "<MFC max_credits=\"10000\" max_block_time=\"60000\"/><FRAG2 frag_size=\"8000\"/>";
+
+/// A blocks threads on sending messages to C. When A is stopped, the threads should unblock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mfc_blocking_and_stop() {
+    let a = channel("MFC_Test", "A", MFC_10000).await;
+    let b = channel("MFC_Test", "B", MFC_10000).await;
+    // C has no MFC, it sends no credits: A's threads sending to it block
+    let c = channel("MFC_Test", "C", "<FRAG2 frag_size=\"8000\"/>").await;
+    let d = channel("MFC_Test", "D", MFC_10000).await;
+    same_view(&[&a, &b, &c, &d]).await;
+
+    // uses up the 10,000 initial credits, so the next threads block on C
+    for ch in [&a, &b, &d] {
+        ch.send(None, vec![0; 9950]).await.unwrap();
+    }
+    let threads = senders(&a, None, 10, 1000);
+    let mfc = a.mfc().unwrap();
+    wait_until("ten senders waiting", async || mfc.num_waiting() == 10).await;
+    assert!(threads.iter().all(|t| !t.is_finished()));
+
+    a.close().await;
+    terminated(threads).await;
+
+    install_view_without(&[&b, &d]).await;
+    for channel in [&d, &c, &b] {
+        channel.close().await;
+    }
+}
+
+const NUM_SWITCHED: usize = 1000;
+/// A little over 1,000 bytes, as upstream's `ObjectMessage` of a `byte[1000]` counts, so that 1,000 of them are more
+/// than the credits there are.
+const SWITCHED_SIZE: usize = 1005;
+
+/// `DROP` with the two down filters of `testSwitchDiscardingMessages`.
+struct Drop1000(AtomicBool);
+
+impl Protocol for Drop1000 {
+    fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {
+        let under_1000 = matches!(msg.get_header(PROT_ID_NAKACK2),
+            Some(HeaderValue::NakAck(h)) if h.kind == NAKACK_MSG && h.seqno < NUM_SWITCHED as i64 - 10);
+        let credit_rsp = matches!(msg.get_header(PROT_ID_MFC), Some(HeaderValue::Fc(h)) if h.kind == FC_REPLENISH);
+        let drop = self.0.load(Ordering::SeqCst) && (under_1000 || credit_rsp);
+        Box::pin(std::future::ready((!drop).then_some(msg)))
+    }
+}
+
+/// `MFC` below `NAKACK2`: every member sends 1,000 messages and blocks, a switch drops messages 1 to 989 and every
+/// credit response; once it is back to normal, a `CREDIT_REQUEST` gets the credits and all messages arrive.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn switch_discarding_messages() {
+    let xml = format!(
+        "<config><SHARED_LOOPBACK/><SHARED_LOOPBACK_PING/><MFC max_credits=\"{}\" max_block_time=\"2000\"/><pbcast.NAKACK2/>\
+         <UNICAST3/><pbcast.STABLE/><pbcast.GMS join_timeout=\"1000\"/><FRAG2 frag_size=\"8000\"/></config>",
+        NUM_SWITCHED * 1000
+    );
+    let mut channels = Vec::new();
+    let mut counts = Vec::new();
+    for _ in 0..4 {
+        let ch = Arc::new(JChannel::new(&xml).await.unwrap());
+        tokio::time::timeout(WAIT, ch.connect("MFC_Test switch")).await.unwrap().unwrap();
+        let count = Arc::new(AtomicUsize::new(0));
+        ch.set_up_handler(Some(Arc::new(Count(count.clone())))).await;
+        channels.push(ch);
+        counts.push(count);
+    }
+    same_view(&[&channels[0], &channels[1], &channels[2], &channels[3]]).await;
+
+    let mut switches = Vec::new();
+    for ch in &channels {
+        let switch = Arc::new(Drop1000(AtomicBool::new(true)));
+        let class = ProtocolClass::instance("org.example.DROP", switch.clone());
+        ch.stack().insert(class, Position::Above, "SHARED_LOOPBACK").await.unwrap();
+        switches.push(switch);
+    }
+
+    let all = counts.clone();
+    let waiting: Vec<_> = channels.iter().map(|c| c.mfc().unwrap()).collect();
+    // removes the switch once a sender blocks for want of credits, as one of the sends below will
+    let remover = tokio::spawn(async move {
+        let _ = tokio::time::timeout(Duration::from_secs(3), async {
+            while waiting.iter().all(|m| m.num_waiting() == 0) && all.iter().any(|c| c.load(Ordering::SeqCst) < NUM_SWITCHED * 4) {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await;
+        for switch in switches {
+            switch.0.store(false, Ordering::SeqCst);
+        }
+    });
+
+    tokio::time::timeout(Duration::from_secs(60), async {
+        for _ in 0..NUM_SWITCHED {
+            for ch in &channels {
+                ch.send(None, vec![0; SWITCHED_SIZE]).await.unwrap();
+            }
+        }
+    })
+    .await
+    .expect("a sender stalled");
+    remover.await.unwrap();
+
+    wait_until("every member has every message", async || counts.iter().all(|c| c.load(Ordering::SeqCst) >= NUM_SWITCHED * 4)).await;
+    for ch in channels.iter().rev() {
+        ch.close().await;
     }
 }
 
@@ -269,7 +383,7 @@ struct Count(Arc<AtomicUsize>);
 
 impl UpHandler for Count {
     fn up<'a>(&'a self, _sender: Address, _msg: Message) -> BoxFuture<'a, ()> {
-        self.0.fetch_add(1, Ordering::Relaxed);
+        self.0.fetch_add(1, Ordering::SeqCst);
         Box::pin(std::future::ready(()))
     }
 }
@@ -286,6 +400,6 @@ async fn reception_of_all_messages() {
     for _ in 0..NUM_MSGS {
         ch.send(None, vec![b'0'; SIZE]).await.unwrap();
     }
-    wait_until("all messages received", async || received.load(Ordering::Relaxed) >= NUM_MSGS).await;
+    wait_until("all messages received", async || received.load(Ordering::SeqCst) >= NUM_MSGS).await;
     ch.close().await;
 }
