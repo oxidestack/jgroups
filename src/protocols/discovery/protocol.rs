@@ -66,9 +66,9 @@ impl TcpPing {
     /// only caller.
     pub async fn find_members(&self, cluster_name: &str, break_on_coord_rsp: bool, timeout: Duration) -> Responses {
         self.set_cluster_name(cluster_name).await;
-        let (mut targets, _unresolved) = match *self.tcp.local_address() {
-            Address::IpAddress { ip, .. } => self.config.resolve_initial_hosts_for(ip),
-            _ => self.config.resolve_initial_hosts(),
+        let (mut targets, _unresolved) = match self.tcp.bind_ip() {
+            Some(ip) => self.config.resolve_initial_hosts_for(ip),
+            None => self.config.resolve_initial_hosts(),
         };
         self.tcp.set_address_finder(self.address_finder(cluster_name, targets.clone()));
         add_dynamic(&mut targets, &self.dynamic_hosts);

@@ -33,6 +33,15 @@ pub trait Transport: Send + Sync {
     /// The transport's own address: its physical address for `TCP`, the logical one for `SHARED_LOOPBACK`.
     fn local_address(&self) -> &Address;
 
+    /// `TP.getBindAddr()`: the address the transport listens on, which gives the protocols their address family. It
+    /// differs from [`local_address`](Self::local_address) with an `external_addr`. `None`: no IP address.
+    fn bind_ip(&self) -> Option<std::net::IpAddr> {
+        match *self.local_address() {
+            Address::IpAddress { ip, .. } => Some(ip),
+            _ => None,
+        }
+    }
+
     /// `Event.CONNECT` reaching this transport, fired once per `JChannel::connect`/`Gms::join`
     /// call, before discovery runs. A no-op for `Tcp` (its physical address needs no per-cluster
     /// registration); `SharedLoopback` overrides this to register itself in the process-wide

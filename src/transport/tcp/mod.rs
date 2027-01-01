@@ -192,6 +192,8 @@ pub type UpMessage = (Address, Message);
 /// `TCP` (`protocols/TCP.java`): the TCP transport, one connection per peer, sending and receiving JGroups frames.
 pub struct Tcp {
     server: Arc<TcpServer>,
+    /// `TP.bind_addr`.
+    bind_ip: IpAddr,
     /// Set by `Event.CONNECT` (`Transport::connect`), read on every send (`TP.cluster_name`).
     cluster_name: std::sync::Mutex<Option<String>>,
     /// `TP.logical_addr_cache`: the logical-to-physical address mapping the transport itself owns
@@ -362,6 +364,7 @@ impl Tcp {
         Ok((
             Tcp {
                 server,
+                bind_ip: config.bind_addr,
                 cluster_name: std::sync::Mutex::new(None),
                 logical_addr_cache,
                 reaper,
@@ -580,6 +583,9 @@ impl Transport for Tcp {
     }
     fn local_address(&self) -> &Address {
         Tcp::local_address(self)
+    }
+    fn bind_ip(&self) -> Option<IpAddr> {
+        Some(self.bind_ip)
     }
     fn remember_physical<'a>(&'a self, logical: Address, physical: Address) -> BoxFuture<'a, ()> {
         Box::pin(async move { Tcp::remember_physical(self, logical, physical).await })
