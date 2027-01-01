@@ -161,7 +161,9 @@ pub async fn build_stack(protocols: &StackConfig, local_logical: Address) -> Res
     // itself never stacks two `Discovery` subclasses in MockServer's XML).
     let discovery: Arc<DiscoveryProtocol> = if let Some(cfg) = tcpping_cfg {
         let tcpping_config = TcpPingConfig::from_protocol_config(cfg).map_err(|e| BuildError(e.to_string()))?;
-        Arc::new(DiscoveryProtocol::TcpPing(Arc::new(TcpPing::new(tcp.clone(), tcpping_config, local_logical.clone(), is_coord.clone()))))
+        let send_cache = cfg.get("send_cache_on_join").map(crate::conf::convert::parse_bool).unwrap_or(true);
+        let ping = TcpPing::new(tcp.clone(), tcpping_config, local_logical.clone(), is_coord.clone()).send_cache_on_join(send_cache);
+        Arc::new(DiscoveryProtocol::TcpPing(Arc::new(ping)))
     } else if let Some(cfg) = dns_ping_cfg {
         let dns_ping_config = DnsPingConfig::from_protocol_config(cfg).map_err(|e| BuildError(e.to_string()))?;
         // `DNS_PING.init()` calls `validateProperties()` eagerly, before the channel can even
@@ -202,7 +204,7 @@ pub async fn build_stack(protocols: &StackConfig, local_logical: Address) -> Res
     }
     let merge3 = merge3_cfg.map(|cfg| Merge3::new(local_logical.clone(), tcp.clone(), discovery.clone(), Merge3Config::from_protocol_config(cfg)));
 
-    let mut view_listeners: Vec<Arc<dyn ViewListener>> = Vec::new();
+    let mut view_listeners: Vec<Arc<dyn ViewListener>> = vec![discovery.clone()];
     if let Some(u) = &ufc {
         view_listeners.push(u.clone());
     }

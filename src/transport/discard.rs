@@ -17,7 +17,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::transport::{BoxFuture, Transport};
+use crate::transport::{AddressFinder, BoxFuture, Transport};
 use crate::wire::address::Address;
 use crate::wire::message::Message;
 
@@ -200,6 +200,15 @@ impl Transport for Discard {
         self.inner.physical_for(logical)
     }
 
+    fn cached_physical<'a>(&'a self, logical: &'a Address) -> BoxFuture<'a, Option<Address>> {
+        self.inner.cached_physical(logical)
+    }
+    fn set_address_finder(&self, finder: AddressFinder) {
+        self.inner.set_address_finder(finder)
+    }
+    fn set_view_members<'a>(&'a self, members: &'a [Address]) -> BoxFuture<'a, ()> {
+        self.inner.set_view_members(members)
+    }
     fn send_wire<'a>(&'a self, physical_dest: Option<&'a Address>, msg: &'a Message) -> BoxFuture<'a, std::io::Result<()>> {
         if self.should_drop_down(msg.dest.as_ref()) {
             return Box::pin(async { Ok(()) });
