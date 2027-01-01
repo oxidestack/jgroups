@@ -2,10 +2,12 @@
 //! (`tests/vectors/stack.vectors`, recorded by `upstream-tools/stack-probe`).
 
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use jgroups::channel::JChannel;
+use tokio::net::{TcpListener, TcpStream};
 use jgroups::conf::{Properties, ProtocolConfig};
 use jgroups::protocols::discovery::jdbc_ping2::{self, JdbcPing2Config};
 use jgroups::protocols::discovery::ping_table::MemoryPingTable;
@@ -165,6 +167,8 @@ fn the_protocols_settings_are_jgroups_effective_values() {
         check("FD_SOCK2", "connect_timeout", millis(f.connect_timeout));
         check("FD_SOCK2", "min_port", f.min_port.to_string());
         check("FD_SOCK2", "max_port", f.max_port.to_string());
+        check("FD_SOCK2", "external_port", f.external_port.to_string());
+        assert_eq!(f.external_addr.map(|a| a.to_string()).as_deref(), java(case, "FD_SOCK2", "external_addr"), "{case}");
 
         let f = FdAll3Config::from_protocol_config(config("FD_ALL3"));
         check("FD_ALL3", "timeout", millis(f.timeout));
@@ -286,6 +290,63 @@ async fn a_fragment_that_does_not_fit_the_configured_bundle_is_refused() {
     let xml = r#"<config><TCP bind_addr="loopback" bundler.max_size="20k"/><TCPPING/><pbcast.GMS/><FRAG4/></config>"#;
     let error = JChannel::new(xml).await.err().expect("refused");
     assert_eq!(error.0, "frag_size (60000) has to be < TP.max_bundle_size (20000)");
+}
+
+/// A NAT in front of one member: forwards a port of its own to `to` and counts the connections it took.
+async fn forward(to: u16) -> (u16, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let taken = Arc::new(AtomicUsize::new(0));
+    let counted = taken.clone();
+    tokio::spawn(async move {
+        while let Ok((mut from, _)) = listener.accept().await {
+            counted.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut onward = TcpStream::connect(("127.0.0.1", to)).await.unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut from, &mut onward).await;
+            });
+        }
+    });
+    (port, taken)
+}
+
+/// A member with an `external_addr` and `external_port` is registered under them, and that is where another member
+/// connects to it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_external_address_is_what_another_member_gets_and_dials() {
+    let table = Arc::new(MemoryPingTable::new());
+    let bound = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let (outside, taken) = forward(bound).await;
+    let member = |tcp: String| {
+        let table = table.clone();
+        async move {
+            let xml = format!(
+                "<config><TCP bind_addr=\"127.0.0.1\" {tcp}/><JDBC_PING2/><pbcast.NAKACK2/><UNICAST3/><pbcast.STABLE/>\
+                 <pbcast.GMS join_timeout=\"500\"/></config>"
+            );
+            let mut stack = ProtocolStack::from_xml(&xml).unwrap();
+            stack.replace("JDBC_PING2", jdbc_ping2::class(JdbcPing2Config::default(), table)).unwrap();
+            JChannel::builder(stack).build().await.unwrap()
+        }
+    };
+    // first, so that the second has to dial it: it is the one the table says to ask
+    let behind = member(format!(
+        "bind_port=\"{bound}\" port_range=\"0\" external_addr=\"127.0.0.1\" external_port=\"{outside}\""
+    ))
+    .await;
+    behind.connect("nat").await.unwrap();
+    let other = member("bind_port=\"0\"".to_string()).await;
+    other.connect("nat").await.unwrap();
+    view_of(&behind, 2).await;
+
+    let rows = table.rows("nat");
+    assert!(rows.iter().any(|r| r.ip == format!("127.0.0.1:{outside}")), "{rows:?}");
+    other.send(Some(behind.local_address().clone()), b"through the NAT".to_vec()).await.unwrap();
+    assert_eq!(receive(&behind).await, b"through the NAT");
+    assert!(taken.load(Ordering::SeqCst) >= 1, "nothing dialled the external address");
+
+    other.close().await;
+    behind.close().await;
 }
 
 async fn node(table: &Arc<MemoryPingTable>, properties: Properties) -> JChannel {

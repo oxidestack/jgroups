@@ -51,6 +51,7 @@ A stack configuration is read as JGroups reads it, so some that started before a
 - `TCP`'s `send_buf_size`, `recv_buf_size` and `linger` are applied, and `SocketOptions` carries them to a socket factory.
 - `jgroups.bind_addr`, `jgroups.bind_port`, `jgroups.external_addr` and `jgroups.external_port` in the environment
   now override the transport's attributes, as in JGroups.
+- `FdSock2Config` has two new fields, `external_addr` and `external_port`; build it with `..Default::default()`.
 
 Code that uses the wire module or the discovery types changes with it:
 

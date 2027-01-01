@@ -40,5 +40,7 @@ Every other attribute of a supported protocol is checked and then ignored. Those
 | `print_local_addr` | Java prints it to standard output |
 
 Other attributes without effect may be behaviour of JGroups that is not ported: read the protocol's settings type (for
-example `GmsConfig`) for what it reads. `FD_SOCK2`'s `external_addr` and `external_port` are among them: members find
-its port from the address the transport advertises.
+example `GmsConfig`) for what it reads. `FD_SOCK2`'s `linger` is one of them.
+
+`FD_SOCK2`'s `external_addr` and `external_port` work as `TCP`'s do: they are what its server tells its peers. Members
+find each other's failure-detection port from the address the transport advertises.

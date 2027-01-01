@@ -56,6 +56,7 @@ leen de otra forma:
 - `send_buf_size`, `recv_buf_size` y `linger` de `TCP` se aplican, y `SocketOptions` los lleva a la fábrica de sockets.
 - `jgroups.bind_addr`, `jgroups.bind_port`, `jgroups.external_addr` y `jgroups.external_port` del entorno ahora
   sustituyen los atributos del transporte, como en JGroups.
+- `FdSock2Config` tiene dos campos nuevos, `external_addr` y `external_port`; constrúyalo con `..Default::default()`.
 
 El código que usa el módulo `wire` o los tipos de descubrimiento cambia con él:
 

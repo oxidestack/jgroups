@@ -67,6 +67,8 @@ impl Drop for Connection {
 pub(super) struct Settings {
     pub(super) connect_timeout: Duration,
     pub(super) client_bind_port: u16,
+    /// The address and port (`0`: the bound one) peers are told, `BaseServer.localAddress`.
+    pub(super) external: Option<(IpAddr, u16)>,
 }
 
 struct Shared {
@@ -99,6 +101,10 @@ impl Server {
             match listen(SocketAddr::new(ip, port)) {
                 Ok(listener) => {
                     let port = listener.local_addr()?.port();
+                    let (ip, port) = match settings.external {
+                        Some((ip, external)) => (ip, if external > 0 { external } else { port }),
+                        None => (ip, port),
+                    };
                     let shared = Arc::new(Shared {
                         local: Address::IpAddress { ip, scope_id: 0, port },
                         settings,
@@ -396,9 +402,38 @@ mod tests {
         }
     }
 
+    /// With an `external_addr` a server is known by it: that is the address its opening carries, as
+    /// `BaseServer.localAddress` gives it, and the one its peer keeps the connection under.
+    #[tokio::test]
+    async fn a_server_with_an_external_address_tells_its_peers_that_one() {
+        for (external_port, told) in [(4711, Some(4711)), (0, None)] {
+            let (a, mut from_a) = server().await;
+            let (incoming, _rx) = mpsc::channel(8);
+            let settings = Settings {
+                connect_timeout: Duration::from_secs(5),
+                client_bind_port: 0,
+                external: Some((Ipv4Addr::new(10, 1, 2, 3).into(), external_port)),
+            };
+            let b = Server::bind(Ipv4Addr::LOCALHOST.into(), &[0], settings, incoming).await.unwrap();
+            let Address::IpAddress { ip, port, .. } = *b.local_address() else { panic!("an IP address") };
+            assert_eq!(ip, IpAddr::from(Ipv4Addr::new(10, 1, 2, 3)));
+            match told {
+                Some(told) => assert_eq!(port, told),
+                None => assert_ne!(port, 0, "the bound port"),
+            }
+            b.send(a.local_address(), b"hello").await.unwrap();
+            match from_a.recv().await {
+                Some(Incoming::Frame(peer, _)) => assert_eq!(&peer, b.local_address()),
+                other => panic!("{other:?}"),
+            }
+            b.stop().await;
+            a.stop().await;
+        }
+    }
+
     async fn server() -> (Server, mpsc::Receiver<Incoming>) {
         let (incoming, rx) = mpsc::channel(8);
-        let settings = Settings { connect_timeout: Duration::from_secs(5), client_bind_port: 0 };
+        let settings = Settings { connect_timeout: Duration::from_secs(5), client_bind_port: 0, external: None };
         (Server::bind(Ipv4Addr::LOCALHOST.into(), &[0], settings, incoming).await.unwrap(), rx)
     }
 
