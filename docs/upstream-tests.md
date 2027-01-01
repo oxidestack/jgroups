@@ -121,7 +121,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/DrainTest` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/DynamicDiscardTest` | in | not yet | failure detection: VERIFY_SUSPECT2, FD_ALL3 |
 | `junit-functional/tests/ExpiryCacheTest` | in | not yet | type the transport reaches (timer, physical address cache) |
-| `junit-functional/tests/ExtendedUUIDTest` | in | not yet | wire: marshalled types and headers |
+| `junit-functional/tests/ExtendedUUIDTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/FCTest` | in | not yet | flow control: UFC, MFC |
 | `junit-functional/tests/FalseSuspicionTest` | in | not yet | failure detection: VERIFY_SUSPECT2, FD_ALL3 |
 | `junit-functional/tests/FastArrayTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
@@ -135,7 +135,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/InetAddressChecksTest` | in | adapted | XML configuration and property conversion |
 | `junit-functional/tests/IntHashMapTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/InterruptTest` | out | - | JVM threads and thread pools |
-| `junit-functional/tests/IpAddressTest` | in | not yet | wire: marshalled types and headers |
+| `junit-functional/tests/IpAddressTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/JDBC_PING2_Test` | in | no test methods | JDBC_PING2; the class is empty in 5.3.16 |
 | `junit-functional/tests/JmxTest` | out | - | JMX and statistics only read through it |
 | `junit-functional/tests/LargeMergeTest` | in | not yet | merge: MERGE3 and GMS |
@@ -143,7 +143,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/LeaveTest` | in | no test methods | GMS: join, leave, view change |
 | `junit-functional/tests/LockServiceConcurrencyTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/LongMessageTest` | in | not yet | wire: marshalled types and headers |
-| `junit-functional/tests/MembershipTest` | in | partial 13/17 | type of the membership protocols (view, view id, membership, digest) |
+| `junit-functional/tests/MembershipTest` | in | ported | type of the membership protocols (view, view id, membership, digest) |
 | `junit-functional/tests/MergeTest2` | in | not yet | merge: MERGE3 and GMS |
 | `junit-functional/tests/MergeTest3` | in | not yet | merge: MERGE3 and GMS |
 | `junit-functional/tests/MergeTest4` | in | ported | merge: MERGE3 and GMS |
@@ -217,8 +217,8 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/UtilTest` | in | adapted | XML configuration and property conversion |
 | `junit-functional/tests/VersionTest` | in | partial 6/10 | wire: marshalled types and headers |
 | `junit-functional/tests/ViewHandlerTest` | in | partial 22/23 | GMS: join, leave, view change |
-| `junit-functional/tests/ViewIdTest` | in | not yet | type of the membership protocols (view, view id, membership, digest) |
-| `junit-functional/tests/ViewTest` | in | partial 18/21 | type of the membership protocols (view, view id, membership, digest) |
+| `junit-functional/tests/ViewIdTest` | in | ported | type of the membership protocols (view, view id, membership, digest) |
+| `junit-functional/tests/ViewTest` | in | adapted | type of the membership protocols (view, view id, membership, digest) |
 | `junit-functional/tests/XmlParseTest` | in | adapted | XML configuration and property conversion |
 
 ## junit
@@ -497,3 +497,6 @@ needs the sources: `git submodule update --init upstream`.
 | `ProtocolConfigurationTest#testConfigurableObject` | `@Component` on an object a Java class name makes by reflection |
 | `InetAddressChecksTest#testWhichIPStacksAvailable` | asserts nothing; it prints `Util.isStackAvailable` |
 | `NAKACK2_NoRetransmissionTest#testThreadPoolDiscardingMessages` | fills the Java transport's thread pool until it rejects; the port has no pool that rejects a message |
+| `ExtendedUUIDTest#testSiteMaster` | `SiteMaster`, a RELAY address type; RELAY is in no cache-stack value |
+| `ExtendedUUIDTest#testSiteUUID` | `SiteUUID`, a RELAY address type; RELAY is in no cache-stack value |
+| `ViewTest#testConstructor` | Java null: `new View(creator, id, null)` must throw, and a member list here cannot be null |

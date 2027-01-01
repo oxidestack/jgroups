@@ -56,7 +56,7 @@ pub(super) fn uuid_from_string(text: &str) -> Option<Address> {
 
 /// `IpAddress.toString`: `InetAddress.getHostAddress()`, which writes all eight groups of an IPv6 address, then
 /// `:port`. A UUID prints in its long form.
-pub(super) fn ip_to_string(address: &Address) -> String {
+pub(crate) fn ip_to_string(address: &Address) -> String {
     let Address::IpAddress { ip, scope_id, port } = address else { return address_as_string(address) };
     let mut out = String::with_capacity(48);
     match ip {
@@ -77,7 +77,7 @@ pub(super) fn ip_to_string(address: &Address) -> String {
 }
 
 /// `new IpAddress(String)`: the port after the last `:`, what is before it an address or a host name. Without a `:`
-/// the port is 0.
+/// the port is 0. Of a name with addresses of both kinds the IPv4 one is taken, as `InetAddress.getByName` does.
 pub(super) fn ip_from_string(text: &str) -> Option<Address> {
     let (host, port) = match text.rsplit_once(':') {
         Some((host, port)) => (host, port.parse::<u16>().ok()?),
@@ -93,7 +93,7 @@ pub(super) fn ip_from_string(text: &str) -> Option<Address> {
         // `InetAddress.getByName` makes an `Inet4Address` of an IPv4-mapped address
         Ok(IpAddr::V6(v6)) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
         Ok(ip) => ip,
-        Err(_) => (host, port).to_socket_addrs().ok()?.next()?.ip(),
+        Err(_) => (host, port).to_socket_addrs().ok()?.map(|a| a.ip()).min_by_key(IpAddr::is_ipv6)?,
     };
     Some(Address::IpAddress { ip, scope_id, port })
 }

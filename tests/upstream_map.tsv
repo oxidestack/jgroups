@@ -1159,3 +1159,51 @@ tcp_5_3_test::a_peer_that_does_not_say_who_it_is_is_dropped_after_peer_addr_read
 tcp_5_3_test::a_connected_channel_keeps_its_name	own	-	-
 tcp_5_3_test::a_round_trip_time_request_is_answered_as_jgroups_answers_it	own	-	-
 tcp_5_3_test::tcpping_keeps_the_hosts_of_the_bind_address_family	own	-	-
+ip_address_test::test_constructor	ported	IpAddressTest#testConstructor	-
+ip_address_test::test_unknown_address	adapted	IpAddressTest#testUnknownAddress	a name under .invalid; no address is None, not an UnknownHostException
+ip_address_test::test_copy	ported	IpAddressTest#testCopy	-
+ip_address_test::test_equality	ported	IpAddressTest#testEquality	-
+ip_address_test::test_equality_with_dns_round_robin	adapted	IpAddressTest#testEqualityWithDnsRoundRobin	an IpAddress holds no host name to differ in
+ip_address_test::test_inequality	adapted	IpAddressTest#testInequality	a documentation address where upstream looks up www.ibm.com
+ip_address_test::test_same_host	adapted	IpAddressTest#testSameHost	a documentation address where upstream looks up www.ibm.com
+ip_address_test::test_not_same_host	adapted	IpAddressTest#testNotSameHost	a documentation address where upstream looks up www.ibm.com
+ip_address_test::test_compare_to	ported	IpAddressTest#testCompareTo	-
+ip_address_test::test_compare_time	adapted	IpAddressTest#testCompareTime	no timing is printed
+ip_address_test::test_hashcode	ported	IpAddressTest#testHashcode	-
+ip_address_test::test_hashcode_time	adapted	IpAddressTest#testHashcodeTime	no timing is printed
+ip_address_test::test_ipv6_with_streamable	ported	IpAddressTest#testIPv6WithStreamable	-
+ip_address_test::test_streamable	ported	IpAddressTest#testStreamable	-
+ip_address_test::test_streamable_with_high_port	ported	IpAddressTest#testStreamableWithHighPort	-
+ip_address_test::test_streamable_additional_data	adapted	IpAddressTest#testStreamableAdditionalData	a documentation address where upstream looks up www.ibm.com
+extended_uuid_test::test_creation	ported	ExtendedUUIDTest#testCreation	-
+extended_uuid_test::test_flags	ported	ExtendedUUIDTest#testFlags	-
+extended_uuid_test::test_flags_2	adapted	ExtendedUUIDTest#testFlags2	an ExtendedUUID's flags: the FlagsUUID superclass has no type of its own
+extended_uuid_test::test_put	adapted	ExtendedUUIDTest#testPut	a value is a byte string, not a serialized Java object
+extended_uuid_test::test_add_contents	adapted	ExtendedUUIDTest#testAddContents	a value is a byte string, not a serialized Java object; null is the empty value
+extended_uuid_test::test_remove	adapted	ExtendedUUIDTest#testRemove	a value is a byte string, not a serialized Java object
+extended_uuid_test::test_resize	adapted	ExtendedUUIDTest#testResize	a value is a byte string, not a serialized Java object
+extended_uuid_test::test_resize_beyond_255	adapted	ExtendedUUIDTest#testResizeBeyond255	put returns an error where upstream throws
+extended_uuid_test::test_copy	adapted	ExtendedUUIDTest#testCopy	a value is a byte string, not a serialized Java object
+extended_uuid_test::test_marshalling	adapted	ExtendedUUIDTest#testMarshalling	a value is a byte string, not a serialized Java object
+extended_uuid_test::test_marshalling_null_hash_map	ported	ExtendedUUIDTest#testMarshallingNullHashMap	-
+extended_uuid_test::test_marshalling_large_values	ported	ExtendedUUIDTest#testMarshallingLargeValues	-
+extended_uuid_test::test_marshalling_with_null_values	adapted	ExtendedUUIDTest#testmarshallingWithNullValues	a value is a byte string, not a serialized Java object; null is the empty value, and the copy read back is checked too
+extended_uuid_test::test_marshalling_with_removal	adapted	ExtendedUUIDTest#testMarshallingWithRemoval	a value is a byte string, not a serialized Java object
+extended_uuid_test::test_print_function	ported	ExtendedUUIDTest#testPrintFunction	-
+view_id_test::test_0	ported	ViewIdTest#test0	-
+view_id_test::test_1	ported	ViewIdTest#test1	-
+view_id_test::test_copy	ported	ViewIdTest#testCopy	-
+view_id_test::test_compare_to	ported	ViewIdTest#testCompareTo	-
+view_id_test::test_compare_to_2	ported	ViewIdTest#testCompareTo2	-
+view_id_test::test_compare_to_3	ported	ViewIdTest#testCompareTo3	-
+view_id_test::test_compare_to_with_same_id	ported	ViewIdTest#testCompareToWithSameID	-
+view_id_test::test_hash_code	ported	ViewIdTest#testHashCode	-
+lib::util::membership::tests::test_clone	ported	MembershipTest#testClone	-
+lib::util::membership::tests::test_copy	ported	MembershipTest#testCopy	-
+lib::util::membership::tests::test_add_vector	ported	MembershipTest#testAddVector	-
+lib::util::membership::tests::test_get_members	ported	MembershipTest#testGetMembers	-
+lib::wire::view::tests::a_marshalled_view_keeps_its_members	adapted	ViewTest#testGetMembers	that a shared view cannot be changed is checked by the compiler
+lib::wire::view::tests::a_shared_view_is_the_same_view	adapted	ViewTest#testCopy	that a shared view cannot be changed is checked by the compiler
+ip_address_test::the_ipv6_scope_is_not_part_of_the_identity	own	-	-
+ip_address_test::an_ipv6_address_prints_as_java_prints_it	own	-	-
+extended_uuid_test::an_extended_uuid_prints_as_java_prints_it	own	-	-

@@ -18,7 +18,8 @@ use crate::wire::stream::{WireError, WireReader, WireResult, WireWrite};
 /// implementations in scope.
 ///
 /// Equality and hash are `UUID.equals` and `hashCode`: a `UUID` and an `ExtendedUUID` with the same 128 bits are the
-/// same address, whatever flags and entries the latter carries. `transport::tcp::TcpServer` keys its connection map by
+/// same address, whatever flags and entries the latter carries. Two `IpAddress`es are equal on the address and the
+/// port, whatever their IPv6 scope (`Inet6Address.equals`). `transport::tcp::TcpServer` keys its connection map by
 /// peer `Address`, matching upstream's `Map<Address,Connection> conns` (`blocks/cs/BaseServer.java:39`).
 #[derive(Debug, Clone)]
 pub enum Address {
@@ -58,9 +59,7 @@ pub enum Address {
 impl PartialEq for Address {
     fn eq(&self, other: &Address) -> bool {
         match (self, other) {
-            (Address::IpAddress { ip: a, scope_id: x, port: p }, Address::IpAddress { ip: b, scope_id: y, port: q }) => {
-                a == b && x == y && p == q
-            }
+            (Address::IpAddress { ip: a, port: p, .. }, Address::IpAddress { ip: b, port: q, .. }) => a == b && p == q,
             _ => self.uuid_bits().is_some_and(|bits| other.uuid_bits() == Some(bits)),
         }
     }
@@ -71,7 +70,7 @@ impl Eq for Address {}
 impl std::hash::Hash for Address {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         match self {
-            Address::IpAddress { ip, scope_id, port } => (ip, scope_id, port).hash(state),
+            Address::IpAddress { ip, port, .. } => (ip, port).hash(state),
             _ => self.uuid_bits().hash(state),
         }
     }
@@ -141,6 +140,106 @@ impl Address {
         }
     }
 
+    /// `ExtendedUUID.randomUUID(String)`: a fresh `ExtendedUUID` without flags or entries, cached under `name`.
+    pub fn random_extended_uuid(name: Option<&str>) -> Address {
+        let Address::Uuid { most_sig_bits, least_sig_bits } = Address::random_uuid() else { unreachable!("random_uuid is a UUID") };
+        let address = Address::ExtendedUuid { most_sig_bits, least_sig_bits, flags: 0, entries: Vec::new() };
+        if let Some(name) = name {
+            crate::util::name_cache::add(&address, name);
+        }
+        address
+    }
+
+    /// `FlagsUUID.setFlag`: sets the bits of `flag`, sign-extended as Java widens a `short`. No effect on an address
+    /// that is not an `ExtendedUUID`, as with the other flag and entry methods.
+    pub fn set_flag(&mut self, flag: i16) -> &mut Address {
+        if let Address::ExtendedUuid { flags, .. } = self {
+            *flags |= i32::from(flag);
+        }
+        self
+    }
+
+    /// `FlagsUUID.clearFlag`.
+    pub fn clear_flag(&mut self, flag: i16) -> &mut Address {
+        if let Address::ExtendedUuid { flags, .. } = self {
+            *flags &= !i32::from(flag);
+        }
+        self
+    }
+
+    /// `FlagsUUID.isFlagSet`: every bit of `flag` is set; `false` for an address without flags.
+    pub fn is_flag_set(&self, flag: i16) -> bool {
+        matches!(self, Address::ExtendedUuid { flags, .. } if flags & i32::from(flag) == i32::from(flag))
+    }
+
+    /// `ExtendedUUID.put`: sets the value of `key`. An empty `value` is Java's `null`.
+    ///
+    /// Errors, leaving the address as it was, where upstream throws: a value of more than 255 bytes, a new key beyond
+    /// 255 entries; and on an address that holds no entries.
+    pub fn put(&mut self, key: impl AsRef<[u8]>, value: impl AsRef<[u8]>) -> Result<&mut Address, PutError> {
+        let (key, value) = (key.as_ref(), value.as_ref());
+        let Address::ExtendedUuid { entries, .. } = self else { return Err(PutError::NotExtended) };
+        if value.len() > MAX_ENTRY {
+            return Err(PutError::ValueTooLong(value.len()));
+        }
+        match entries.iter().position(|(k, _)| k == key) {
+            Some(at) => entries[at].1 = value.to_vec(),
+            None if entries.len() >= MAX_ENTRY => return Err(PutError::Full),
+            None => entries.push((key.to_vec(), value.to_vec())),
+        }
+        Ok(self)
+    }
+
+    /// `ExtendedUUID.get`: the value of `key`; `None` when the key is absent or its value is empty, which is how a
+    /// `null` value arrives off the wire. [`Address::key_exists`] tells the two apart.
+    pub fn get(&self, key: impl AsRef<[u8]>) -> Option<&[u8]> {
+        let value = self.entries().iter().find(|(k, _)| k == key.as_ref()).map(|(_, v)| v.as_slice());
+        value.filter(|v| !v.is_empty())
+    }
+
+    /// `ExtendedUUID.remove`: drops `key` and returns its value, `None` as for [`Address::get`].
+    pub fn remove(&mut self, key: impl AsRef<[u8]>) -> Option<Vec<u8>> {
+        let Address::ExtendedUuid { entries, .. } = self else { return None };
+        let at = entries.iter().position(|(k, _)| k == key.as_ref())?;
+        Some(entries.remove(at).1).filter(|v| !v.is_empty())
+    }
+
+    /// `ExtendedUUID.keyExists`.
+    pub fn key_exists(&self, key: impl AsRef<[u8]>) -> bool {
+        self.entries().iter().any(|(k, _)| k == key.as_ref())
+    }
+
+    /// The entries of an `ExtendedUUID`, in wire order (`ExtendedUUID.length` is their number); empty for any other
+    /// address.
+    pub fn entries(&self) -> &[(Vec<u8>, Vec<u8>)] {
+        match self {
+            Address::ExtendedUuid { entries, .. } => entries,
+            _ => &[],
+        }
+    }
+
+    /// `ExtendedUUID.addContents`: all of `other`'s flags, and its entries under keys this address does not have yet.
+    /// Errors as [`Address::put`] does.
+    pub fn add_contents(&mut self, other: &Address) -> Result<(), PutError> {
+        if let (Address::ExtendedUuid { flags, .. }, Address::ExtendedUuid { flags: more, .. }) = (&mut *self, other) {
+            *flags |= *more;
+        }
+        for (key, value) in other.entries() {
+            if !self.key_exists(key) {
+                self.put(key, value)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `Util.sameHost`: both are `IpAddress`es with the same `InetAddress.getHostAddress()`, the scope included.
+    pub fn same_host(one: Option<&Address>, two: Option<&Address>) -> bool {
+        match (one, two) {
+            (Some(Address::IpAddress { ip: a, scope_id: x, .. }), Some(Address::IpAddress { ip: b, scope_id: y, .. })) => a == b && x == y,
+            _ => false,
+        }
+    }
+
     /// `UUID.serializedSize()` / `FlagsUUID.serializedSize()` / `ExtendedUUID.serializedSize()` /
     /// `IpAddress.serializedSize()`.
     pub fn serialized_size(&self) -> usize {
@@ -200,6 +299,32 @@ impl Address {
         }
     }
 }
+
+/// The most entries an `ExtendedUUID` holds, and the most bytes a value takes: each count is one byte on the wire.
+const MAX_ENTRY: usize = 0xff;
+
+/// Why [`Address::put`] or [`Address::add_contents`] stored nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PutError {
+    /// The value has this many bytes, more than 255.
+    ValueTooLong(usize),
+    /// The address already holds 255 entries.
+    Full,
+    /// The address is not an `ExtendedUUID`.
+    NotExtended,
+}
+
+impl std::fmt::Display for PutError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PutError::ValueTooLong(len) => write!(f, "value has to be <= {MAX_ENTRY} bytes (was {len})"),
+            PutError::Full => write!(f, "the hashmap cannot exceed {MAX_ENTRY} entries"),
+            PutError::NotExtended => f.write_str("only an ExtendedUUID holds entries"),
+        }
+    }
+}
+
+impl std::error::Error for PutError {}
 
 /// The most an address read once may be copied into within one frame, in bytes of its variable part.
 pub(crate) const MAX_COPIED: usize = 16 << 20;

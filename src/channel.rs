@@ -633,18 +633,9 @@ fn merge_addresses(mut addresses: Vec<Address>) -> Address {
     }
     let mut extended = addresses.into_iter().filter(|a| matches!(a, Address::ExtendedUuid { .. }));
     let Some(mut merged) = extended.next() else { return Address::random_uuid() };
-    if let Address::ExtendedUuid { flags, entries, .. } = &mut merged {
-        for other in extended {
-            // `FlagsUUID.addContents`, `ExtendedUUID.addContents`
-            if let Address::ExtendedUuid { flags: f, entries: more, .. } = other {
-                *flags |= f;
-                for (key, value) in more {
-                    if !entries.iter().any(|(k, _)| *k == key) {
-                        entries.push((key, value));
-                    }
-                }
-            }
-        }
+    for other in extended {
+        // past 255 entries JGroups throws; here the address keeps the ones it has room for
+        let _ = merged.add_contents(&other);
     }
     merged
 }
