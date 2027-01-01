@@ -892,3 +892,4 @@ discovery_answers_test::every_member_answers_once_with_every_member_of_the_view	
 discovery_answers_test::only_the_members_of_a_low_enough_rank_answer	own	-	-
 discovery_requester_test::a_members_own_response_overwrites_what_its_request_said	own	-	-
 lib::protocols::discovery::tests::a_node_without_a_view_does_not_claim_to_be_a_server	own	-	-
+behaviour_5_3_test::time_attributes_are_read_as_jgroups_reads_them	own	-	values recorded from the jar

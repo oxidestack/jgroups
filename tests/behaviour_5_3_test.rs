@@ -7,6 +7,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use jgroups::protocols::fd_all3::FdAll3Config;
+use jgroups::protocols::gms::GmsConfig;
+use jgroups::protocols::merge3::Merge3Config;
+use jgroups::protocols::nakack2::Nakack2Config;
+use jgroups::protocols::stable::StableConfig;
+use jgroups::protocols::unicast3::Unicast3Config;
+use jgroups::protocols::verify_suspect2::VerifySuspect2Config;
 use jgroups::channel::JChannel;
 use jgroups::conf::ProtocolConfig;
 use jgroups::stack::{BoxFuture, Protocol, ProtocolClass, ProtocolStack, StackProtocol};
@@ -178,6 +185,46 @@ async fn control_messages_carry_the_flags_jgroups_gives_them() {
             None => wrong.push(format!("{key}: never sent; JGroups sends flags {want:?}")),
             Some(got) if !got.is_subset(want) => wrong.push(format!("{key}: flags {got:?}, JGroups {want:?}")),
             Some(_) => {}
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// JGroups 5.3 reads every time attribute with a unit suffix: each value of the jar's table lands in the field its
+/// attribute fills.
+// jgroups-5.3.16 `PropertyConverters.Default`, `AttributeType.TIME`
+#[test]
+fn time_attributes_are_read_as_jgroups_reads_them() {
+    let recorded = vectors("time.");
+    assert!(recorded.len() > 50, "{}", recorded.len());
+    let mut wrong = Vec::new();
+    for (key, want) in recorded {
+        // `<protocol>.<attribute>.<value>`, and the value may have a dot of its own
+        let (protocol, rest) = key.strip_prefix("pbcast.").unwrap_or(&key).split_once('.').unwrap();
+        let (attribute, value) = rest.split_once('.').unwrap();
+        let cfg = ProtocolConfig::new(protocol).with(attribute, value);
+        let got = match (protocol, attribute) {
+            ("FD_ALL3", "timeout") => FdAll3Config::from_protocol_config(&cfg).timeout,
+            ("FD_ALL3", "interval") => FdAll3Config::from_protocol_config(&cfg).interval,
+            ("VERIFY_SUSPECT2", "timeout") => VerifySuspect2Config::from_protocol_config(&cfg).timeout,
+            ("MERGE3", "min_interval") => Merge3Config::from_protocol_config(&cfg).min_interval,
+            ("MERGE3", "max_interval") => Merge3Config::from_protocol_config(&cfg).max_interval,
+            // a check interval no longer than the maximum is recomputed
+            ("MERGE3", "check_interval") => Merge3Config::from_protocol_config(&cfg.with("max_interval", "1")).check_interval(),
+            ("NAKACK2", "xmit_interval") => Nakack2Config::from_protocol_config(&cfg).xmit_interval,
+            ("UNICAST3", "xmit_interval") => Unicast3Config::from_protocol_config(&cfg).xmit_interval,
+            ("UNICAST3", "conn_expiry_timeout") => Unicast3Config::from_protocol_config(&cfg).conn_expiry_timeout,
+            ("UNICAST3", "conn_close_timeout") => Unicast3Config::from_protocol_config(&cfg).conn_close_timeout,
+            ("STABLE", "desired_avg_gossip") => StableConfig::from_protocol_config(&cfg).gossip_interval,
+            ("GMS", "join_timeout") => GmsConfig::from_protocol_config(&cfg).join_timeout,
+            ("GMS", "all_clients_retry_timeout") => GmsConfig::from_protocol_config(&cfg).all_clients_retry_timeout,
+            ("GMS", "leave_timeout") => GmsConfig::from_protocol_config(&cfg).leave_timeout,
+            ("GMS", "view_ack_collection_timeout") => GmsConfig::from_protocol_config(&cfg).view_ack_collection_timeout,
+            ("GMS", "merge_timeout") => GmsConfig::from_protocol_config(&cfg).merge_timeout,
+            _ => panic!("no field for {key}"),
+        };
+        if got.as_millis() != want.parse::<u128>().unwrap() {
+            wrong.push(format!("{key}: {got:?}, JGroups {want} ms"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
