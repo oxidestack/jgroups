@@ -1,10 +1,8 @@
 //! `org.jgroups.util.Credit`: per-destination credit bookkeeping for [`crate::protocols::fc::ufc`]
 //! (`util/Credit.java`). Upstream uses a `ReentrantLock`+`Condition` and blocks a real OS thread in
 //! `decrementIfEnoughCredits`; this port uses a `tokio::sync::Mutex` for the synchronous state plus
-//! a `tokio::sync::Notify` for cross-await wakeups, the same check/select/recheck idiom as
-//! `util::promise::Promise` (see its module doc comment for why that final recheck closes the
-//! narrow "notification landed in the gap between the check and registering interest" race: worst
-//! case it costs waiting out the rest of the timeout instead of waking early, never a lost credit).
+//! a `tokio::sync::Notify` for cross-await wakeups. The waiting future is made while the state is still locked, so a
+//! wake-up sent after the check is not missed, as with a `Condition`.
 //!
 //! Not ported: `getAverageBlockTime`/`resetStats`'s `Average` accumulator (an upstream `@Manager`/JMX
 //! statistic nothing in this crate's tests reads) — `num_blockings` (`getNumBlockings`) is kept,
@@ -49,7 +47,7 @@ impl Credit {
     /// all", matching upstream's `if(timeout <= 0) return false;` (not "block forever" — that's a
     /// separate upstream convention for `max_block_time<=0` handled by the caller, unchanged here).
     pub async fn decrement_if_enough_credits(&self, credits: i64, timeout: Duration) -> bool {
-        {
+        let notified = {
             let mut st = self.state.lock().await;
             if st.done {
                 return false;
@@ -60,8 +58,9 @@ impl Credit {
             if timeout.is_zero() {
                 return false;
             }
-        }
-        let notified = self.notify.notified();
+            // made under the lock: a wake-up sent after it is released reaches this future
+            self.notify.notified()
+        };
         tokio::select! {
             _ = notified => {}
             _ = tokio::time::sleep(timeout) => {}
@@ -144,6 +143,19 @@ fn decrement(credits_left: &mut i64, credits: i64) -> bool {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn an_increment_right_after_the_check_is_not_missed() {
+        let c = Arc::new(Credit::new(0));
+        for round in 0..20_000 {
+            let c2 = c.clone();
+            let increment = tokio::spawn(async move { c2.increment(10, 10).await });
+            let decrement = c.decrement_if_enough_credits(10, Duration::from_secs(60));
+            let taken = tokio::time::timeout(Duration::from_secs(5), decrement).await;
+            assert!(taken.unwrap_or_else(|_| panic!("missed a wake-up in round {round}")));
+            increment.await.unwrap();
+        }
+    }
 
     #[tokio::test]
     async fn decrement_succeeds_without_blocking_when_enough_credits() {
