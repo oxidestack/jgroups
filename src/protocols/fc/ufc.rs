@@ -10,7 +10,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use crate::protocols::gms::ViewListener;
-use crate::stack::{BoxFuture, Event, Protocol};
+use crate::stack::{BoxFuture, BuildError, Event, Protocol};
 use crate::transport::Transport;
 use crate::util::credit::Credit;
 use crate::wire::address::Address;
@@ -76,10 +76,8 @@ impl Ufc {
     /// waking this wait) actually terminates the loop instead of spinning forever re-checking an
     /// already-`done` `Credit`; re-checked every iteration here the same way.
     async fn handle_down_message(&self, msg: Message, length: i64, dest: Address) -> Message {
-        let cred = {
-            let mut m = self.sent.lock().await;
-            m.entry(dest.clone()).or_insert_with(|| Arc::new(Credit::new(self.config.max_credits))).clone()
-        };
+        // `cred == null`: not a member, so there is nobody to wait for (`UFC.java:111-113`)
+        let Some(cred) = self.sent.lock().await.get(&dest).cloned() else { return msg };
         while self.running.load(Ordering::SeqCst) && self.sent.lock().await.contains_key(&dest) {
             let ok = cred.decrement_if_enough_credits(length, self.config.max_block_time).await;
             if ok || !self.running.load(Ordering::SeqCst) {
@@ -93,12 +91,50 @@ impl Ufc {
         msg
     }
 
-    async fn send_credit(&self, dest: Address, credits: i64) {
+    /// The bytes of `msg` this protocol counts: a unicast's payload, unless it is `NO_FC`, a credit message, or one to
+    /// this member that is not to be looped back.
+    pub(super) fn counts(&self, msg: &Message) -> Option<i64> {
+        let dest = msg.dest.as_ref()?;
+        if msg.is_flag_set(message::FLAG_NO_FC)
+            || msg.get_header(PROT_ID_UFC).is_some()
+            || (*dest == self.local_logical && msg.is_transient_flag_set(message::TRANSIENT_FLAG_DONT_LOOPBACK))
+        {
+            return None;
+        }
+        Some(msg.length() as i64).filter(|length| *length > 0)
+    }
+
+    /// Charges a delivered message of `sender`'s; what to grant it now.
+    pub(super) fn charge(&self, sender: &Address, length: i64) -> i64 {
+        self.received.charge(sender, length, self.config.min_credits, self.config.max_credits)
+    }
+
+    /// Gives `dest` credits. There is no self to send them to: they are applied at once.
+    pub(super) async fn send_credit(&self, dest: Address, credits: i64) {
+        if dest == self.local_logical {
+            self.add_credits(&dest, credits).await;
+            return;
+        }
         let msg = replenish_message(dest.clone(), credits, PROT_ID_UFC);
         self.send(dest, msg).await;
     }
 
+    async fn add_credits(&self, dest: &Address, credits: i64) {
+        let cred = { self.sent.lock().await.get(dest).cloned() };
+        if let Some(cred) = cred
+            && credits > 0
+        {
+            cred.increment(credits, self.config.max_credits).await;
+        }
+    }
+
     async fn send_credit_request(&self, dest: Address, credits_needed: i64) {
+        if dest == self.local_logical {
+            if self.received.handle_credit_request(&dest, credits_needed, self.config.max_credits).await {
+                self.send_credit(dest, credits_needed).await;
+            }
+            return;
+        }
         let msg = credit_request_message(dest.clone(), credits_needed, PROT_ID_UFC);
         self.send(dest, msg).await;
     }
@@ -154,22 +190,11 @@ impl Protocol for Ufc {
         })
     }
 
-    /// `FlowControl.up(Message)`, `FlowControl.java:243-272`, narrowed the same way.
+    /// `FlowControl.up(Message)`, `FlowControl.java:243-272`, narrowed the same way. A data message passes; the stack
+    /// charges it once it has been delivered.
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             let Some(HeaderValue::Fc(hdr)) = msg.get_header(PROT_ID_UFC) else {
-                if msg.dest.is_none() {
-                    return Some((sender_physical, msg)); // multicast: not this protocol's job
-                }
-                let length = msg.length() as i64;
-                if length > 0
-                    && let Some(sender) = msg.src.clone()
-                {
-                    let new_credits = self.received.adjust_credit(&sender, length, self.config.min_credits, self.config.max_credits).await;
-                    if new_credits > 0 {
-                        self.send_credit(sender, new_credits).await;
-                    }
-                }
                 return Some((sender_physical, msg));
             };
             let kind = hdr.kind;
@@ -177,11 +202,7 @@ impl Protocol for Ufc {
             let value = credit_value(&msg)?;
             match kind {
                 FC_REPLENISH => {
-                    if value > 0
-                        && let Some(cred) = self.sent.lock().await.get(&sender).cloned()
-                    {
-                        cred.increment(value, self.config.max_credits).await;
-                    }
+                    self.add_credits(&sender, value).await;
                     None
                 }
                 FC_CREDIT_REQUEST => {
@@ -200,6 +221,15 @@ impl Protocol for Ufc {
             Event::ViewChange { view, .. } => self.on_view_change(&view.members),
             _ => Box::pin(std::future::ready(())),
         }
+    }
+
+    fn start<'a>(&'a self) -> BoxFuture<'a, Result<(), BuildError>> {
+        Box::pin(async move {
+            self.running.store(true, Ordering::SeqCst);
+            // `stop` left these done; the next view adds its members again
+            self.sent.lock().await.clear();
+            Ok(())
+        })
     }
 
     fn stop<'a>(&'a self) -> BoxFuture<'a, ()> {
@@ -331,7 +361,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn receiving_a_message_charges_receiver_credit_and_eventually_replenishes() {
+    async fn a_unicast_is_charged_when_delivered_not_when_it_arrives() {
         let local = addr(1);
         let sender = addr(2);
         let (tcp, _rx) = test_tcp().await;
@@ -342,10 +372,10 @@ mod tests {
         let mut msg = Message::bytes(Some(local.clone()), vec![0u8; 65]); // over the min_credits threshold
         msg.src = Some(sender.clone());
         let out = ufc.up_message(sender.clone(), msg.clone()).await;
-        assert_eq!(out, Some((sender.clone(), msg)));
-        // Credit::decrement_and_get: 100 - 65 = 35, which is <= min_credits(40), so the receiver
-        // side refills to max_credits immediately (and would send a REPLENISH of 65 back to
-        // `sender` — not observable here without a live peer to receive it).
+        assert_eq!(out, Some((sender.clone(), msg.clone())));
+        assert_eq!(ufc.counts(&msg), Some(65));
+        // 100 - 65 = 35, which is <= min_credits(40): refilled, and 65 to grant
+        assert_eq!(ufc.charge(&sender, 65), 65);
         assert_eq!(ufc.receiver_credits_for(&sender).await, 100);
     }
 }

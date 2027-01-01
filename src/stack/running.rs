@@ -15,6 +15,7 @@ use super::protocol_stack::{cannot_insert_below_transport, not_found, Position};
 use super::registry::{self, ProtocolClass};
 use super::{BoxFuture, BuildError, Event, Protocol};
 use crate::conf::ProtocolConfig;
+use crate::protocols::fc::receipt::{is_flow_control, Owed, Receipt, Tally};
 use crate::protocols::gms::MembershipListener;
 use crate::transport::tcp::server::Received;
 use crate::transport::Transport;
@@ -32,13 +33,16 @@ pub(super) struct Entry {
     fans_out: bool,
     /// Has nothing to do with messages (`SHARED_LOOPBACK_PING`): the passes skip it.
     silent: bool,
+    /// `UFC` or `MFC`, or an application's protocol extending one: it counts the messages passing it.
+    flow: bool,
     protocol: Arc<dyn Protocol>,
 }
 
 impl Entry {
     pub(super) fn new(key: u64, name: &str, application: bool, protocol: Arc<dyn Protocol>) -> Entry {
         let silent = !application && name == "SHARED_LOOPBACK_PING";
-        Entry { key, name: name.into(), application, fans_out: protocol.fans_out(), silent, protocol }
+        let flow = is_flow_control(&*protocol);
+        Entry { key, name: name.into(), application, fans_out: protocol.fans_out(), silent, flow, protocol }
     }
 }
 
@@ -205,9 +209,9 @@ impl RunningStack {
     /// `ProtocolStack.startStack()`, then `Event.CONNECT`. A protocol that cannot start stops the ones below it.
     pub(crate) async fn start(&self, cluster_name: &str) -> Result<(), BuildError> {
         let chain = self.chain();
-        for (i, e) in chain.iter().enumerate().filter(|(_, e)| e.application) {
+        for (i, e) in chain.iter().enumerate().filter(|(_, e)| e.application || e.flow) {
             if let Err(error) = e.protocol.start().await {
-                for started in chain[..i].iter().rev().filter(|e| e.application) {
+                for started in chain[..i].iter().rev().filter(|e| e.application || e.flow) {
                     started.protocol.stop().await;
                 }
                 return Err(error);
@@ -246,8 +250,8 @@ impl RunningStack {
     // ------------------------------- messages -------------------------------
 
     /// The receive task: decodes each frame, takes its messages up the stack and hands `deliver` those that come out at
-    /// the top.
-    pub(crate) async fn run(self: Arc<Self>, mut incoming: Incoming, deliver: impl Fn(Message)) {
+    /// the top, each with what flow control is owed once it is done with. What a protocol consumed is paid for here.
+    pub(crate) async fn run(self: Arc<Self>, mut incoming: Incoming, deliver: impl Fn(Message, Option<Owed>)) {
         loop {
             let (from, messages) = tokio::select! {
                 biased;
@@ -263,16 +267,43 @@ impl RunningStack {
                     None => return,
                 },
             };
-            for (_, msg) in up(&self.chain(), from, messages).await {
-                deliver(msg);
+            let (mut out, tally) = up(&self.chain(), from, messages).await;
+            // with nothing to deliver, the tally is paid as it drops
+            if tally.is_empty() {
+                for (_, msg) in out {
+                    deliver(msg, None);
+                }
+            } else if out.len() == 1 {
+                if let Some((_, msg)) = out.pop() {
+                    let owed = tally.take_for(&msg);
+                    deliver(msg, owed);
+                }
+            } else if !out.is_empty() {
+                let shares = tally.share();
+                for (_, msg) in out {
+                    let owed = shares.of(&msg);
+                    deliver(msg, owed);
+                }
             }
         }
     }
 
-    /// Takes a message of the application's down the whole stack and sends what comes out.
-    pub(crate) async fn send(&self, msg: Message) -> std::io::Result<()> {
+    /// Takes a message of the application's down the whole stack and sends what comes out. Returns what this member is
+    /// owed for its own copy: the caller loops that back with it, or drops it.
+    pub(crate) async fn send(&self, msg: Message) -> std::io::Result<Tally> {
         let chain = self.chain();
         self.send_below(&chain, chain.len(), msg).await
+    }
+
+    /// A unicast to this member never goes down the stack; flow control counts it all the same. `FRAG2` cuts it as it
+    /// would on the way down, so that a message larger than `max_credits` passes.
+    pub(crate) async fn count_own_unicast(&self, msg: &Message) -> Tally {
+        let chain = self.chain();
+        let mut tally = Tally::default();
+        if chain.iter().any(|e| e.flow) {
+            down(chain.iter().rev().filter(|e| e.flow || e.fans_out), msg.clone(), &mut tally).await;
+        }
+        tally
     }
 
     async fn physical(&self, dest: Address) -> Option<Address> {
@@ -280,12 +311,29 @@ impl RunningStack {
         if let Address::IpAddress { .. } = dest { Some(dest) } else { self.transport.physical_for(&dest).await }
     }
 
-    async fn send_below(&self, chain: &Chain, below: usize, msg: Message) -> std::io::Result<()> {
+    async fn send_below(&self, chain: &Chain, below: usize, msg: Message) -> std::io::Result<Tally> {
         // every fragment `FRAG2` makes keeps the destination
         let dest = msg.dest.clone();
-        let messages = down(chain[..below].iter().rev(), msg).await;
+        let mut tally = Tally::default();
+        let below = &chain[..below];
+        // With flow control under a protocol that fans out, each fragment goes to the wire before the next one asks
+        // for credits: the receiver returns none for what it has not been sent.
+        let split = below.iter().rposition(|e| e.fans_out).filter(|at| below[..*at].iter().any(|e| e.flow));
+        let Some(at) = split else {
+            let messages = down(below.iter().rev(), msg, &mut tally).await;
+            self.send_all(dest, &messages).await?;
+            return Ok(tally);
+        };
+        for fragment in down(below[at..].iter().rev(), msg, &mut tally).await {
+            let messages = down(below[..at].iter().rev(), fragment, &mut tally).await;
+            self.send_all(dest.clone(), &messages).await?;
+        }
+        Ok(tally)
+    }
+
+    async fn send_all(&self, dest: Option<Address>, messages: &[Message]) -> std::io::Result<()> {
         let Some(dest) = dest else {
-            for msg in &messages {
+            for msg in messages {
                 self.transport.send_wire(None, msg).await?;
             }
             return Ok(());
@@ -293,7 +341,7 @@ impl RunningStack {
         if !messages.is_empty()
             && let Some(physical) = self.physical(dest).await
         {
-            for msg in &messages {
+            for msg in messages {
                 self.transport.send_wire(Some(&physical), msg).await?;
             }
         }
@@ -310,8 +358,9 @@ fn is_wired(name: &str) -> BuildError {
     BuildError(format!("{name} is wired into the running stack; change the ProtocolStack the channel is built from"))
 }
 
+/// Stops the application's protocols, and flow control: a sender waiting for credits goes on.
 async fn stop_all(chain: &Chain) {
-    for e in chain.iter().rev().filter(|e| e.application) {
+    for e in chain.iter().rev().filter(|e| e.application || e.flow) {
         e.protocol.stop().await;
     }
 }
@@ -325,9 +374,17 @@ async fn tell<'a>(entries: impl Iterator<Item = &'a Arc<Entry>>, event: &Event) 
 
 /// Takes the messages of one frame up from `chain[from]`. At every protocol the messages it lets through go on, and
 /// after them the ones it had been holding back ([`Protocol::drain_ready`]).
-async fn up(chain: &Chain, from: usize, mut messages: Vec<(Address, Message)>) -> Vec<(Address, Message)> {
+async fn up(chain: &Chain, from: usize, mut messages: Vec<(Address, Message)>) -> (Vec<(Address, Message)>, Tally) {
     let mut next = Vec::new();
+    let mut tally = Tally::default();
     for e in chain[from..].iter().filter(|e| !e.silent) {
+        if e.flow {
+            for (_, msg) in &messages {
+                if let Some(receipt) = Receipt::for_message(&e.protocol, msg) {
+                    tally.add(receipt);
+                }
+            }
+        }
         if messages.len() == 1 {
             // most frames carry one message: it stays where it is
             if let Some((sender, msg)) = messages.pop() {
@@ -348,7 +405,7 @@ async fn up(chain: &Chain, from: usize, mut messages: Vec<(Address, Message)>) -
         }
         messages.extend(e.protocol.drain_ready().await);
     }
-    messages
+    (messages, tally)
 }
 
 /// Groups the messages of a frame as `TP` does: a batch has one sender, one destination and either OOB or regular
@@ -372,7 +429,7 @@ fn batches(messages: impl Iterator<Item = (Address, Message)>) -> Vec<(Address, 
 }
 
 /// Takes a message down through `entries`, given top first; what comes out goes to the transport.
-async fn down<'a>(entries: impl Iterator<Item = &'a Arc<Entry>>, msg: Message) -> Vec<Message> {
+async fn down<'a>(entries: impl Iterator<Item = &'a Arc<Entry>>, msg: Message, tally: &mut Tally) -> Vec<Message> {
     let mut messages = vec![msg];
     for e in entries.filter(|e| !e.silent) {
         if e.fans_out {
@@ -384,11 +441,13 @@ async fn down<'a>(entries: impl Iterator<Item = &'a Arc<Entry>>, msg: Message) -
         } else if messages.len() == 1 {
             // unless something fragments it there is one message: it stays where it is
             if let Some(msg) = messages.pop() {
+                count_down(e, &msg, tally);
                 messages.extend(e.protocol.down_message(msg).await);
             }
         } else {
             let mut next = Vec::with_capacity(messages.len());
             for msg in messages {
+                count_down(e, &msg, tally);
                 next.extend(e.protocol.down_message(msg).await);
             }
             messages = next;
@@ -398,6 +457,16 @@ async fn down<'a>(entries: impl Iterator<Item = &'a Arc<Entry>>, msg: Message) -
         }
     }
     messages
+}
+
+/// Counts `msg` as it enters a flow control protocol. The receipt is paid when the next one of its queue takes its
+/// place, so this is called just before the protocol is asked for the message's credits, one message at a time.
+fn count_down(e: &Entry, msg: &Message, tally: &mut Tally) {
+    if e.flow
+        && let Some(receipt) = Receipt::for_message(&e.protocol, msg)
+    {
+        tally.replace(receipt);
+    }
 }
 
 /// `Event.VIEW_CHANGE` for the application's protocols: `GMS` sends it down, then up (`GMS.installView`).
@@ -455,7 +524,9 @@ impl Transport for TransportBelow {
     fn send_wire<'a>(&'a self, physical_dest: Option<&'a Address>, msg: &'a Message) -> BoxFuture<'a, std::io::Result<()>> {
         let Some((chain, at)) = self.chain_below() else { return self.transport.send_wire(physical_dest, msg) };
         Box::pin(async move {
-            for msg in down(chain[..at].iter().rev().filter(|e| e.application), msg.clone()).await {
+            // what a ported protocol sends of its own accord has no looped back copy: it is paid for at once
+            let mut tally = Tally::default();
+            for msg in down(chain[..at].iter().rev().filter(|e| e.application), msg.clone(), &mut tally).await {
                 self.transport.send_wire(physical_dest, &msg).await?;
             }
             Ok(())
@@ -506,7 +577,8 @@ impl ProtocolContext {
         if msg.src.is_none() {
             msg.src = Some(self.local_address.clone());
         }
-        stack.send_below(&chain, at, msg).await
+        // nothing is looped back from here: what this member owes itself is paid as the receipts drop
+        stack.send_below(&chain, at, msg).await.map(drop)
     }
 
     /// `up_prot.up(msg)`: passes a message up from this protocol, to the application if no protocol above takes it. It
@@ -624,23 +696,23 @@ mod tests {
     #[tokio::test]
     async fn a_message_passes_up_and_down_until_a_protocol_consumes_it() {
         let (c, log) = chain(&[("LOW", Then::Pass, false), ("MID", Then::Consume, false), ("TOP", Then::Pass, false)]);
-        assert!(up(&c, 0, vec![from_peer(5)]).await.is_empty());
-        assert!(down(c.iter().rev(), from_peer(6).1).await.is_empty());
+        assert!(up(&c, 0, vec![from_peer(5)]).await.0.is_empty());
+        assert!(down(c.iter().rev(), from_peer(6).1, &mut Tally::default()).await.is_empty());
         assert_eq!(*log.lock().unwrap(), ["LOW up 5", "MID up 5", "TOP down 6", "MID down 6"]);
     }
 
     #[tokio::test]
     async fn what_a_protocol_releases_passes_the_protocols_above_it_only() {
         let (c, log) = chain(&[("LOW", Then::Pass, false), ("BUFFER", Then::HoldUntil1, false), ("TOP", Then::Pass, false), ("APP", Then::Pass, true)]);
-        assert!(up(&c, 0, vec![from_peer(2)]).await.is_empty());
-        assert_eq!(numbers(&up(&c, 0, vec![from_peer(1)]).await), [1, 2]);
+        assert!(up(&c, 0, vec![from_peer(2)]).await.0.is_empty());
+        assert_eq!(numbers(&up(&c, 0, vec![from_peer(1)]).await.0), [1, 2]);
         assert_eq!(*log.lock().unwrap(), ["LOW up 2", "BUFFER up 2", "LOW up 1", "BUFFER up 1", "TOP up 1", "TOP up 2", "APP batch 2"]);
     }
 
     #[tokio::test]
     async fn fragments_pass_the_protocols_below_one_by_one() {
         let (c, log) = chain(&[("LOW", Then::Pass, false), ("SPLIT", Then::Split, false)]);
-        assert_eq!(down(c.iter().rev(), from_peer(9).1).await.len(), 2);
+        assert_eq!(down(c.iter().rev(), from_peer(9).1, &mut Tally::default()).await.len(), 2);
         assert_eq!(*log.lock().unwrap(), ["LOW down 9", "LOW down 9"]);
     }
 

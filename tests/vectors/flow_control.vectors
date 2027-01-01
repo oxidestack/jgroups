@@ -1,0 +1,44 @@
+defaults UFC max_credits=5000000 max_block_time=5000 min_threshold=0.2 min_credits=1000000
+defaults MFC max_credits=5000000 max_block_time=5000 min_threshold=0.2 min_credits=1000000
+shared_loopback mfc_blocked_peer sent=10 stalled=true then_sent=100 received=100
+shared_loopback mfc_blocked_self sent=10 stalled=true then_sent=100 received=100
+shared_loopback mfc_credit_requests past_max_credits=true bounded=true
+shared_loopback mfc_consumed_above sent=100 stalled=false received=100
+shared_loopback mfc_receiver_throws sent=100 stalled=false received=100
+shared_loopback mfc_sender_closes stalled=true released=true
+shared_loopback mfc_member_leaves stalled=true released=true
+shared_loopback ufc_blocked_peer sent=10 stalled=true then_sent=100 received=100
+shared_loopback ufc_blocked_self sent=10 stalled=true then_sent=100 received=100
+shared_loopback ufc_credit_requests past_max_credits=true bounded=true
+shared_loopback ufc_consumed_above sent=100 stalled=false received=100
+shared_loopback ufc_receiver_throws sent=100 stalled=false received=100
+shared_loopback ufc_sender_closes stalled=true released=true
+shared_loopback ufc_member_leaves stalled=true released=true
+shared_loopback mfc_fragmented_peer sent=4 stalled=false received=4
+shared_loopback mfc_fragmented_self sent=4 stalled=false received=4
+shared_loopback ufc_fragmented_peer sent=4 stalled=false received=4
+shared_loopback ufc_fragmented_self sent=4 stalled=false received=4
+shared_loopback mfc_discards_own sent=100 stalled=false received_a=0 received_b=100
+shared_loopback reply_from_callback replies_a=100 replies_b=0
+shared_loopback replies_from_both_callbacks replies_a=100 replies_b=100
+tcp mfc_blocked_peer sent=10 stalled=true then_sent=100 received=100
+tcp mfc_blocked_self sent=10 stalled=true then_sent=100 received=100
+tcp mfc_credit_requests past_max_credits=true bounded=true
+tcp mfc_consumed_above sent=100 stalled=false received=100
+tcp mfc_receiver_throws sent=100 stalled=false received=100
+tcp mfc_sender_closes stalled=true released=true
+tcp mfc_member_leaves stalled=true released=true
+tcp ufc_blocked_peer sent=10 stalled=true then_sent=100 received=100
+tcp ufc_blocked_self sent=10 stalled=true then_sent=100 received=100
+tcp ufc_credit_requests past_max_credits=true bounded=true
+tcp ufc_consumed_above sent=100 stalled=false received=100
+tcp ufc_receiver_throws sent=100 stalled=false received=100
+tcp ufc_sender_closes stalled=true released=true
+tcp ufc_member_leaves stalled=true released=true
+tcp mfc_fragmented_peer sent=4 stalled=false received=4
+tcp mfc_fragmented_self sent=4 stalled=false received=4
+tcp ufc_fragmented_peer sent=4 stalled=false received=4
+tcp ufc_fragmented_self sent=4 stalled=false received=4
+tcp mfc_discards_own sent=100 stalled=false received_a=0 received_b=100
+tcp reply_from_callback replies_a=100 replies_b=0
+tcp replies_from_both_callbacks replies_a=100 replies_b=100

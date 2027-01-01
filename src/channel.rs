@@ -19,10 +19,11 @@ use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
 
 use crate::conf;
+use crate::protocols::fc::receipt::{Owed, Tally};
 use crate::protocols::gms::Gms;
 use crate::stack::{self, ProtocolStack, RunningStack};
 use crate::transport::Transport;
-use crate::util::max_one_thread_per_sender::{Deliver, MaxOneThreadPerSender};
+use crate::util::max_one_thread_per_sender::{DeliverOwed, MaxOneThreadPerSender};
 use crate::wire::address::Address;
 use crate::wire::message::{self, Message, Payload};
 use crate::wire::view::View;
@@ -110,11 +111,15 @@ pub trait UpHandler: Send + Sync {
     fn up<'a>(&'a self, sender: Address, msg: Message) -> stack::BoxFuture<'a, ()>;
 }
 
+/// A message waiting for [`JChannel::receive`]: its sender, its payload and what flow control is owed once it is
+/// taken.
+type Queued = (Address, Vec<u8>, Option<Owed>);
+
 /// Shared between the public `JChannel` handle and the background receive task.
 struct Shared {
     tcp: Arc<dyn Transport>,
     stack: Arc<RunningStack>,
-    app_tx: mpsc::UnboundedSender<(Address, Vec<u8>)>,
+    app_tx: mpsc::UnboundedSender<Queued>,
     /// See [`UpHandler`]'s doc comment. `None` (the default) keeps every existing
     /// caller's behaviour byte-for-byte unchanged — delivery only ever goes to `app_tx`/`receive()`.
     up_handler: tokio::sync::RwLock<Option<Arc<dyn UpHandler>>>,
@@ -131,7 +136,7 @@ impl Shared {
     /// [`UpHandler`] if there is one (headers and flags intact), otherwise (every
     /// caller that never installs one) to the plain
     /// byte-payload `app_tx`/`receive()` path, unchanged.
-    async fn deliver_application_message(&self, msg: Message) {
+    async fn deliver_application_message(&self, msg: Message, owed: &mut Option<Owed>) {
         let Some(src) = msg.src.clone() else { return };
         // `JChannel.up(Message)`, `JChannel.java:729-730`
         if self.discard_own_messages.load(std::sync::atomic::Ordering::SeqCst) && src == self.local_addr {
@@ -142,7 +147,8 @@ impl Shared {
             return;
         }
         if let Payload::Bytes { array: Some(b), offset, length } = &msg.payload {
-            let _ = self.app_tx.send((src, b[*offset..*offset + *length].to_vec()));
+            // delivered when `receive` takes it: until then the sender's credits stay spent
+            let _ = self.app_tx.send((src, b[*offset..*offset + *length].to_vec(), owed.take()));
         }
     }
 }
@@ -165,7 +171,7 @@ pub struct JChannel {
     stable: Arc<crate::protocols::stable::Stable>,
     /// `JChannel.state`: 0 open (never connected or disconnected), 1 connected, 2 closed.
     state: Arc<std::sync::atomic::AtomicU8>,
-    app_rx: Mutex<mpsc::UnboundedReceiver<(Address, Vec<u8>)>>,
+    app_rx: Mutex<mpsc::UnboundedReceiver<Queued>>,
     name: Mutex<Option<String>>,
     recv_task: JoinHandle<()>,
 }
@@ -199,11 +205,11 @@ impl JChannel {
         let local = built.gms.local_address().clone();
         let shared = Arc::new_cyclic(|weak: &std::sync::Weak<Shared>| {
             let weak = weak.clone();
-            let deliver: Deliver = Arc::new(move |msg: Message| {
+            let deliver: DeliverOwed = Arc::new(move |msg: Message, mut owed: Option<Owed>| {
                 let weak = weak.clone();
                 Box::pin(async move {
                     if let Some(shared) = weak.upgrade() {
-                        shared.deliver_application_message(msg).await;
+                        shared.deliver_application_message(msg, &mut owed).await;
                     }
                 })
             });
@@ -212,7 +218,7 @@ impl JChannel {
                 stack: built.stack,
                 app_tx,
                 up_handler: tokio::sync::RwLock::new(None),
-                policy: MaxOneThreadPerSender::new(deliver),
+                policy: MaxOneThreadPerSender::owing(deliver),
                 local_addr: local,
                 discard_own_messages: std::sync::atomic::AtomicBool::new(false),
             }
@@ -220,7 +226,7 @@ impl JChannel {
         built.gms.add_membership_listener(Arc::new(PolicyViewChange(Arc::downgrade(&shared))));
         let recv_task = tokio::spawn({
             let shared = shared.clone();
-            shared.stack.clone().run(incoming, move |msg| shared.policy.process(msg))
+            shared.stack.clone().run(incoming, move |msg, owed| shared.policy.process_owed(msg, owed))
         });
 
         Ok(JChannel {
@@ -429,17 +435,28 @@ impl JChannel {
             return Err(ChannelError("IllegalStateException: channel is not connected".into())); // JChannel.checkClosedOrNotConnected
         }
         let decision = crate::transport::tp::decide_send(dest.as_ref(), Some(self.local_address()), false, Some(self.physical_address()));
+        let mut own = None;
         if decision.send {
             let mut msg = Message::bytes(dest.clone(), payload.clone());
             msg.src = Some(self.local_address().clone());
-            self.shared.stack.send(msg).await?;
+            own = Some(self.shared.stack.send(msg).await?);
         }
         if decision.loop_back {
             let mut msg = Message::bytes(dest, payload);
             msg.src = Some(self.local_address().clone());
-            self.shared.policy.process(msg); // TP.loopback
+            self.loop_back(msg, own).await;
         }
         Ok(())
+    }
+
+    /// `TP.loopback`, with what flow control counted on the way down; a message that did not go down is counted here.
+    async fn loop_back(&self, msg: Message, sent: Option<Tally>) {
+        let tally = match sent {
+            Some(tally) => tally,
+            None => self.shared.stack.count_own_unicast(&msg).await,
+        };
+        let owed = tally.take_for(&msg);
+        self.shared.policy.process_owed(msg, owed);
     }
 
     /// Pulls the next delivered application message (a message with no GMS/discovery header),
@@ -448,7 +465,8 @@ impl JChannel {
     /// go there instead and this will simply never receive anything more (matches upstream's own
     /// "exactly one" contract between `Receiver`/`receive()` and `UpHandler`).
     pub async fn receive(&self) -> Option<(Address, Vec<u8>)> {
-        self.app_rx.lock().await.recv().await
+        // nothing is awaited after the message is taken: a caller that gives up on this future loses none
+        self.app_rx.lock().await.recv().await.map(|(src, payload, _owed)| (src, payload))
     }
 
     /// `JChannel.setUpHandler(UpHandler)` (for a consumer such as infinispan-rs —
@@ -488,11 +506,12 @@ impl JChannel {
         let dont_loopback = msg.is_transient_flag_set(message::TRANSIENT_FLAG_DONT_LOOPBACK);
         let decision =
             crate::transport::tp::decide_send(dest.as_ref(), Some(self.local_address()), dont_loopback, Some(self.physical_address()));
+        let mut own = None;
         if decision.send {
-            self.shared.stack.send(msg.clone()).await?;
+            own = Some(self.shared.stack.send(msg.clone()).await?);
         }
         if decision.loop_back {
-            self.shared.policy.process(msg); // TP.loopback
+            self.loop_back(msg, own).await;
         }
         Ok(())
     }
