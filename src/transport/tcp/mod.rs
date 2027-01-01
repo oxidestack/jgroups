@@ -33,6 +33,8 @@ use crate::transport::bundler::BundlerConfig;
 use crate::transport::tp;
 use crate::transport::{AddressFinder, BoxFuture, Transport};
 use crate::wire::address::Address;
+use crate::wire::header::{HeaderValue, TpHeader};
+use crate::wire::ids::PROT_ID_TP;
 use crate::wire::message::{self, Message};
 use server::TcpServer;
 use socket::{PlainSockets, SocketFactory};
@@ -196,6 +198,8 @@ pub struct Tcp {
     bind_ip: IpAddr,
     /// Set by `Event.CONNECT` (`Transport::connect`), read on every send (`TP.cluster_name`).
     cluster_name: std::sync::Mutex<Option<String>>,
+    /// The `TpHeader` of that name, built once and written into every frame.
+    header: std::sync::RwLock<Option<Arc<(i16, HeaderValue)>>>,
     /// `TP.logical_addr_cache`: the logical-to-physical address mapping the transport itself owns
     /// upstream (`TP.java`'s `addPhysicalAddressToCache`/`getPhysicalAddressFromCache`, populated by
     /// `Event.SET_PHYSICAL_ADDRESS` from discovery and by every GMS exchange that carries both a
@@ -366,6 +370,7 @@ impl Tcp {
                 server,
                 bind_ip: config.bind_addr,
                 cluster_name: std::sync::Mutex::new(None),
+                header: Default::default(),
                 logical_addr_cache,
                 reaper,
                 lookup: Default::default(),
@@ -460,6 +465,8 @@ impl Tcp {
     /// Sets the cluster name the transport header carries and incoming messages are filtered on.
     pub fn set_cluster_name(&self, name: &str) {
         *self.cluster_name.lock().unwrap() = Some(name.to_string());
+        let header = (PROT_ID_TP, HeaderValue::Tp(TpHeader::new(name)));
+        *self.header.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(header));
     }
 
     fn cluster_name(&self) -> Option<String> {
@@ -507,12 +514,17 @@ impl Tcp {
     /// which those tests pin.
     pub async fn send_wire(&self, physical_dest: Option<&Address>, msg: &Message) -> std::io::Result<()> {
         let multicast = msg.dest.is_none();
-        let mut buf = Vec::new();
+        // room for the header and the frame's own bytes, so the payload is not copied again as the buffer grows
+        let mut buf = Vec::with_capacity(msg.size() + 64);
         // `TP.down` puts the `TpHeader` (cluster name) on *every* outgoing message, under `TP`'s
         // protocol id, 57 (`TP.java:695,1027`); a JGroups peer drops a frame without it
         // (`JGRP000027 ... hdr is null`). Protocols that send past `down_message` (discovery,
         // STABLE, UNICAST3 retransmissions, ...) get it here.
-        message::write_message(&tp::with_transport_header(msg, self.cluster_name().as_deref()), multicast, &mut buf);
+        // It is written into the frame: putting it on the message would copy the message and its payload.
+        match self.header.read().unwrap_or_else(|e| e.into_inner()).clone() {
+            Some(header) => message::write_message_with_header(msg, &header, multicast, &mut buf),
+            None => message::write_message(msg, multicast, &mut buf),
+        }
         let _queued = self.queue.enter();
         if physical_dest.is_none() {
             self.send_to_members(msg.src.as_ref(), &buf).await;
