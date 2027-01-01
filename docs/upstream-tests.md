@@ -52,7 +52,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/EncryptTest` | out | - | ENCRYPT protocols: in no cache-stack value (a custom stack file can name them) |
 | `junit-functional/protocols/FD_SOCK2_Test` | in | adapted | FD_SOCK2 |
 | `junit-functional/protocols/FILE_PING_Test` | in | adapted | FILE_PING, the base of JDBC_PING2 |
-| `junit-functional/protocols/FlowControlUnitTest` | in | partial 1/8 | flow control: UFC, MFC |
+| `junit-functional/protocols/FlowControlUnitTest` | in | adapted | flow control: UFC, MFC |
 | `junit-functional/protocols/GMS_MergeTest` | in | adapted | merge: MERGE3 and GMS |
 | `junit-functional/protocols/INJECT_VIEWTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/protocols/MFC_Test` | in | partial 1/3 | flow control: UFC, MFC |
@@ -72,7 +72,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/TCPPING_Test` | in | not yet | discovery responses and their cache |
 | `junit-functional/protocols/TLSHelper` | out | - | shared base or helper of other classes, no test method of its own |
 | `junit-functional/protocols/TLSTest` | in | adapted | TLS sockets through the socket factory |
-| `junit-functional/protocols/UFC_Test` | in | partial 1/2 | flow control: UFC, MFC |
+| `junit-functional/protocols/UFC_Test` | in | adapted | flow control: UFC, MFC |
 | `junit-functional/protocols/UNBATCH_Test` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/protocols/UNICAST3_Test` | in | adapted | UNICAST3 delivery, connections and retransmission |
 | `junit-functional/protocols/UNICAST_ConnectionTests` | in | not yet | UNICAST3 delivery, connections and retransmission |
@@ -111,8 +111,8 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/ConfigTest` | in | adapted | XML configuration and property conversion |
 | `junit-functional/tests/ConfiguratorTest` | in | adapted | XML configuration and property conversion |
 | `junit-functional/tests/ConnectStressTest` | in | adapted | GMS: join, leave, view change |
-| `junit-functional/tests/CreditMapTest` | in | partial 8/10 | flow control: UFC, MFC |
-| `junit-functional/tests/CreditTest` | in | not yet | flow control: UFC, MFC |
+| `junit-functional/tests/CreditMapTest` | in | ported | flow control: UFC, MFC |
+| `junit-functional/tests/CreditTest` | in | adapted | flow control: UFC, MFC |
 | `junit-functional/tests/CustomProtocolTest` | in | adapted | application protocols and headers, programmatic stacks |
 | `junit-functional/tests/DelayerTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/DeltaViewTest` | in | adapted | GMS: join, leave, view change |
@@ -122,7 +122,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/DynamicDiscardTest` | in | adapted | failure detection: VERIFY_SUSPECT2, FD_ALL3 |
 | `junit-functional/tests/ExpiryCacheTest` | in | adapted | type the transport reaches (timer, physical address cache) |
 | `junit-functional/tests/ExtendedUUIDTest` | in | adapted | wire: marshalled types and headers |
-| `junit-functional/tests/FCTest` | in | not yet | flow control: UFC, MFC |
+| `junit-functional/tests/FCTest` | in | adapted | flow control: UFC, MFC |
 | `junit-functional/tests/FalseSuspicionTest` | out | - | `FD_SOCK` and `VERIFY_SUSPECT`, in no cache-stack value (`FD_SOCK2` and `VERIFY_SUSPECT2` are the ones they run) |
 | `junit-functional/tests/FastArrayTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/FixedSizeBitSetTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
@@ -379,6 +379,10 @@ needs the sources: `git submodule update --init upstream`.
 
 | Method | Reason |
 |---|---|
+| `FlowControlUnitTest#testNonBlockingFlowControlUnicast` | `UFC_NB` and `MFC_NB`, which are in no cache-stack value |
+| `FlowControlUnitTest#testNonBlockingFlowControlMulticast` | `UFC_NB` and `MFC_NB`, which are in no cache-stack value |
+| `FlowControlUnitTest#testNonBlockingFlowControlWithMessageQueueBlocking` | `UFC_NB` and `MFC_NB`, which are in no cache-stack value |
+| `FlowControlUnitTest#testNonBlockingFlowControlWithMessageQueueBlockingMulticast` | `UFC_NB` and `MFC_NB`, which are in no cache-stack value |
 | `ChannelTest#testNullMessage` | Java null |
 | `ServerUnitTest#testSendNullData` | Java null |
 | `ServerUnitTest#testAsyncConnectThenSend` | NioServer only |

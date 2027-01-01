@@ -5,10 +5,12 @@
 //! cross-await wakeups, check/select/recheck.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::sync::{Mutex, Notify};
 
+use crate::util::credit::Waiting;
 use crate::wire::address::Address;
 
 struct MapState {
@@ -24,6 +26,7 @@ pub struct CreditMap {
     max_credits: i64,
     state: Mutex<MapState>,
     notify: Notify,
+    waiting: AtomicUsize,
 }
 
 impl CreditMap {
@@ -33,6 +36,7 @@ impl CreditMap {
             max_credits,
             state: Mutex::new(MapState { credits: HashMap::new(), min_credits: max_credits, accumulated_credits: 0, num_blockings: 0, done: false }),
             notify: Notify::new(),
+            waiting: AtomicUsize::new(0),
         }
     }
 
@@ -49,6 +53,11 @@ impl CreditMap {
     /// How many times a sender blocked for lack of credits.
     pub async fn get_num_blockings(&self) -> u32 {
         self.state.lock().await.num_blockings
+    }
+
+    /// The senders waiting for credits now. A wake-up sent once a sender is counted reaches it.
+    pub fn num_waiting(&self) -> usize {
+        self.waiting.load(Ordering::SeqCst)
     }
 
     /// The members tracked.
@@ -112,7 +121,7 @@ impl CreditMap {
     /// `CreditMap.decrement(Message, int, long)`, `CreditMap.java:142-168`: the multicast sender's
     /// blocking decrement against every member's shared `min_credits` floor.
     pub async fn decrement(&self, credits: i64, timeout: Duration) -> bool {
-        let notified = {
+        let (notified, waiting) = {
             let mut st = self.state.lock().await;
             if st.done {
                 return false;
@@ -124,12 +133,13 @@ impl CreditMap {
                 return false;
             }
             // made under the lock: a wake-up sent after it is released reaches this future
-            self.notify.notified()
+            (self.notify.notified(), Waiting::enter(&self.waiting))
         };
         tokio::select! {
             _ = notified => {}
             _ = tokio::time::sleep(timeout) => {}
         }
+        drop(waiting);
         let mut st = self.state.lock().await;
         if st.done {
             return false;
@@ -178,16 +188,14 @@ impl CreditMap {
         self.notify.notify_waiters();
     }
 
-    /// `CreditMap.clear()`: drops every member and stats, waking every waiter (they will see an
-    /// empty map and `min_credits` back at `max_credits` on their retry — matching upstream, which
-    /// does not mark `done`, unlike `reset()`).
+    /// `CreditMap.clear()`: drops every member and stats and wakes every waiter. As upstream, it does not mark `done`,
+    /// unlike `reset()`, and leaves `min_credits` as it is: a woken sender gets only what was already there.
     pub async fn clear(&self) {
         {
             let mut st = self.state.lock().await;
             st.num_blockings = 0;
             st.credits.clear();
             st.accumulated_credits = 0;
-            st.min_credits = self.max_credits;
         }
         self.notify.notify_waiters();
     }
@@ -460,6 +468,67 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(2), "should have woken early");
         assert_eq!(map.get_min_credits().await, 50);
         assert_eq!(map.get_accumulated_credits().await, 250);
+    }
+
+    /// A `CreditMapTest.Decrementer`: takes `amount`, again after a wait that gave nothing with `again`.
+    fn decrementer(map: &Arc<CreditMap>, amount: i64, again: bool) -> tokio::task::JoinHandle<()> {
+        let map = map.clone();
+        tokio::spawn(async move { while !map.decrement(amount, Duration::from_secs(20)).await && again {} })
+    }
+
+    /// Waits until `alive` decrementers are left and every one of them waits for credits.
+    async fn alive(map: &CreditMap, decrementers: &[tokio::task::JoinHandle<()>], alive: usize) {
+        let left = || decrementers.iter().filter(|d| !d.is_finished()).count();
+        let _ = tokio::time::timeout(Duration::from_secs(10), async {
+            while left() != alive || map.num_waiting() != alive {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await;
+        assert_eq!(left(), alive);
+    }
+
+    // CreditMapTest#testBlockingDecrementAndReplenishment2
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn blocking_decrement_and_replenishment2() {
+        let members = [addr(1), addr(2), addr(3), addr(4)];
+        let map = Arc::new(CreditMap::new(1000));
+        add_all(&map, &members).await;
+        assert!(map.decrement(800, Duration::from_millis(100)).await);
+
+        let decrementers: Vec<_> = [500, 100, 100, 500, 300].iter().map(|size| decrementer(&map, *size, true)).collect();
+        alive(&map, &decrementers, 3).await;
+        // the 300 credit decrement succeeds now, then one of the two 500s, then the other
+        for (credits, left) in [(400, 2), (700, 1), (300, 0)] {
+            for m in &members {
+                map.replenish(m, credits).await;
+            }
+            alive(&map, &decrementers, left).await;
+        }
+    }
+
+    // CreditMapTest#testClear
+    #[tokio::test]
+    async fn clear() {
+        let map = Arc::new(CreditMap::new(1000));
+        add_all(&map, &[addr(1), addr(2), addr(3), addr(4)]).await;
+        assert!(map.decrement(800, Duration::from_millis(100)).await);
+
+        let decrementers = [decrementer(&map, 300, false), decrementer(&map, 500, false)];
+        alive(&map, &decrementers, 2).await;
+        map.clear().await;
+        alive(&map, &decrementers, 0).await;
+    }
+
+    // `CreditMap.clear` leaves `min_credits` as it is (`CreditMap.java`): a sender it wakes gets nothing.
+    #[tokio::test]
+    async fn clear_leaves_the_minimum_as_it_is() {
+        let map = CreditMap::new(1000);
+        map.put_if_absent(&addr(1)).await;
+        assert!(map.decrement(800, Duration::ZERO).await);
+        map.clear().await;
+        assert_eq!(map.get_min_credits().await, 200);
+        assert!(!map.decrement(300, Duration::ZERO).await);
     }
 
     // CreditMapTest#testGetMembersWithInsufficientCredits

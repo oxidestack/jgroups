@@ -53,6 +53,11 @@ impl Ufc {
         }
     }
 
+    /// The senders to `addr` waiting for credits now.
+    pub async fn num_waiting_to(&self, addr: &Address) -> usize {
+        self.sent.lock().await.get(addr).map_or(0, |c| c.num_waiting())
+    }
+
     /// `FlowControl.getReceiverCreditsFor(Address)`.
     pub async fn receiver_credits_for(&self, addr: &Address) -> i64 {
         self.received.get(addr).await.unwrap_or(0)
