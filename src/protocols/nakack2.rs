@@ -265,6 +265,7 @@ impl Nakack2 {
         let mut msg = Message::object(Some(sender.clone()), ObjectPayload::SeqnoList(list));
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
+        msg.set_flag(message::FLAG_NO_FC);
         msg.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_xmit_request_header(sender.clone())));
         let _ = self.tcp.send_wire(Some(&physical), &msg).await;
     }
@@ -347,6 +348,7 @@ impl Nakack2 {
         let mut msg = Message::empty(None);
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
+        msg.set_flag(message::FLAG_NO_FC);
         msg.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2 { kind: NAKACK_HIGHEST_SEQNO, seqno, sender: None }));
         let _ = self.tcp.send_wire(None, &msg).await;
     }

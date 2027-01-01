@@ -829,7 +829,7 @@ impl Gms {
             let digest = self.state.lock().await.digest.clone();
             let rsp = JoinRsp::success(current_view.clone(), digest);
             if let Some(physical) = self.tcp.physical_for(&mbr).await {
-                self.send_join_rsp(&rsp, &mbr, &physical).await;
+                self.send_join_rsp(&rsp, &mbr, &physical, true).await;
             }
         }
 
@@ -956,7 +956,7 @@ impl Gms {
         if let Some(jr) = jr {
             for joiner in joiners {
                 if let Some(physical) = self.tcp.physical_for(joiner).await {
-                    self.send_join_rsp(&jr, joiner, &physical).await;
+                    self.send_join_rsp(&jr, joiner, &physical, false).await;
                 }
             }
         }
@@ -996,6 +996,9 @@ impl Gms {
         msg.src = Some(self.local_logical.clone());
         msg.transient_flags |= message::TRANSIENT_FLAG_DONT_LOOPBACK;
         msg.put_header(PROT_ID_GMS, HeaderValue::Gms(GmsHeader::new(GMS_VIEW)));
+        // a view is for the members of the local cluster only, and no flow control counts it (`GMS.java`)
+        msg.set_flag(message::FLAG_NO_RELAY);
+        msg.set_flag(message::FLAG_NO_FC);
         if subgroups.is_some() {
             msg.set_flag(message::FLAG_NO_TOTAL_ORDER); // JGRP-1484, GMS.java:549-550
         }
@@ -1011,13 +1014,15 @@ impl Gms {
         self.send_reliable(coord_physical, msg).await;
     }
 
-    async fn send_join_rsp(&self, rsp: &JoinRsp, dest_logical: &Address, physical_dest: &Address) {
+    async fn send_join_rsp(&self, rsp: &JoinRsp, dest_logical: &Address, physical_dest: &Address, oob: bool) {
         // `GMS.marshal(JoinRsp)` = `Util.streamableToBuffer`: a presence byte, then `writeTo`.
         let mut payload = vec![1u8];
         rsp.write_to(&mut payload);
         let mut msg = Message::bytes(Some(dest_logical.clone()), payload);
         msg.src = Some(self.local_logical.clone());
-        msg.set_flag(message::FLAG_OOB);
+        if oob {
+            msg.set_flag(message::FLAG_OOB);
+        }
         msg.put_header(PROT_ID_GMS, HeaderValue::Gms(GmsHeader::new(GMS_JOIN_RSP)));
         self.send_reliable(physical_dest, msg).await;
     }
@@ -1052,6 +1057,7 @@ impl Gms {
         let mut msg = Message::bytes(Some(dest_logical.clone()), payload);
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
+        msg.set_flag(message::FLAG_NO_FC);
         msg.put_header(PROT_ID_GMS, HeaderValue::Gms(GmsHeader::new(GMS_GET_CURRENT_VIEW)));
         self.send_reliable(physical_dest, msg).await;
     }
@@ -1060,6 +1066,7 @@ impl Gms {
         let mut msg = Message::empty(Some(dest_logical.clone()));
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
+        msg.set_flag(message::FLAG_NO_FC);
         msg.put_header(PROT_ID_GMS, HeaderValue::Gms(GmsHeader::new(GMS_VIEW_ACK)));
         self.send_reliable(physical_dest, msg).await;
     }
@@ -1275,6 +1282,7 @@ impl Protocol for Gms {
                     let mut reply = Message::bytes(Some(src), payload);
                     reply.src = Some(self.local_logical.clone());
                     reply.set_flag(message::FLAG_OOB);
+                    reply.set_flag(message::FLAG_NO_FC);
                     reply.put_header(PROT_ID_GMS, HeaderValue::Gms(GmsHeader::new(GMS_VIEW)));
                     self.send_reliable(&sender_physical, reply).await;
                     None
@@ -1370,5 +1378,25 @@ mod tests {
         for (_, rx) in &mut peers {
             assert!(rx.try_recv().is_ok(), "every coordinator is sent a JOIN_REQ");
         }
+    }
+
+    /// `GMS.down(GET_VIEW_FROM_COORD)` and the delta view that does not apply: the request for the full view carries
+    /// the flags the jar's carries (`tests/vectors/behaviour.vectors`).
+    #[tokio::test]
+    async fn the_request_for_the_current_view_carries_jgroups_flags() {
+        let recorded = include_str!("../../../tests/vectors/behaviour.vectors");
+        let want: i16 = recorded.lines().find_map(|l| l.strip_prefix("flags.GMS.16.ucast=")).unwrap().parse().unwrap();
+        let (tcp, _rx) = bind().await;
+        let (peer, mut peer_rx) = bind().await;
+        let local = Address::random_uuid();
+        let unicast3 = Arc::new(Unicast3::new(local.clone(), tcp.clone(), Unicast3Config::default()));
+        let discovery = Arc::new(OneAnswer { coords: Vec::new(), rounds: AtomicUsize::new(0) });
+        let gms = Gms::new(local, tcp, discovery, GmsConfig::default(), Arc::new(AtomicBool::new(false)), Vec::new(), unicast3);
+
+        gms.send_get_current_view_request(&Address::random_uuid(), peer.local_address(), None).await;
+
+        let (sender, bytes) = peer_rx.recv().await.unwrap();
+        let (_, msg) = peer.decode_received(sender, &bytes).unwrap();
+        assert_eq!(msg.flags, want);
     }
 }

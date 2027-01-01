@@ -519,6 +519,9 @@ impl Gms {
         if oob {
             msg.set_flag(message::FLAG_OOB);
         }
+        if hdr.kind == GMS_GET_DIGEST_RSP {
+            msg.set_flag(message::FLAG_NO_FC);
+        }
         msg.put_header(PROT_ID_GMS, HeaderValue::Gms(hdr));
         self.send_reliable(&physical, msg).await;
     }
