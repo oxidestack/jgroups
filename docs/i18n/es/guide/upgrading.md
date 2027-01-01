@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](../../../guide/upgrading.md) · [Русский](../../ru/guide/upgrading.md) · [中文](../../zh/guide/upgrading.md) · **Español**
 <!-- languages:end -->
-<!-- translation of docs/guide/upgrading.md: 555734dbc253 -->
+<!-- translation of docs/guide/upgrading.md: 163ef94d1110 -->
 
 Cómo pasar un proyecto de la versión de jgroups de la que depende a una más reciente. Busque la sección de cada
 versión posterior a la suya y aplíquelas de la más antigua a la más reciente: pasar de 0.1.0 a una versión posterior
@@ -39,7 +39,8 @@ versión menor (de 0.1 a 0.2) puede cambiar la API; una nueva versión de parche
 
 ## Actualizar a 0.1.1
 
-Solo correcciones. Un nodo 0.1.0 y uno 0.1.1 hablan el mismo formato de transmisión (wire format). El
+Correcciones, y un `UNICAST3` más rápido con muchos mensajes en tránsito. Un nodo 0.1.0 y uno 0.1.1 hablan
+el mismo formato de transmisión (wire format). El
 [registro de cambios](https://github.com/oxidestack/jgroups/blob/main/CHANGELOG.md) enumera el comportamiento que cambia: los mensajes de grupo van a los miembros de la vista
 (view) y `send_cache_on_join` de `TCPPING` está activado de forma predeterminada.
 

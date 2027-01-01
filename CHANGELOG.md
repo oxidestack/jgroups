@@ -15,8 +15,9 @@ its section below.
 ## [0.1.1] - 2027-01-01
 
 Fixes for lost messages, clusters that split on start or after a member died, and sends that blocked, and hardening
-against malformed network input. No code change is needed and the wire format is the same; some behaviour a caller can
-notice changes, listed under "Other changes".
+against malformed network input. A member that sends far ahead of its receiver no longer slows down. No
+code change is needed and the wire format is the same; some behaviour a caller can notice changes, listed under "Other
+changes".
 
 ### Bug fixes
 
@@ -39,6 +40,10 @@ Membership and discovery:
 - A joining node could become a second coordinator because one retry of discovery got no answer in time. It now keeps what earlier rounds found, and tries every coordinator found. (protocols, 3cdd725)
 - A member could replace its view with an older one that arrived while a newer view was being installed. (protocols, 3375e22)
 - An answer about another member, as a JGroups coordinator gives, made that member's address the answering node's: messages to it went to the coordinator until it was heard from. (protocols, dd04996)
+
+### Performance
+
+- A member that sent unicasts faster than they were acknowledged slowed down with the number in flight, since every acknowledgement counted all of them again. An acknowledgement now costs what it confirms; so does the purge of multicasts every member has received. Two members on `SHARED_LOOPBACK`, each sending the other 100,000 unicasts at once, took 16 to 22 s and now take 0.7 s (three runs each, release build, arm64 Linux container with 4 CPUs, on a machine busy with other work). (protocols, #50)
 
 ### Other changes
 
