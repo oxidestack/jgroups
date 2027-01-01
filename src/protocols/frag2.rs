@@ -24,7 +24,8 @@
 //! `Payload::Bytes` field is an owned `Vec<u8>` (`wire::message`'s design), so each fragment gets its own freshly-allocated slice instead — identical
 //! wire bytes, one extra copy per fragment internally.
 
-use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
@@ -73,29 +74,12 @@ impl Frag2Config {
     }
 }
 
-/// `FRAG2.FragEntry`, `FRAG2.java:331-386` (the per-`(sender, id)` reassembly slot).
+/// `FRAG2.FragEntry`, `FRAG2.java:331-386` (the per-`(sender, id)` reassembly slot). It grows with the fragments that
+/// have arrived, not with the number the first header announces, which comes from the network.
 struct FragEntry {
-    fragments: Vec<Option<Message>>,
-    received: usize,
-}
-
-impl FragEntry {
-    fn new(num_frags: usize) -> FragEntry {
-        FragEntry { fragments: vec![None; num_frags], received: 0 }
-    }
-
-    fn set(&mut self, frag_id: usize, frag: Message) {
-        if let Some(slot) = self.fragments.get_mut(frag_id)
-            && slot.is_none()
-        {
-            *slot = Some(frag);
-            self.received += 1;
-        }
-    }
-
-    fn is_complete(&self) -> bool {
-        self.received == self.fragments.len() && self.fragments.iter().all(Option::is_some)
-    }
+    num_frags: usize,
+    /// By index, every one below `num_frags`: the message is whole when there are `num_frags` of them.
+    fragments: BTreeMap<usize, Message>,
 }
 
 /// `FRAG2`.
@@ -161,15 +145,25 @@ impl Frag2 {
 
     /// `FRAG2.unfragment(Message, FragHeader)`, `FRAG2.java:249-289`. Returns the reassembled
     /// message once every fragment for `(sender, hdr.id)` has arrived, `None` otherwise.
+    ///
+    /// A header that names no fragment of the message (no fragments, an index outside them) is dropped, as JGroups
+    /// drops it with an error. A later header's count is not read: the first one's stands, as in `FragEntry`.
     async fn unfragment(&self, sender: Address, frag: Message, hdr: FragHeader) -> Option<Message> {
+        let index = usize::try_from(hdr.frag_id).ok()?;
         let mut table = self.fragment_list.lock().await;
         let per_sender = table.entry(sender).or_default();
-        let complete = {
-            let entry = per_sender.entry(hdr.id).or_insert_with(|| FragEntry::new(hdr.num_frags.max(0) as usize));
-            entry.set(hdr.frag_id.max(0) as usize, frag);
-            entry.is_complete()
+        let entry = match per_sender.entry(hdr.id) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(slot) => {
+                let num_frags = usize::try_from(hdr.num_frags).ok().filter(|&n| index < n)?;
+                slot.insert(FragEntry { num_frags, fragments: BTreeMap::new() })
+            }
         };
-        if !complete {
+        if index >= entry.num_frags {
+            return None;
+        }
+        entry.fragments.entry(index).or_insert(frag);
+        if entry.fragments.len() < entry.num_frags {
             return None;
         }
         let entry = per_sender.remove(&hdr.id)?;
@@ -180,7 +174,7 @@ impl Frag2 {
 /// `FRAG2.assembleMessage`, `FRAG2.java:299-321`, restricted to `Payload::Bytes` fragments (the
 /// only kind [`Frag2::fragment`] ever produces).
 fn assemble(entry: FragEntry) -> Message {
-    let fragments: Vec<Message> = entry.fragments.into_iter().map(|f| f.expect("is_complete() checked every slot is Some")).collect();
+    let fragments: Vec<Message> = entry.fragments.into_values().collect();
     let mut combined = Vec::new();
     for f in &fragments {
         if let Payload::Bytes { array: Some(a), offset, length } = &f.payload {
