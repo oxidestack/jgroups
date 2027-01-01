@@ -75,6 +75,11 @@ Cambios de comportamiento con JGroups 5.3 ([la lista](https://github.com/oxidest
 - Los atributos de tiempo con sufijo de unidad (`2s`, `1m`) ahora surten efecto; antes se ignoraban y quedaba el valor
   por defecto. Igual `max_bytes` de `STABLE` con `k`, `m` o `g`. Revise los valores de sus configuraciones.
 - `NAKACK2.max_xmit_req_size` vale 1024 por defecto.
+- `TCP.tcp_nodelay` es false por defecto, como en JGroups 5.3; también en `TcpConfig::default`. Para mantener el
+  comportamiento de 5.2, ponga `tcp_nodelay="true"`.
+- `set_name` en un canal conectado no hace nada.
+- Una conexión que no envía su dirección en `peer_addr_read_timeout` (1 s) se cierra.
+- `MFC` descarta un multicast marcado `DONT_BLOCK` cuando no tiene créditos para él; antes esperaba.
 
 La pila de protocolos está abierta a los protocolos de una aplicación, y sus tipos han cambiado para ello:
 

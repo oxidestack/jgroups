@@ -24,7 +24,8 @@ factory, and a setting that would be ignored is not accepted.
 
 `bind_addr`, `bind_port`, `port_range`, `external_addr`, `external_port`, `sock_conn_timeout`, `tcp_nodelay`,
 `send_buf_size`, `recv_buf_size`,
-`linger`, `use_acks`, and `bundler.max_size`, which `frag_size` is checked against.
+`linger`, `use_acks`, `peer_addr_read_timeout`, `rtt.enabled`, `rtt.oob`, and `bundler.max_size`, which `frag_size` is checked
+against.
 
 ## Accepted without effect
 

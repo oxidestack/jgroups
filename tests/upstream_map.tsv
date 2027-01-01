@@ -981,7 +981,6 @@ lib::protocols::discovery::tests::a_node_without_a_view_does_not_claim_to_be_a_s
 behaviour_5_3_test::time_attributes_are_read_as_jgroups_reads_them	own	-	values recorded from the jar
 behaviour_5_3_test::initial_hosts_are_read_as_jgroups_reads_them	own	-	hosts recorded from the jar
 lib::protocols::discovery::tcpping::tests::initial_hosts_file_replaces_initial_hosts_and_drops_comments	own	-	-
-lib::protocols::fd_all3::tests::a_member_that_cannot_be_reached_does_not_hold_back_the_others_heartbeats	own	-	-
 tcp_connect_timeout_test::a_peer_that_never_answers_the_dial_does_not_hold_up_the_next_send	own	-	-
 tcp_connect_timeout_test::a_connect_that_timed_out_is_not_retried_with_acks	own	-	-
 tcp_connect_timeout_test::a_dial_in_flight_does_not_hold_up_a_concurrent_send	own	-	-
@@ -1136,3 +1135,27 @@ reliable_delivery_test::a_dropped_last_message_and_last_seqno_are_recovered	adap
 reliable_delivery_test::multicast_fifo_ordering	adapted	OrderingTest#testMulticastFIFOOrdering	SHUFFLE as an application protocol
 reliable_delivery_test::unicast_fifo_ordering	adapted	OrderingTest#testUnicastFIFOOrdering	SHUFFLE as an application protocol; a sender stays within 2,000 messages of its receiver
 reliable_delivery_test::large_retransmission	adapted	NAKACK_RetransmitTest#testLargeRetransmission	SHARED_LOOPBACK; A's retransmit task is not stopped, its last-seqno announcement is off instead; that every message arrives is asserted too
+lib::protocols::fd_all3::tests::a_heartbeat_is_one_multicast	own	-	-
+lib::transport::tcp::connection::tests::a_frame_goes_to_the_socket_in_one_write	own	-	-
+lib::protocols::fc::mfc::tests::a_multicast_that_may_not_block_is_dropped_without_credits	own	-	-
+lib::util::membership::tests::next_coord_is_the_second_member	ported	MembershipTest#testNextCoord	-
+lib::util::seqno_list::tests::upstream_test_add_last	ported	SeqnoListTest#testAddLast	-
+lib::util::table::tests::remove_many_into_message_batch_stops_at_the_maximum	ported	TableTest#testRemoveManyWithMaxBatchSize	-
+responses_test::add	ported	ResponsesTest#testAdd	-
+responses_test::clear	ported	ResponsesTest#testClear	-
+responses_test::wait_for_on_done	ported	ResponsesTest#testWaitForOnDone	-
+responses_test::iterator	adapted	ResponsesTest#testIterator	nothing is added while an iteration is under way: the borrow checker refuses it
+object_message_test::constructor	adapted	ObjectMessageTest#testConstructor	the object is one of the types an ObjectMessage of this crate carries
+object_message_test::constructor_2	adapted	ObjectMessageTest#testConstructor2	the object is one of the types an ObjectMessage of this crate carries
+object_message_test::object_is_not_marked_serialized	adapted	ObjectMessageTest#testObject6	the object is one of the types an ObjectMessage of this crate carries
+object_message_test::marshalling	adapted	ObjectMessageTest#testMarshalling	the object is one of the types an ObjectMessage of this crate carries
+object_message_test::set_null_object	adapted	ObjectMessageTest#testSetNullObject	the object is one of the types an ObjectMessage of this crate carries
+object_message_test::set_null_object_2	adapted	ObjectMessageTest#testSetNullObject2	the object is one of the types an ObjectMessage of this crate carries
+object_message_test::set_object	adapted	ObjectMessageTest#testSetObject	the object is one of the types an ObjectMessage of this crate carries
+object_message_test::size	adapted	ObjectMessageTest#testSize	the object is one of the types an ObjectMessage of this crate carries
+tcp_5_3_test::tcp_nodelay_is_off_unless_asked_for	own	-	-
+tcp_5_3_test::a_second_connection_of_a_peer_is_closed_without_an_answer	own	-	-
+tcp_5_3_test::a_peer_that_does_not_say_who_it_is_is_dropped_after_peer_addr_read_timeout	own	-	-
+tcp_5_3_test::a_connected_channel_keeps_its_name	own	-	-
+tcp_5_3_test::a_round_trip_time_request_is_answered_as_jgroups_answers_it	own	-	-
+tcp_5_3_test::tcpping_keeps_the_hosts_of_the_bind_address_family	own	-	-

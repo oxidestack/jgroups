@@ -62,6 +62,11 @@ JGroups 5.3 带来的行为变化（[清单](https://github.com/oxidestack/jgrou
 - 带单位后缀的时间属性（`2s`、`1m`）现在生效；此前它们被忽略并保留默认值。`STABLE` 带 `k`、`m`、`g` 的 `max_bytes`
   同样如此。请检查协议栈配置中的取值。
 - `NAKACK2.max_xmit_req_size` 默认为 1024。
+- `TCP.tcp_nodelay` 默认为 false，与 JGroups 5.3 一致；`TcpConfig::default` 也是如此。若要保留 5.2 的行为，请设置
+  `tcp_nodelay="true"`。
+- 对已连接的 channel 调用 `set_name` 不再起作用。
+- 在 `peer_addr_read_timeout`（1 秒）内未发送自身地址的连接会被关闭。
+- 当没有足够的 credits 时，`MFC` 会丢弃带 `DONT_BLOCK` 标记的 multicast，而此前会等待。
 
 协议栈现在可以加入应用自己的协议，相关类型随之改变：
 

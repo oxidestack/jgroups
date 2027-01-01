@@ -143,7 +143,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/LeaveTest` | in | no test methods | GMS: join, leave, view change |
 | `junit-functional/tests/LockServiceConcurrencyTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/LongMessageTest` | in | not yet | wire: marshalled types and headers |
-| `junit-functional/tests/MembershipTest` | in | partial 12/17 | type of the membership protocols (view, view id, membership, digest) |
+| `junit-functional/tests/MembershipTest` | in | partial 13/17 | type of the membership protocols (view, view id, membership, digest) |
 | `junit-functional/tests/MergeTest2` | in | not yet | merge: MERGE3 and GMS |
 | `junit-functional/tests/MergeTest3` | in | not yet | merge: MERGE3 and GMS |
 | `junit-functional/tests/MergeTest4` | in | ported | merge: MERGE3 and GMS |
@@ -168,7 +168,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/NioServerTest2` | out | - | TCP_NIO2: the cache-stack values run TCP or UDP |
 | `junit-functional/tests/NonBlockingCreditMapTest` | out | - | NonBlockingCredit: only UFC_NB and MFC_NB use it, in no cache-stack value |
 | `junit-functional/tests/NonBlockingCreditTest` | out | - | NonBlockingCredit: only UFC_NB and MFC_NB use it, in no cache-stack value |
-| `junit-functional/tests/ObjectMessageTest` | in | not yet | wire: marshalled types and headers |
+| `junit-functional/tests/ObjectMessageTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/ObjectWrapperTest` | out | - | message types no ported protocol creates (BatchMessage, CompositeMessage, NioMessage, ObjectWrapperSerializable) |
 | `junit-functional/tests/OrderingTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
 | `junit-functional/tests/OwnerTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
@@ -187,7 +187,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/RequestTableTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/ResponseCollectorTaskTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/ResponseCollectorTest` | in | not yet | type of the membership protocols (view, view id, membership, digest) |
-| `junit-functional/tests/ResponsesTest` | in | partial 9/13 | discovery responses and their cache |
+| `junit-functional/tests/ResponsesTest` | in | adapted | discovery responses and their cache |
 | `junit-functional/tests/RingBufferSeqnoTest` | out | - | RingBuffer and the ring bundlers: no cache stack configures them |
 | `junit-functional/tests/RingBufferTest` | out | - | RingBuffer and the ring bundlers: no cache stack configures them |
 | `junit-functional/tests/RingBundlerTest` | out | - | RingBuffer and the ring bundlers: no cache stack configures them |
@@ -197,7 +197,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/RpcDispatcherAsyncInvocationTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/RspListTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/RunnerTest` | out | - | JVM threads and thread pools |
-| `junit-functional/tests/SeqnoListTest` | in | partial 20/21 | window and seqno types of NAKACK2 and UNICAST3 |
+| `junit-functional/tests/SeqnoListTest` | in | ported | window and seqno types of NAKACK2 and UNICAST3 |
 | `junit-functional/tests/ServerTests` | in | not yet | TCP transport and its connections (BaseServer, TcpServer) |
 | `junit-functional/tests/ServerUnitTest` | in | adapted | TCP transport and its connections (BaseServer, TcpServer) |
 | `junit-functional/tests/SetPropertyTest` | out | - | calls a Java setter on the transport of a running channel |
@@ -207,7 +207,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/SizeTest` | in | partial 33/37 | wire: marshalled types and headers |
 | `junit-functional/tests/StreamableTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/SuppressCacheTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
-| `junit-functional/tests/TableTest` | in | partial 84/86 | window and seqno types of NAKACK2 and UNICAST3 |
+| `junit-functional/tests/TableTest` | in | partial 85/86 | window and seqno types of NAKACK2 and UNICAST3 |
 | `junit-functional/tests/TcpServerTest` | in | adapted | TCP transport and its connections (BaseServer, TcpServer) |
 | `junit-functional/tests/ThreadPoolIncreaseTest` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/TimeSchedulerTest` | in | not yet | type the transport reaches (timer, physical address cache) |
@@ -413,6 +413,12 @@ needs the sources: `git submodule update --init upstream`.
 | `FragmentedMessageTest#testFragmentationWithBytesMessage` | FRAG4 cuts a `BytesMessage`'s array and never serializes the message |
 | `FragmentedMessageTest#testFragmentationWithObjectMessage2` | an application's own object type: an `ObjectMessage` here carries the crate's types |
 | `FragmentedMessageTest#testFragmentationWithObjectMessage3` | an application's own object type: an `ObjectMessage` here carries the crate's types |
+| `ObjectMessageTest#testObject` | an application's own object type: an `ObjectMessage` here carries the crate's types |
+| `ObjectMessageTest#testObject2` | an application's own object type: an `ObjectMessage` here carries the crate's types |
+| `ObjectMessageTest#testObject3` | a Java type an `ObjectMessage` here does not carry |
+| `ObjectMessageTest#testObject4` | a Java type an `ObjectMessage` here does not carry |
+| `ObjectMessageTest#testObject5` | a Java type an `ObjectMessage` here does not carry |
+| `ObjectMessageTest#testIncorrectSize` | an object that reports a wrong size: an `ObjectMessage` here carries the crate's types |
 | `ObjectMessageTest#testIncorrectSizeWithFRAG4` | an object that reports a wrong size: an `ObjectMessage` here carries the crate's types |
 | `FragmentedMessageTest#testFragmentationWithNioHeapMessage` | java.nio and composite message types |
 | `FragmentedMessageTest#testFragmentationWithNioDirectMessage` | java.nio and composite message types |
