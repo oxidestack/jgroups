@@ -23,6 +23,7 @@ delta_view_test::delta_view_is_applied_to_the_current_view	adapted	DeltaViewTest
 delta_view_test::our_coordinator_sends_delta_views_after_its_first_view	own	-	-
 delta_view_test::use_delta_views_false_sends_full_views	own	-	-
 discovery_lookup_test::a_member_known_only_from_the_view_is_reached	own	-	-
+discovery_lookup_test::a_member_looked_up_answers_with_its_external_address	own	-	-
 failure_detection_test::a_killed_node_is_suspected_and_dropped_from_the_view	own	-	-
 failure_detection_test::are_you_dead_i_am_not_dead_cancels_a_false_suspicion	own	-	-
 failure_detection_test::asymmetric_partitions_a_with_both_and_b_alone_merge	adapted	GMS_MergeTest#testMergeAsymmetricPartitions2	SHARED_LOOPBACK stack; the partitions are made by installing views
