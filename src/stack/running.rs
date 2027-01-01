@@ -682,6 +682,10 @@ macro_rules! follow {
 }
 
 impl Transport for TransportBelow {
+    fn bind_ip(&self) -> Option<std::net::IpAddr> {
+        self.transport.bind_ip()
+    }
+
     fn local_address(&self) -> &Address {
         self.transport.local_address()
     }

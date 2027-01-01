@@ -184,9 +184,9 @@ pub fn get_members<R: DnsResolver + ?Sized>(dns_query: &str, resolver: &R, recor
 // DnsPing: the Protocol + Discovery face (mirrors protocol.rs's TcpPing)
 // ==================================================================================
 
-/// Keeps the targets of the family of `local`, the transport's address.
-fn retain_family(targets: &mut Vec<SocketAddr>, local: &Address) {
-    if let Address::IpAddress { ip, .. } = *local {
+/// Keeps the targets of the family of `bound`, the address the transport listens on.
+fn retain_family(targets: &mut Vec<SocketAddr>, bound: Option<IpAddr>) {
+    if let Some(ip) = bound {
         targets.retain(|target| target.is_ipv4() == ip.is_ipv4());
     }
 }
@@ -237,7 +237,7 @@ impl DnsPing {
     /// and under `java.net.preferIPv4Stack` does not resolve it.
     fn targets(&self) -> Vec<SocketAddr> {
         let mut targets = self.config.resolve_targets(self.resolver.as_ref(), self.bind_port, self.port_range);
-        retain_family(&mut targets, self.tcp.local_address());
+        retain_family(&mut targets, self.tcp.bind_ip());
         targets
     }
 
@@ -266,7 +266,9 @@ impl DnsPing {
         {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
-        let runs = self.config.num_discovery_runs.max(1) as u32;
+        // `Discovery.findMembers` repeats an initial discovery alone, which is what `break_on_coord_rsp` says here: one
+        // of `MERGE3` is sent once
+        let runs = if break_on_coord_rsp { self.config.num_discovery_runs.max(1) as u32 } else { 1 };
         let mut responses = Responses::new(0, break_on_coord_rsp);
         let start = tokio::time::Instant::now();
         let deadline = start + timeout;
@@ -301,7 +303,7 @@ impl DnsPing {
                 // the system resolver blocks
                 let resolved = tokio::task::spawn_blocking(move || config.resolve_targets(resolver.as_ref(), bind_port, port_range)).await;
                 let (Ok(mut targets), Some(tcp)) = (resolved, tcp.upgrade()) else { return };
-                retain_family(&mut targets, tcp.local_address());
+                retain_family(&mut targets, tcp.bind_ip());
                 let wanted = wanted(&members);
                 send_discovery_requests(&*tcp, &targets, &local, tcp.local_address(), &cluster, false, wanted, PROT_ID_DNS_PING).await;
             })
@@ -382,7 +384,8 @@ mod tests {
     use super::*;
     use crate::protocols::discovery::handle_ping_message;
     use crate::protocols::discovery::resolver::{FixtureDnsResolver, SystemDnsResolver};
-    use crate::transport::tcp::{Tcp, TcpConfig};
+    use crate::transport::tcp::socket::PlainSockets;
+    use crate::transport::tcp::{SocketSettings, Tcp, TcpConfig};
 
     // ---------------------------- pure DnsPingConfig tests ----------------------------
     // Ports of dns.DNS_PINGTest's non-networking methods.
@@ -661,6 +664,45 @@ mod tests {
     }
 
     // `DNS_PING` of a transport bound to an IPv4 address reaches the IPv4 addresses of a name alone
+    // `Discovery.findMembers` spreads `num_discovery_runs` over an initial discovery alone
+    #[tokio::test]
+    async fn a_join_repeats_its_discovery_and_the_one_of_merge3_is_sent_once() {
+        for (initial, expected) in [(true, 3), (false, 1)] {
+            let (tcp, _rx) = bound(0, 0).await.unwrap();
+            let (peer_tcp, mut asked) = bound(0, 0).await.unwrap();
+            let Address::IpAddress { port: at, .. } = *peer_tcp.local_address() else { panic!("an IP address") };
+            let resolver = FixtureDnsResolver::new().add("one", DnsRecordType::A, "127.0.0.1".parse().unwrap());
+            let config = DnsPingConfig { dns_query: "one".into(), num_discovery_runs: 3, ..Default::default() };
+            let ping = DnsPing::with_resolver(tcp.clone(), at, 0, config, Address::random_uuid(), Arc::new(AtomicBool::new(false)), Box::new(resolver));
+            ping.find_members("cluster", initial, Duration::from_millis(300)).await;
+            let mut requests = 0;
+            while let Ok(Some(_)) = tokio::time::timeout(Duration::from_millis(500), asked.recv()).await {
+                requests += 1;
+            }
+            assert_eq!(requests, expected, "initial discovery: {initial}");
+            tcp.stop().await;
+            peer_tcp.stop().await;
+        }
+    }
+
+    // the family is that of `bind_addr`, whatever the transport advertises
+    #[tokio::test]
+    async fn the_family_is_the_bound_one_and_not_the_external_address() {
+        let peer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        peer.set_nonblocking(true).unwrap();
+        let config = TcpConfig { bind_addr: "127.0.0.1".parse().unwrap(), bind_port: 0, port_range: 0, tcp_nodelay: true, use_acks: false };
+        let external = SocketSettings { external_addr: Some("::1".parse().unwrap()), ..SocketSettings::from_protocol_config(&crate::conf::parse("<config><TCP/></config>").unwrap()[0]).unwrap() };
+        let (tcp, _rx) = Tcp::bind_configured(&config, &external, Arc::new(PlainSockets)).await.unwrap();
+        let tcp = Arc::new(tcp);
+        let resolver = FixtureDnsResolver::new().add("one", DnsRecordType::A, "127.0.0.1".parse().unwrap());
+        let config = DnsPingConfig { dns_query: "one".into(), ..Default::default() };
+        let port = peer.local_addr().unwrap().port();
+        let ping = DnsPing::with_resolver(tcp.clone(), port, 0, config, Address::random_uuid(), Arc::new(AtomicBool::new(false)), Box::new(resolver));
+        ping.find_members("cluster", false, Duration::from_millis(100)).await;
+        peer.accept().expect("the IPv4 peer is asked");
+        tcp.stop().await;
+    }
+
     #[tokio::test]
     async fn addresses_of_the_other_family_are_not_asked() {
         let other = std::net::TcpListener::bind("[::1]:0").unwrap();

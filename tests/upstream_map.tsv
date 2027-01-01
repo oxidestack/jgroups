@@ -186,6 +186,7 @@ lib::conf::xml::tests::of_a_duplicate_attribute_the_last_wins	own	-	-
 lib::conf::xml::tests::empty_protocol_has_no_attrs	own	-	-
 lib::conf::xml::tests::parses_minimal_tcp_tcpping_stack	own	-	-
 lib::conf::xml::tests::rejects_non_config_root	own	-	-
+lib::protocols::discovery::dns_ping::tests::a_join_repeats_its_discovery_and_the_one_of_merge3_is_sent_once	own	-	-
 lib::protocols::discovery::dns_ping::tests::addresses_of_the_other_family_are_not_asked	own	-	-
 lib::protocols::discovery::dns_ping::tests::config_defaults_when_attributes_absent	own	-	-
 lib::protocols::discovery::dns_ping::tests::config_parses_from_xml_including_the_kubernetes_stack_shape	own	-	-
@@ -197,6 +198,7 @@ lib::protocols::discovery::dns_ping::tests::get_members_is_empty_for_a_query_wit
 lib::protocols::discovery::dns_ping::tests::port_range_expansion_dedups_across_queries_resolving_to_the_same_ip	own	-	-
 lib::protocols::discovery::dns_ping::tests::port_range_expansion_produces_eleven_targets_per_ip_with_the_kubernetes_defaults	own	-	-
 lib::protocols::discovery::dns_ping::tests::request_and_response_round_trip_over_real_sockets	adapted	DNS_PINGTest#test_valid_dns_response	a real exchange at the discovery layer instead of a formed view
+lib::protocols::discovery::dns_ping::tests::the_family_is_the_bound_one_and_not_the_external_address	own	-	-
 lib::protocols::discovery::dns_ping::tests::validate_fails_when_dns_query_is_empty	ported	DNS_PINGTest#test_failing_on_no_dns_query	-
 lib::protocols::discovery::dns_ping::tests::validate_passes_for_an_unresolved_variable_left_literal	own	-	-
 lib::protocols::discovery::dns_ping::tests::validate_rejects_srv_record_type	own	-	-
@@ -228,6 +230,7 @@ lib::protocols::discovery::tcpping::tests::unresolvable_host_is_reported_not_fat
 lib::protocols::discovery::tcpping::tests::whitespace_around_tokens_is_trimmed	own	-	-
 lib::protocols::discovery::tests::a_ping_teaches_the_name_cache_the_senders_logical_name	own	-	-
 lib::protocols::discovery::tests::cluster_name_mismatch_is_dropped_silently	own	-	-
+lib::protocols::discovery::tests::initial_hosts_of_the_bound_family_are_asked_behind_an_external_address	own	-	-
 lib::protocols::discovery::tests::only_the_discovery_of_a_join_is_an_initial_one	own	-	-
 lib::protocols::discovery::tests::request_and_response_round_trip_over_real_sockets	own	-	-
 lib::protocols::discovery::tests::socket_addr_converts_to_ip_address	own	-	-

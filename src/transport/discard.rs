@@ -196,6 +196,10 @@ impl Discard {
 }
 
 impl Transport for Discard {
+    fn bind_ip(&self) -> Option<std::net::IpAddr> {
+        self.inner.bind_ip()
+    }
+
     fn local_address(&self) -> &Address {
         self.inner.local_address()
     }

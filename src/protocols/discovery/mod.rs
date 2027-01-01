@@ -512,6 +512,25 @@ mod tests {
         }
     }
 
+    // `TCPPING.init()` takes the family from `bind_addr`, not from the external address the transport advertises
+    #[tokio::test]
+    async fn initial_hosts_of_the_bound_family_are_asked_behind_an_external_address() {
+        let peer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        peer.set_nonblocking(true).unwrap();
+        let config = TcpConfig { bind_addr: "127.0.0.1".parse().unwrap(), bind_port: 0, port_range: 0, tcp_nodelay: true, use_acks: false };
+        let defaults = crate::conf::parse("<config><TCP/></config>").unwrap();
+        let external = crate::transport::tcp::SocketSettings {
+            external_addr: Some("::1".parse().unwrap()),
+            ..crate::transport::tcp::SocketSettings::from_protocol_config(&defaults[0]).unwrap()
+        };
+        let (a, _rx) = Tcp::bind_configured(&config, &external, std::sync::Arc::new(crate::transport::tcp::socket::PlainSockets)).await.unwrap();
+        let hosts = format!("127.0.0.1[{}]", peer.local_addr().unwrap().port());
+        let config = tcpping::TcpPingConfig { initial_hosts_str: hosts, port_range: 0, ..Default::default() };
+        let ping = protocol::TcpPing::new(std::sync::Arc::new(a), config, Address::random_uuid(), Default::default());
+        ping.find_members("cluster", true, Duration::from_millis(100)).await;
+        peer.accept().expect("the IPv4 host is asked");
+    }
+
     // `Discovery.down`: `FIND_MBRS` (a join) is an initial discovery, `FIND_MBRS_ASYNC` (`MERGE3`) is not
     #[tokio::test]
     async fn only_the_discovery_of_a_join_is_an_initial_one() {
