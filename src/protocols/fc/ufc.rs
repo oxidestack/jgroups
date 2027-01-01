@@ -10,6 +10,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use crate::protocols::gms::ViewListener;
+use crate::protocols::MemberAddress;
 use crate::stack::{BoxFuture, BuildError, Event, Protocol};
 use crate::transport::Transport;
 use crate::util::credit::Credit;
@@ -22,7 +23,7 @@ use super::flow_control::{credit_request_message, credit_value, replenish_messag
 
 /// `UFC`: unicast flow control. A sender blocks when a receiver has no credits left for it, until the receiver replenishes them.
 pub struct Ufc {
-    local_logical: Address,
+    local: MemberAddress,
     /// `Arc<dyn Transport>` (following `Gms`/`Nakack2`/`Unicast3`/
     /// `Stable`/`FdAll3`/`VerifySuspect2`/`Merge3`'s existing pattern): `Ufc` only ever calls
     /// `physical_for`/`send_wire`, both already on the `Transport` trait, so it never needed to be
@@ -41,7 +42,7 @@ pub struct Ufc {
 impl Ufc {
     /// Builds the protocol over `tcp`.
     pub fn new(local_logical: Address, tcp: Arc<dyn Transport>, config: FlowControlConfig) -> Arc<Ufc> {
-        Arc::new(Ufc { local_logical, tcp, config, sent: Mutex::new(HashMap::new()), received: ReceivedCredits::new(), running: AtomicBool::new(true) })
+        Arc::new(Ufc { local: MemberAddress::new(local_logical, tcp.local_address().clone()), tcp, config, sent: Mutex::new(HashMap::new()), received: ReceivedCredits::new(), running: AtomicBool::new(true) })
     }
 
     /// `UFC.getSenderCreditsFor(Address)`.
@@ -102,7 +103,7 @@ impl Ufc {
         let dest = msg.dest.as_ref()?;
         if msg.is_flag_set(message::FLAG_NO_FC)
             || msg.get_header(PROT_ID_UFC).is_some()
-            || (*dest == self.local_logical && msg.is_transient_flag_set(message::TRANSIENT_FLAG_DONT_LOOPBACK))
+            || (self.local.is(dest) && msg.is_transient_flag_set(message::TRANSIENT_FLAG_DONT_LOOPBACK))
         {
             return None;
         }
@@ -116,7 +117,7 @@ impl Ufc {
 
     /// Gives `dest` credits. There is no self to send them to: they are applied at once.
     pub(super) async fn send_credit(&self, dest: Address, credits: i64) {
-        if dest == self.local_logical {
+        if self.local.is(&dest) {
             self.add_credits(&dest, credits).await;
             return;
         }
@@ -134,7 +135,7 @@ impl Ufc {
     }
 
     async fn send_credit_request(&self, dest: Address, credits_needed: i64) {
-        if dest == self.local_logical {
+        if self.local.is(&dest) {
             if self.received.handle_credit_request(&dest, credits_needed, self.config.max_credits).await {
                 self.send_credit(dest, credits_needed).await;
             }
@@ -145,7 +146,7 @@ impl Ufc {
     }
 
     async fn send(&self, dest: Address, mut msg: Message) {
-        msg.src = Some(self.local_logical.clone());
+        msg.src = Some(self.local.logical());
         if let Some(physical) = self.tcp.physical_for(&dest).await {
             let _ = self.tcp.send_wire(Some(&physical), &msg).await;
         }
@@ -192,7 +193,7 @@ impl Protocol for Ufc {
             let Some(dest) = msg.dest.clone() else {
                 return Some(msg); // multicast: not this protocol's job (2nd line of defense)
             };
-            if dest == self.local_logical && msg.is_transient_flag_set(message::TRANSIENT_FLAG_DONT_LOOPBACK) {
+            if self.local.is(&dest) && msg.is_transient_flag_set(message::TRANSIENT_FLAG_DONT_LOOPBACK) {
                 return Some(msg);
             }
             let length = msg.length() as i64;
@@ -227,6 +228,11 @@ impl Protocol for Ufc {
                 _ => None,
             }
         })
+    }
+
+    fn set_address(&self, local: &Address, physical: &Address) {
+        self.local.set(local, physical);
+        self.received.clear();
     }
 
     fn event<'a>(&'a self, event: &'a Event) -> BoxFuture<'a, ()> {

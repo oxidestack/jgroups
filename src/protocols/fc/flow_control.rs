@@ -79,6 +79,11 @@ impl ReceivedCredits {
         self.map.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Forgets every sender, for a protocol that connects anew.
+    pub(crate) fn clear(&self) {
+        self.lock().clear();
+    }
+
     /// `FlowControl.handleViewChange`'s half that applies to `received` (`FlowControl.java:406-415`):
     /// add every new member at full credits, drop every member no longer in the view.
     pub async fn on_view_change(&self, members: &[Address], max_credits: i64) {

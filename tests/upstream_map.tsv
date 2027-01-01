@@ -1463,3 +1463,5 @@ channel_life_cycle_test::connecting_channel::send_is_accepted_while_connecting	o
 dropped_channel_test::a_dropped_channel_leaves_nothing_and_the_others_see_a_crash	own	-	-
 channel_test::send_message_needs_an_open_and_connected_channel	own	-	-
 lib::protocols::gms::protocol::tests::a_coordinator_ignores_a_late_join_response	own	-	-
+channel_reconnect_test::a_protocol_that_extends_a_ported_one_is_the_same_after_a_reconnect	own	-	-
+channel_reconnect_test::file_ping_is_the_same_after_a_reconnect_and_writes_the_new_address	own	-	-

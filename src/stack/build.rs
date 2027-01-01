@@ -23,7 +23,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use super::plan::{plan_chain, Planned};
-use super::running::{Entry, Incoming, Origin, ViewEvents};
+use super::running::{Entry, Incoming, ViewEvents};
 use super::{BoxFuture, Protocol, ProtocolStack, RunningStack};
 use crate::conf::ProtocolConfig;
 use crate::protocols::discovery::dns_ping::DnsPingConfig;
@@ -181,14 +181,12 @@ fn build_protocols(
     // `Event.FIND_MBRS` stops at the first discovery protocol below `GMS`, the topmost one
     let mut discovery: Option<Arc<dyn Discovery>> = None;
     let mut view_listeners: Vec<Arc<dyn ViewListener>> = Vec::new();
-    // the application's protocols of the stopped stack stay, but for those that have to be made anew
+    // the application's protocols of the stopped stack stay, and learn the new address
     let previous = if renews { stack.chain() } else { Arc::default() };
-    let mut remade = Vec::new();
-    for entry in previous.iter() {
-        remade.extend(entry.remade(&stack)?);
-    }
-    let kept = |key: u64| remade.iter().find(|e| e.key() == key).or_else(|| previous.iter().find(|e| e.key() == key));
-    let mut origins: Vec<Option<Origin>> = order.iter().map(|_| None).collect();
+    previous.iter().for_each(|e| e.set_address(&local, transport.local_address()));
+    let kept = |key: u64| previous.iter().find(|e| e.key() == key);
+    // the application's among `protocols`, each with itself as discovery protocol if it is one
+    let mut applications: Vec<Option<Option<Arc<dyn Discovery>>>> = order.iter().map(|_| None).collect();
     for (at, planned) in order.iter().enumerate() {
         if let (Some(class), Some(config)) = (&planned.class, &planned.config) {
             if renews {
@@ -199,7 +197,7 @@ fn build_protocols(
             let created = class.create(config, &stack.context(at as u64, planned.id))?;
             protocols[at] = Some(created.protocol);
             discovery = created.discovery.clone().or(discovery);
-            origins[at] = Some(Origin { class: class.clone(), config: config.clone(), id: planned.id, discovery: created.discovery });
+            applications[at] = Some(created.discovery);
         } else if planned.is("TCPPING") {
             let mut config = config(at).map(TcpPingConfig::from_protocol_config).transpose().map_err(invalid)?.unwrap_or_default();
             if ports.bind_port != 0 {
@@ -347,18 +345,18 @@ fn build_protocols(
     stable.spawn_gossip_task();
     protocols[at] = Some(stable.clone());
 
-    let entries = order.iter().zip(protocols).zip(origins).enumerate();
+    let entries = order.iter().zip(protocols).zip(applications).enumerate();
     let chain: Vec<_> = entries
-        .filter_map(|(at, ((planned, p), origin))| {
+        .filter_map(|(at, ((planned, p), application))| {
             let (at, p) = (at as u64, p?);
-            Some(Arc::new(match origin {
-                Some(origin) => Entry::made(at, &planned.name, p, origin),
+            Some(Arc::new(match application {
+                Some(discovery) => Entry::made(at, &planned.name, p, discovery),
                 None => Entry::new(at, &planned.name, false, p),
             }))
         })
         .collect();
     if renews {
-        stack.renew_chain(&chain, &remade);
+        stack.renew_chain(&chain);
     } else {
         stack.set_chain(chain);
     }

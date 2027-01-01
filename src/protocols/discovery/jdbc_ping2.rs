@@ -170,7 +170,6 @@ pub fn class_with_hooks(name: &str, config: JdbcPing2Config, table: Arc<dyn Ping
         let store = Store::Table(Box::new(TableStore { table: table.clone(), config }));
         Ok(FilePing::new(context.clone(), shared, store, hooks.clone()))
     })
-    .made_anew()
 }
 
 impl FilePing {
@@ -237,7 +236,7 @@ impl FilePing {
             Ok(list) => {
                 for data in list {
                     let Some(member) = data.sender.clone() else { continue };
-                    if member != *self.local_address() {
+                    if member != self.local_address() {
                         self.add_to_caches(&member, data.logical_name.as_deref(), data.physical_addr.as_ref()).await;
                     }
                     responses.add_response(data, false);

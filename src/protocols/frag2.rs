@@ -215,6 +215,13 @@ impl ViewListener for Frag2 {
 }
 
 impl Protocol for Frag2 {
+    fn set_address(&self, _local: &Address, _physical: &Address) {
+        // the stack is stopped: no one holds the table
+        if let Ok(mut table) = self.fragment_list.try_lock() {
+            table.clear();
+        }
+    }
+
     fn passes_up(&self, msg: &Message) -> bool {
         msg.get_header(PROT_ID_FRAG2).is_none()
     }
