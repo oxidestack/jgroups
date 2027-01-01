@@ -53,6 +53,8 @@ JGroups 5.3 的线路格式与 5.2 不兼容：`0.2.0` 使用新格式，因此�
 - 发现消息携带一个列表：`PingData::write_streamable` 和 `read_streamable` 由 `discovery::marshal` 和
   `discovery::unmarshal` 取代，`DiscoveryEvent` 的各变体持有 `Vec<PingData>`。
 - `HeaderValue` 新增两个变体：用于应用注册的消息头的 `Application`，以及 `FdSock2`。
+- `Address` 新增变体 `IpAddressNoHost`，即只有端口、没有主机的 `IpAddress`：对 `Address` 做穷尽 `match` 的代码需要为它
+  增加一个分支。
 
 JGroups 5.3 带来的行为变化（[清单](https://github.com/oxidestack/jgroups/blob/v5.3/docs/behaviour-5.3.md)）：
 

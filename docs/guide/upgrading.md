@@ -61,6 +61,8 @@ Code that uses the wire module or the discovery types changes with it:
 - A discovery message carries a list: `PingData::write_streamable` and `read_streamable` give way to
   `discovery::marshal` and `discovery::unmarshal`, and `DiscoveryEvent`'s variants hold a `Vec<PingData>`.
 - `HeaderValue` has two new variants: `Application`, for headers an application registers, and `FdSock2`.
+- `Address` has a new variant, `IpAddressNoHost`, an `IpAddress` with a port and no host: an exhaustive `match` on
+  `Address` needs an arm for it.
 
 Behaviour changes with JGroups 5.3 ([the list](https://github.com/oxidestack/jgroups/blob/v5.3/docs/behaviour-5.3.md)):
 

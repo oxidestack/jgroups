@@ -8,7 +8,8 @@ because that submodule is upstream's own pinned source, read-only (see the repo 
 
 Produces `tests/vectors/wire.vectors`: byte vectors for the wire codec (`src/wire/`), captured by
 calling `ClassConfigurator` (protocol and magic ids, `ids.*` lines), `org.jgroups.util.Bits`, `Version`, `UUID`/`ExtendedUUID`/`IpAddress`, every in-scope
-concrete `Header`, `Util.writeMessage`/`writeMessageList` and `Discovery.marshal` on the **real**
+concrete `Header`, `Util.writeMessage`/`writeMessageList`, `Discovery.marshal`, `writeUTF` and `Bits.sizeUTF` of
+strings beyond ASCII and an `IpAddress` with no host, on the **real**
 `jgroups-5.3.16.Final` jar — not hand-derived. This is the primary reason `src/wire/`'s tests are
 trustworthy: they assert against what upstream's own code actually emits, not against a
 re-implementation's idea of what it should emit.
