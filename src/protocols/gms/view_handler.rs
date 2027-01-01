@@ -190,6 +190,7 @@ impl<R: Clone + PartialEq> ViewHandler<R> {
 mod tests {
     use super::*;
     use crate::wire::address::Address;
+    use crate::wire::view::View;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex as StdMutex};
 
@@ -375,6 +376,25 @@ mod tests {
         assert_eq!(reqs.len(), 2);
         dedup_insert(&mut reqs, crate::protocols::gms::Request::Suspect { mbr: addr_a });
         assert_eq!(reqs.len(), 2, "requests: {reqs:?}");
+    }
+
+    // ViewHandlerTest#testDuplicateRequestsMerge
+    #[test]
+    fn duplicate_requests_are_equal_by_type_and_views_merge() {
+        let (addr_a, addr_b) = (Address::uuid(1, 1), Address::uuid(2, 2));
+        let merge = |coord: &Address, id, other: &Address| crate::protocols::gms::Request::Merge {
+            views: [(
+                coord.clone(),
+                View::create(coord.clone(), id, vec![coord.clone(), other.clone()]),
+            )]
+            .into(),
+        };
+        let (map1, map2) = (merge(&addr_a, 1, &addr_b), merge(&addr_b, 2, &addr_a));
+        let queue = crate::protocols::gms::queue::RequestQueue::new();
+        queue.add([map1.clone(), map2]);
+        assert_eq!(queue.size(), 2);
+        queue.add([map1]);
+        assert_eq!(queue.size(), 2);
     }
 
     // ViewHandlerTest#testAddNullRequest

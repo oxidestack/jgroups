@@ -12,7 +12,35 @@ bits_test::long	adapted	BitsTest#testLong	through the stream traits instead of a
 bits_test::long_compressed	adapted	BitsTest#testLongCompressed	the stream form only, without the byte[] offset and ByteBuffer overloads
 bits_test::short	adapted	BitsTest#testShort	through the stream traits instead of a byte[] offset and a ByteBuffer
 bits_test::string	ported	BitsTest#testString	-
-channel_test::basic_operations	adapted	ChannelTest#testBasicOperations	a disconnected channel cannot connect again, so the re-connect half of the first channel is left out
+channel_life_cycle_test::close_test::alternating_coord_and_participant_disconnects	adapted	CloseTest#testAlternatingCoordAndParticipantDisconnects	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::close_test::closed_channel	adapted	CloseTest#testClosedChannel	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::close_test::connect_disconnect_connect_close_sequence	adapted	CloseTest#testConnectDisconnectConnectCloseSequence	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::close_test::creation_and_close	adapted	CloseTest#testCreationAndClose	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::close_test::creation_and_coord_close	adapted	CloseTest#testCreationAndCoordClose	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::close_test::double_close	adapted	CloseTest#testDoubleClose	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::close_test::multiple_connects_and_disconnects	adapted	CloseTest#testMultipleConnectsAndDisconnects	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::close_test::multiple_connects_and_disconnects_2	adapted	CloseTest#testMultipleConnectsAndDisconnects2	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::close_test::view_change_reception_on_channel_close_by_coordinator	adapted	CloseTest#testViewChangeReceptionOnChannelCloseByCoordinator	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::close_test::view_change_reception_on_channel_close_by_participant	adapted	CloseTest#testViewChangeReceptionOnChannelCloseByParticipant	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::concurrent_close_test::concurrent_close	adapted	ConcurrentCloseTest#testConcurrentClose	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::concurrent_startup_test::concurrent_join_with_a_slow_first_view	adapted	ConcurrentStartupTest#testConcurrentJoinWithLOCAL_PING	SHARED_LOOPBACK and SHARED_LOOPBACK_PING instead of UDP and LOCAL_PING; the slow first view is a membership listener
+channel_life_cycle_test::concurrent_startup_test::concurrent_join_with_shared_loopback	adapted	ConcurrentStartupTest#testConcurrentJoinWithSHARED_LOOPBACK	without state transfer; waits for one view of all
+channel_life_cycle_test::connect_stress_test::concurrent_joining	adapted	ConnectStressTest#testConcurrentJoining	20 channels; waits for the view instead of the fixed delays
+channel_life_cycle_test::connect_test::connect_and_disconnect	adapted	ConnectTest#testConnectAndDisconnect	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::connect_test::disconnect_connect_one	adapted	ConnectTest#testDisconnectConnectOne	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::connect_test::disconnect_connect_send_two	adapted	ConnectTest#testDisconnectConnectSendTwo	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::connect_test::disconnect_connect_two	adapted	ConnectTest#testDisconnectConnectTwo	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::connect_test::disconnect_connected_message_sending	adapted	ConnectTest#testDisconnectConnectedMessageSending	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::connect_test::multiple_connects_and_disconnects	adapted	ConnectTest#testMultipleConnectsAndDisconnects	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::connecting_channel::a_message_delivered_to_a_joining_member_can_be_answered	adapted	BecomeServerTest#testSendingOfMsgsOnUnconnectedChannel	a membership listener holds connect instead of byteman; view listeners run on the receive task, so the messages arrive once it is released
+channel_life_cycle_test::connecting_channel::a_message_to_self_before_connected_can_be_answered	adapted	MessageBeforeConnectedTest#testSendingOfMsgsOnUnconnectedChannel	a membership listener holds connect instead of byteman; the messages are unicasts to self
+channel_life_cycle_test::dynamic_discard_test::leave_during_send	adapted	DynamicDiscardTest#testLeaveDuringSend	without MessageDispatcher and RSVP: the view that drops the member is asserted instead of the suspected response
+channel_life_cycle_test::fifo_order_test::fifo_delivery	adapted	FifoOrderTest#testFifoDelivery	SHARED_LOOPBACK instead of udp.xml; receivers take 1 ms a message instead of 50
+channel_life_cycle_test::frozen_coordinator_test::frozen_coord	ported	FrozenCoordinatorTest#testFrozenCoord	-
+channel_life_cycle_test::join_test::single_join	adapted	JoinTest#testSingleJoin	SHARED_LOOPBACK instead of udp.xml
+channel_life_cycle_test::loopback_test::multicast_msgs_with_loopback	adapted	LoopbackTest#testMulticastMsgsWithLoopback	SHARED_LOOPBACK instead of udp.xml; the messages sent are counted by a protocol above the transport
+channel_life_cycle_test::loopback_test::unicast_msgs_with_loopback	adapted	LoopbackTest#testUnicastMsgsWithLoopback	SHARED_LOOPBACK instead of udp.xml; the messages sent are counted by a protocol above the transport
+channel_test::basic_operations	ported	ChannelTest#testBasicOperations	-
 channel_test::is_connected_on_first_view_change	ported	ChannelTest#testIsConnectedOnFirstViewChange	-
 channel_test::no_view_is_received_after_close	ported	ChannelTest#testNoViewIsReceivedAfterClose	-
 channel_test::no_view_is_received_after_disconnect	ported	ChannelTest#testNoViewIsReceivedAfterDisconnect	-
@@ -212,7 +240,7 @@ lib::protocols::gms::merger::tests::overlapping_merge1_has_one_actual_coord_and_
 lib::protocols::gms::merger::tests::overlapping_merge2_two_disjoint_partitions	adapted	MergerTest#testOverlappingMerge2	the sanitizing function alone, without a Merger in a stack
 lib::protocols::gms::merger::tests::overlapping_merge3_chain_of_pairs	adapted	MergerTest#testOverlappingMerge3	the sanitizing function alone, without a Merger in a stack
 lib::protocols::gms::merger::tests::overlapping_merge4_jgrp_1451	adapted	MergerTest#testOverlappingMerge4	the sanitizing function alone, without a Merger in a stack
-lib::protocols::gms::merger::tests::simple_merge_sanitization_is_a_no_op_when_subviews_agree	adapted	MergerTest#testSimpleMerge	the sanitizing function alone, without a Merger in a stack
+lib::protocols::gms::merger::tests::simple_merge_sanitization_is_a_no_op_when_subviews_agree	adapted	MergerTest#testSimpleMerge,MergerTest#testSimpleMerge2	the sanitizing function alone, without a Merger in a stack
 lib::protocols::gms::queue::tests::a_batch_is_the_coalescable_prefix	own	-	-
 lib::protocols::gms::queue::tests::first_add_starts_the_consumer_and_duplicates_are_dropped	own	-	-
 lib::protocols::gms::queue::tests::suspend_clears_and_discards_until_resume	own	-	-
@@ -233,6 +261,7 @@ lib::protocols::gms::view_handler::tests::concurrent_add_from_many_threads_proce
 lib::protocols::gms::view_handler::tests::duplicate_requests_are_equal_by_type_and_member_join	adapted	ViewHandlerTest#testDuplicateRequestsJoin	no join-with-state-transfer request
 lib::protocols::gms::view_handler::tests::duplicate_requests_are_equal_by_type_and_member_leave	ported	ViewHandlerTest#testDuplicateRequestsLeave	-
 lib::protocols::gms::view_handler::tests::duplicate_requests_are_equal_by_type_and_member_suspect	ported	ViewHandlerTest#testDuplicateRequestsSuspect	-
+lib::protocols::gms::view_handler::tests::duplicate_requests_are_equal_by_type_and_views_merge	adapted	ViewHandlerTest#testDuplicateRequestsMerge	the request queue itself, without a view handler
 lib::protocols::gms::view_handler::tests::duplicate_values_in_one_batch_are_deduped_and_queue_drains	adapted	ViewHandlerTest#testCount,ViewHandlerTest#testCount2	values added one by one and in a batch
 lib::protocols::gms::view_handler::tests::null_requests_are_dropped	ported	ViewHandlerTest#testAddNullRequest	-
 lib::protocols::gms::view_handler::tests::panicking_processor_still_resets_processing_flag	ported	ViewHandlerTest#testProcessWithException	-
@@ -675,6 +704,15 @@ malformed_input_test::an_unknown_header_magic_is_an_error	own	-	-
 malformed_input_test::huge_counts_are_errors_not_allocations	own	-	-
 malformed_input_test::no_reader_panics_on_truncated_or_mutated_vectors	own	-	-
 malformed_input_test::the_recorded_frames_still_decode	own	-	-
+membership_merge_test::gms_merge_test::concurrent_merge_two_partitions	adapted	GMS_MergeTest#testConcurrentMergeTwoPartitions	SHARED_LOOPBACK stack; the partitions are made by installing views
+membership_merge_test::gms_merge_test::merge_request_timeout	adapted	GMS_MergeTest#testMergeRequestTimeout	the MERGE_REQ is injected as a message from a leader that does not exist
+membership_merge_test::gms_merge_test::simple_merge	adapted	GMS_MergeTest#testSimpleMerge	SHARED_LOOPBACK stack; the partitions are made by installing views; the merge is injected until the views are one
+membership_merge_test::large_merge_test::cluster_formation_after_merge	adapted	LargeMergeTest#testClusterFormationAfterMerge	waits for one view of 50 within 180 s
+membership_merge_test::merge_test2::merge_with_missing_merge_response	adapted	MergeTest2#testMergeWithMissingMergeResponse	waits for the view of three instead of sleeping
+membership_merge_test::merge_test3::merge_with_busy_members	adapted	MergeTest3#testMergeWithMissingMergeResponse	setMergeId and cancelMerge are made by injecting GET_DIGEST_REQ and CANCEL_MERGE
+membership_merge_test::merge_test5::split_with_no_coordinator	adapted	MergeTest5#testSplitWithNoCoordinator	MERGE3 is asked to send its INFO until the views are one
+membership_merge_test::merge_test6::view_inconsistency	adapted	MergeTest6#testViewInconsistency	the VIEW is dropped by a protocol below NAKACK2
+membership_merge_test::overlapping_merge_test::regular_message_sending	adapted	OverlappingMergeTest#testRegularMessageSending	SHARED_LOOPBACK instead of udp.xml
 merge_test4::jgrp_1876	ported	MergeTest4#testJGRP_1876	-
 merge_test4::jgrp_1876_dan	ported	MergeTest4#testJGRP_1876_Dan	-
 merge_test4::jgrp_1876_dan_2	ported	MergeTest4#testJGRP_1876_Dan2	-

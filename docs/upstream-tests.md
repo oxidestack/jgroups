@@ -53,7 +53,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/FD_SOCK2_Test` | in | adapted | FD_SOCK2 |
 | `junit-functional/protocols/FILE_PING_Test` | in | adapted | FILE_PING, the base of JDBC_PING2 |
 | `junit-functional/protocols/FlowControlUnitTest` | in | partial 1/8 | flow control: UFC, MFC |
-| `junit-functional/protocols/GMS_MergeTest` | in | partial 3/6 | merge: MERGE3 and GMS |
+| `junit-functional/protocols/GMS_MergeTest` | in | adapted | merge: MERGE3 and GMS |
 | `junit-functional/protocols/INJECT_VIEWTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/protocols/MFC_Test` | in | partial 1/3 | flow control: UFC, MFC |
 | `junit-functional/protocols/NAKACK2_NoRetransmissionTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
@@ -110,7 +110,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/CondVarTest` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/ConfigTest` | in | adapted | XML configuration and property conversion |
 | `junit-functional/tests/ConfiguratorTest` | in | adapted | XML configuration and property conversion |
-| `junit-functional/tests/ConnectStressTest` | in | not yet | GMS: join, leave, view change |
+| `junit-functional/tests/ConnectStressTest` | in | adapted | GMS: join, leave, view change |
 | `junit-functional/tests/CreditMapTest` | in | partial 8/10 | flow control: UFC, MFC |
 | `junit-functional/tests/CreditTest` | in | not yet | flow control: UFC, MFC |
 | `junit-functional/tests/CustomProtocolTest` | in | adapted | application protocols and headers, programmatic stacks |
@@ -119,17 +119,17 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/DigestTest` | in | ported | type of the membership protocols (view, view id, membership, digest) |
 | `junit-functional/tests/DiscoveryTest` | in | not yet | discovery responses and their cache |
 | `junit-functional/tests/DrainTest` | out | - | JVM threads and thread pools |
-| `junit-functional/tests/DynamicDiscardTest` | in | not yet | failure detection: VERIFY_SUSPECT2, FD_ALL3 |
+| `junit-functional/tests/DynamicDiscardTest` | in | adapted | failure detection: VERIFY_SUSPECT2, FD_ALL3 |
 | `junit-functional/tests/ExpiryCacheTest` | in | not yet | type the transport reaches (timer, physical address cache) |
 | `junit-functional/tests/ExtendedUUIDTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/FCTest` | in | not yet | flow control: UFC, MFC |
-| `junit-functional/tests/FalseSuspicionTest` | in | not yet | failure detection: VERIFY_SUSPECT2, FD_ALL3 |
+| `junit-functional/tests/FalseSuspicionTest` | out | - | `FD_SOCK` and `VERIFY_SUSPECT`, in no cache-stack value (`FD_SOCK2` and `VERIFY_SUSPECT2` are the ones they run) |
 | `junit-functional/tests/FastArrayTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/FixedSizeBitSetTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/ForkChannelTest` | out | - | FORK: in no cache-stack value |
 | `junit-functional/tests/FragTest` | in | adapted | fragmentation: FRAG2, FRAG4 |
 | `junit-functional/tests/FragmentedMessageTest` | in | adapted | fragmentation: FRAG2, FRAG4 |
-| `junit-functional/tests/FrozenCoordinatorTest` | in | not yet | GMS: join, leave, view change |
+| `junit-functional/tests/FrozenCoordinatorTest` | in | ported | GMS: join, leave, view change |
 | `junit-functional/tests/HeadersResizeTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/HeadersTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/InetAddressChecksTest` | in | adapted | XML configuration and property conversion |
@@ -138,18 +138,18 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/IpAddressTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/JDBC_PING2_Test` | in | no test methods | JDBC_PING2; the class is empty in 5.3.16 |
 | `junit-functional/tests/JmxTest` | out | - | JMX and statistics only read through it |
-| `junit-functional/tests/LargeMergeTest` | in | not yet | merge: MERGE3 and GMS |
+| `junit-functional/tests/LargeMergeTest` | in | adapted | merge: MERGE3 and GMS |
 | `junit-functional/tests/LazyThreadFactoryTest` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/LeaveTest` | in | no test methods | GMS: join, leave, view change |
 | `junit-functional/tests/LockServiceConcurrencyTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/LongMessageTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/MembershipTest` | in | ported | type of the membership protocols (view, view id, membership, digest) |
-| `junit-functional/tests/MergeTest2` | in | not yet | merge: MERGE3 and GMS |
-| `junit-functional/tests/MergeTest3` | in | not yet | merge: MERGE3 and GMS |
+| `junit-functional/tests/MergeTest2` | in | adapted | merge: MERGE3 and GMS |
+| `junit-functional/tests/MergeTest3` | in | adapted | merge: MERGE3 and GMS |
 | `junit-functional/tests/MergeTest4` | in | ported | merge: MERGE3 and GMS |
-| `junit-functional/tests/MergeTest5` | in | not yet | merge: MERGE3 and GMS |
-| `junit-functional/tests/MergeTest6` | in | not yet | merge: MERGE3 and GMS |
-| `junit-functional/tests/MergerTest` | in | partial 6/7 | merge: MERGE3 and GMS |
+| `junit-functional/tests/MergeTest5` | in | adapted | merge: MERGE3 and GMS |
+| `junit-functional/tests/MergeTest6` | in | adapted | merge: MERGE3 and GMS |
+| `junit-functional/tests/MergerTest` | in | adapted | merge: MERGE3 and GMS |
 | `junit-functional/tests/MessageBatchDrainTest` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/MessageBatchDrainTest2` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/MessageBatchTest` | in | adapted | message batches, which the transport passes up the stack |
@@ -216,7 +216,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/UnicastUnitTest` | in | partial 4/8 | UNICAST3 delivery, connections and retransmission |
 | `junit-functional/tests/UtilTest` | in | adapted | XML configuration and property conversion |
 | `junit-functional/tests/VersionTest` | in | adapted | wire: marshalled types and headers |
-| `junit-functional/tests/ViewHandlerTest` | in | partial 22/23 | GMS: join, leave, view change |
+| `junit-functional/tests/ViewHandlerTest` | in | adapted | GMS: join, leave, view change |
 | `junit-functional/tests/ViewIdTest` | in | ported | type of the membership protocols (view, view id, membership, digest) |
 | `junit-functional/tests/ViewTest` | in | adapted | type of the membership protocols (view, view id, membership, digest) |
 | `junit-functional/tests/XmlParseTest` | in | adapted | XML configuration and property conversion |
@@ -234,31 +234,31 @@ needs the sources: `git submodule update --init upstream`.
 | `junit/blocks/RpcDispatcherUnicastMethodExceptionTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit/blocks/RpcDispatcherUnitTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit/protocols/FORK_UnitTest` | out | - | FORK: in no cache-stack value |
-| `junit/tests/ChannelTest` | in | adapted | channel life cycle (JChannel), every stack |
+| `junit/tests/ChannelTest` | in | ported | channel life cycle (JChannel), every stack |
 | `junit/tests/ChannelTestBase` | out | - | shared base or helper of other classes, no test method of its own |
-| `junit/tests/CloseTest` | in | not yet | channel life cycle (JChannel), every stack |
-| `junit/tests/ConcurrentCloseTest` | in | not yet | channel life cycle (JChannel), every stack |
+| `junit/tests/CloseTest` | in | adapted | channel life cycle (JChannel), every stack |
+| `junit/tests/ConcurrentCloseTest` | in | adapted | channel life cycle (JChannel), every stack |
 | `junit/tests/ConcurrentFlushTest` | out | - | FLUSH and state transfer: in no cache-stack value |
-| `junit/tests/ConcurrentStartupTest` | in | not yet | GMS: join, leave, view change |
+| `junit/tests/ConcurrentStartupTest` | in | partial 2/3 | GMS: join, leave, view change |
 | `junit/tests/ConcurrentStartupTestWithState` | out | - | FLUSH and state transfer: in no cache-stack value |
-| `junit/tests/ConnectTest` | in | not yet | channel life cycle (JChannel), every stack |
+| `junit/tests/ConnectTest` | in | adapted | channel life cycle (JChannel), every stack |
 | `junit/tests/Deadlock2Test` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit/tests/DiscardTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
 | `junit/tests/DiscoveryTest2` | in | adapted | discovery responses and their cache |
 | `junit/tests/DuplicateTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
-| `junit/tests/FifoOrderTest` | in | not yet | channel life cycle (JChannel), every stack |
+| `junit/tests/FifoOrderTest` | in | adapted | channel life cycle (JChannel), every stack |
 | `junit/tests/FlushTest` | out | - | FLUSH and state transfer: in no cache-stack value |
 | `junit/tests/GossipRouterTest` | out | - | GossipRouter, TUNNEL, TCPGOSSIP: in no cache-stack value |
-| `junit/tests/JoinTest` | in | partial 6/7 | channel life cycle (JChannel), every stack |
+| `junit/tests/JoinTest` | in | adapted | channel life cycle (JChannel), every stack |
 | `junit/tests/LargeStateTransferTest` | out | - | FLUSH and state transfer: in no cache-stack value |
 | `junit/tests/LastMessageDroppedTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
-| `junit/tests/LoopbackTest` | in | not yet | channel life cycle (JChannel), every stack |
+| `junit/tests/LoopbackTest` | in | adapted | channel life cycle (JChannel), every stack |
 | `junit/tests/MergeTest` | in | adapted | merge: MERGE3 and GMS |
 | `junit/tests/MessageBundlingTest` | out | - | logical name and message bundling measurement |
 | `junit/tests/MessageDispatcherUnitTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit/tests/NAKACK_Test` | in | adapted | NAKACK2 delivery, retransmission and digests |
 | `junit/tests/OOBTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
-| `junit/tests/OverlappingMergeTest` | in | partial 5/6 | merge: MERGE3 and GMS |
+| `junit/tests/OverlappingMergeTest` | in | adapted | merge: MERGE3 and GMS |
 | `junit/tests/OverlappingUnicastMergeTest` | in | adapted | UNICAST3 delivery, connections and retransmission |
 | `junit/tests/ReconciliationTest` | out | - | FLUSH and state transfer: in no cache-stack value |
 | `junit/tests/RejectionPoliciesTest` | out | - | JVM threads and thread pools |
@@ -280,8 +280,8 @@ needs the sources: `git submodule update --init upstream`.
 | Class | Scope | State | Reason |
 |---|---|---|---|
 | `byteman/tests/byteman/ASYM_ENCRYPT_BlockTest` | out | - | ENCRYPT protocols: in no cache-stack value (a custom stack file can name them) |
-| `byteman/tests/byteman/BecomeServerTest` | in | not yet | GMS: join, leave, view change |
-| `byteman/tests/byteman/MessageBeforeConnectedTest` | in | not yet | GMS: join, leave, view change |
+| `byteman/tests/byteman/BecomeServerTest` | in | adapted | GMS: join, leave, view change |
+| `byteman/tests/byteman/MessageBeforeConnectedTest` | in | adapted | GMS: join, leave, view change |
 | `byteman/tests/byteman/RingBufferSeqnoTest` | out | - | RingBuffer and the ring bundlers: no cache stack configures them |
 | `byteman/tests/byteman/SequencerFailoverTest` | out | - | SEQUENCER: in no cache-stack value |
 | `byteman/tests/byteman/ServerTest` | in | not yet | TCP transport and its connections (BaseServer, TcpServer) |
