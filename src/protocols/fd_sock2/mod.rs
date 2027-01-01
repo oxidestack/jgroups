@@ -18,7 +18,7 @@
 mod server;
 
 use crate::conf::bind_addr::StackType;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
 
@@ -43,7 +43,8 @@ use crate::wire::stream::{WireError, WireReader, WireResult};
 /// The `@Property` attributes of `FD_SOCK2` this port reads, with upstream's defaults.
 #[derive(Debug, Clone)]
 pub struct FdSock2Config {
-    /// `bind_addr`: the interface to listen on; `None` is the transport's.
+    /// `bind_addr`: the interface to listen on; `None` is every one, whatever the transport is bound to, and the server
+    /// tells its peers the transport's.
     pub bind_addr: Option<IpAddr>,
     /// `external_addr`: the address the server tells its peers instead of the one it listens on, behind a NAT.
     pub external_addr: Option<IpAddr>,
@@ -278,13 +279,21 @@ impl FdSock2 {
             return Err(BuildError("FD_SOCK2 needs a transport with an IP address (TCP)".into()));
         };
         let ports = self.config.ports(port);
-        let settings = Settings {
-            connect_timeout: self.config.connect_timeout,
-            client_bind_port: self.config.client_bind_port,
-            external: self.config.external_addr.map(|ip| (ip, self.config.external_port)),
+        let bound = self.transport.bind_ip().unwrap_or(ip);
+        let external = match (self.config.external_addr, self.config.bind_addr) {
+            (Some(external), _) => Some((external, self.config.external_port)),
+            // listening on every address, the server is still known by one
+            (None, None) => Some((bound, 0)),
+            (None, Some(_)) => None,
         };
+        let listen = self.config.bind_addr.unwrap_or(match bound {
+            IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+            IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+        });
+        let settings =
+            Settings { connect_timeout: self.config.connect_timeout, client_bind_port: self.config.client_bind_port, external };
         let (incoming, mut frames) = mpsc::channel(64);
-        let server = Server::bind(self.config.bind_addr.unwrap_or(ip), &ports, settings, incoming)
+        let server = Server::bind(listen, &ports, settings, incoming)
             .await
             .map_err(|e| BuildError(format!("FD_SOCK2: failed to find an available port in ports {ports:?}: {e}")))?;
         let server = Arc::new(server);

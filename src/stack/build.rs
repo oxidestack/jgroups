@@ -270,13 +270,10 @@ fn build_protocols(
         }
         // its `bind_addr` is looked up in the family the transport is bound to
         let family = if ports.bind_addr.is_some_and(|ip| ip.is_ipv6()) { StackType::IPv6 } else { StackType::IPv4 };
-        let mut config = config(at)
+        let config = config(at)
             .map(|c| FdSock2Config::from_protocol_config_in(c, family))
             .transpose()?
             .unwrap_or_default();
-        // without a `bind_addr` of its own it listens on the transport's, not on its external address (JGroups listens
-        // on every address)
-        config.bind_addr = config.bind_addr.or(ports.bind_addr);
         let p = FdSock2::new(local.clone(), below(at), config);
         view_listeners.push(p.clone());
         protocols[at] = Some(p.clone());
