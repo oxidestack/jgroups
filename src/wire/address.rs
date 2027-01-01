@@ -180,6 +180,20 @@ impl Address {
     }
 }
 
+/// The most an address read once may be copied into within one frame, in bytes of its variable part.
+pub(crate) const MAX_COPIED: usize = 16 << 20;
+
+/// About how many bytes a copy of `addr` takes beyond the `Address` itself: only an `ExtendedUUID`'s data, which the
+/// sender chooses and which may be 128 KiB. JGroups shares one object where this crate copies.
+pub(crate) fn copied_len(addr: Option<&Address>) -> usize {
+    match addr {
+        Some(Address::ExtendedUuid { entries, .. }) => {
+            entries.iter().map(|(k, v)| size_of::<(Vec<u8>, Vec<u8>)>() + k.len() + v.len()).sum()
+        }
+        _ => 0,
+    }
+}
+
 /// Read a bare `UUID` body (16 bytes: lsb, msb) — `UUID.readFrom`, `UUID.java:212-216`.
 fn read_uuid_body(inp: &mut WireReader<'_>) -> WireResult<(i64, i64)> {
     let lsb = inp.try_read_i64()?;
