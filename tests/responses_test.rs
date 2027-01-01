@@ -104,3 +104,47 @@ fn wait_for_3() {
 fn iterator_2() {
     assert_eq!(Responses::new(10, true).iter().count(), 0);
 }
+
+#[test]
+fn add() {
+    let mut rsps = Responses::new(0, true);
+    assert!(!rsps.is_done());
+    for i in 0..5 {
+        rsps.add_response(data(i), false);
+    }
+    assert!(!rsps.is_done());
+
+    let mut other = Responses::new(0, true);
+    other.add_response(data(2).coord(true), false);
+    assert!(other.is_done());
+    rsps.add(&other, &addr(2));
+    assert!(rsps.is_done());
+}
+
+#[test]
+fn clear() {
+    let mut rsps = Responses::new(10, true);
+    for i in 0..5 {
+        rsps.add_response(data(i), false);
+    }
+    assert_eq!((rsps.len(), rsps.is_done()), (5, false));
+    rsps.clear();
+    assert!(rsps.is_empty() && rsps.is_done());
+}
+
+#[test]
+fn wait_for_on_done() {
+    assert!(Responses::new(5, true).done().is_done());
+}
+
+#[test]
+fn iterator() {
+    let mut rsps = Responses::new(10, true);
+    for i in 0..5 {
+        rsps.add_response(data(i), false);
+    }
+    // an iterator borrows the answers, so one added on the way goes in after it: upstream's iterates a snapshot
+    let count = rsps.iter().count();
+    rsps.add_response(data(5), false);
+    assert_eq!((count, rsps.len()), (5, 6));
+}

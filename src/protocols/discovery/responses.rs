@@ -15,6 +15,7 @@ pub struct Responses {
     entries: Vec<PingData>,
     num_expected: usize,
     break_on_coord_rsp: bool,
+    done: bool,
 }
 
 impl Responses {
@@ -22,7 +23,7 @@ impl Responses {
     /// `Responses.java:34-40` (the capacity argument is a Java-only preallocation hint, not
     /// modelled here — `Vec` grows on its own).
     pub fn new(num_expected: usize, break_on_coord_rsp: bool) -> Responses {
-        Responses { entries: Vec::new(), num_expected, break_on_coord_rsp }
+        Responses { entries: Vec::new(), num_expected, break_on_coord_rsp, done: false }
     }
 
     /// `Responses.addResponse(PingData, boolean)`, `Responses.java:69-88`: replaces an existing
@@ -46,7 +47,36 @@ impl Responses {
                 }
             }
         }
-        changed && ((self.num_expected > 0 && self.entries.len() >= self.num_expected) || (self.break_on_coord_rsp && is_coord_rsp))
+        let completes =
+            changed && ((self.num_expected > 0 && self.entries.len() >= self.num_expected) || (self.break_on_coord_rsp && is_coord_rsp));
+        self.done |= completes;
+        completes
+    }
+
+    /// `Responses.add(Responses, Address)`: takes the answers of another round, each as `add_response` does; the one
+    /// from `local` replaces what is there.
+    pub fn add(&mut self, other: &Responses, local: &Address) -> &mut Responses {
+        for rsp in &other.entries {
+            self.add_response(rsp.clone(), rsp.sender.as_ref() == Some(local));
+        }
+        self
+    }
+
+    /// Whether the round is over: completed by an answer, or ended by [`done`](Self::done).
+    pub fn is_done(&self) -> bool {
+        self.done
+    }
+
+    /// `Responses.done()`: ends the round.
+    pub fn done(&mut self) -> &mut Responses {
+        self.done = true;
+        self
+    }
+
+    /// `Responses.clear()`: drops every answer and ends the round.
+    pub fn clear(&mut self) -> &mut Responses {
+        self.entries.clear();
+        self.done()
     }
 
     /// Whether no answer arrived.
