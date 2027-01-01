@@ -171,6 +171,14 @@ impl ViewListener for Mfc {
 }
 
 impl Protocol for Mfc {
+    fn passes_up(&self, msg: &Message) -> bool {
+        msg.get_header(PROT_ID_MFC).is_none()
+    }
+
+    fn passes_down(&self, msg: &Message) -> bool {
+        msg.dest.is_some()
+    }
+
     /// `FlowControl.down(Message)`, narrowed to MFC's `handleMulticastMessage()=true`: only a
     /// multicast (`dest == null`) message is ever processed.
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {

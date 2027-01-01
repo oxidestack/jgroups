@@ -386,6 +386,10 @@ impl ViewListener for FdAll3 {
 }
 
 impl Protocol for FdAll3 {
+    fn passes_down(&self, msg: &Message) -> bool {
+        msg.dest.is_some()
+    }
+
     /// `FailureDetection.up(Message)`, `:168-181`.
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {

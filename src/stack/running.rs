@@ -257,9 +257,12 @@ impl RunningStack {
     /// The receive task: decodes each frame, takes its messages up the stack and hands `deliver` those that come out at
     /// the top, each with what flow control is owed once it is done with. What a protocol consumed is paid for here.
     pub(crate) async fn run(self: Arc<Self>, mut incoming: Incoming, deliver: impl Fn(Message, Option<Owed>)) {
+        let mut next: Option<Vec<(Address, Message)>> = None;
         loop {
-            let (from, messages) = tokio::select! {
+            let (from, mut messages) = tokio::select! {
                 biased;
+                // taken off the queue below, and not of the kind that was being merged
+                () = std::future::ready(()), if next.is_some() => (0, next.take().unwrap_or_default()),
                 Some((key, msg)) = incoming.raised.recv() => {
                     let chain = self.chain();
                     let Some(at) = chain.iter().position(|e| e.key == key) else { continue };
@@ -268,18 +271,25 @@ impl RunningStack {
                 }
                 // one frame can carry several messages (JGroups' bundler sends `LIST` frames)
                 frame = incoming.frames.recv() => match frame {
-                    Some((sender, bytes)) => {
-                        let mut messages = self.transport.decode_received_all(sender, &bytes);
-                        for (to, mut answer) in self.transport.take_round_trips(&mut messages) {
-                            answer.src = Some(self.local_address.clone());
-                            // a lost answer is a lost sample, no more
-                            let _ = self.transport.send_wire(Some(&to), &answer).await;
-                        }
-                        (0, messages)
-                    }
+                    Some(frame) => (0, self.decode(frame).await),
                     None => return,
                 },
             };
+            // `MaxOneThreadPerSender`: what arrived from a sender while its messages were being delivered is the next
+            // batch. Only its regular unicasts: a multicast may have to wait for the view before it.
+            if from == 0 && messages.last().is_some_and(mergeable) {
+                while messages.len() < MAX_MERGED
+                    && let Ok(frame) = incoming.frames.try_recv()
+                {
+                    let more = self.decode(frame).await;
+                    if more.iter().all(|m| mergeable(m) && m.0 == messages[0].0 && m.1.src == messages[0].1.src) {
+                        messages.extend(more);
+                    } else {
+                        next = Some(more);
+                        break;
+                    }
+                }
+            }
             let (mut out, tally) = up(&self.chain(), from, messages).await;
             // with nothing to deliver, the tally is paid as it drops
             if tally.is_empty() {
@@ -299,6 +309,17 @@ impl RunningStack {
                 }
             }
         }
+    }
+
+    /// The messages of a frame, without those of a round-trip-time measurement.
+    async fn decode(&self, (sender, bytes): Received) -> Vec<(Address, Message)> {
+        let mut messages = self.transport.decode_received_all(sender, &bytes);
+        for (to, mut answer) in self.transport.take_round_trips(&mut messages) {
+            answer.src = Some(self.local_address.clone());
+            // a lost answer is a lost sample, no more
+            let _ = self.transport.send_wire(Some(&to), &answer).await;
+        }
+        messages
     }
 
     /// Takes a message of the application's down the whole stack and sends what comes out. Returns what this member is
@@ -362,6 +383,14 @@ impl RunningStack {
     }
 }
 
+/// How many messages the receive task takes up the stack at a time, unless one frame has more.
+const MAX_MERGED: usize = 512;
+
+/// Whether a message may join those of the frames before it.
+fn mergeable((_, msg): &(Address, Message)) -> bool {
+    msg.dest.is_some() && !msg.is_flag_set(FLAG_OOB)
+}
+
 /// The index of the first protocol above `GMS`.
 fn gms(chain: &Chain) -> usize {
     chain.iter().position(|e| &*e.name == "GMS").map_or(chain.len(), |i| i + 1)
@@ -385,7 +414,7 @@ async fn tell<'a>(entries: impl Iterator<Item = &'a Arc<Entry>>, event: &Event) 
     }
 }
 
-/// Takes the messages of one frame up from `chain[from]`. At every protocol the messages it lets through go on, and
+/// Takes messages that came together up from `chain[from]`. At every protocol the messages it lets through go on, and
 /// after them the ones it had been holding back ([`Protocol::drain_ready`]).
 async fn up(chain: &Chain, from: usize, mut messages: Vec<(Address, Message)>) -> (Vec<(Address, Message)>, Tally) {
     let mut next = Vec::new();
@@ -398,12 +427,13 @@ async fn up(chain: &Chain, from: usize, mut messages: Vec<(Address, Message)>) -
                 }
             }
         }
-        if messages.len() == 1 {
-            // most frames carry one message: it stays where it is
+        if !e.application && messages.iter().all(|(_, msg)| e.protocol.passes_up(msg)) {
+            // they stay where they are
+        } else if messages.len() == 1 {
             if let Some((sender, msg)) = messages.pop() {
                 messages.extend(e.protocol.up_message(sender, msg).await);
             }
-        } else if !messages.is_empty() {
+        } else {
             if e.application {
                 for (sender, batch) in batches(messages.drain(..)) {
                     let left = e.protocol.up_batch(sender.clone(), batch).await;
@@ -443,6 +473,9 @@ fn batches(messages: impl Iterator<Item = (Address, Message)>) -> Vec<(Address, 
 async fn down<'a>(entries: impl Iterator<Item = &'a Arc<Entry>>, msg: Message, tally: &mut Tally) -> Vec<Message> {
     let mut messages = vec![msg];
     for e in entries.filter(|e| !e.silent) {
+        if !e.application && messages.iter().all(|msg| e.protocol.passes_down(msg)) {
+            continue; // flow control counts nothing it passes
+        }
         if e.fans_out {
             let mut next = Vec::with_capacity(messages.len());
             for msg in messages {
@@ -737,6 +770,48 @@ mod tests {
         let (c, log) = chain(&[("LOW", Then::Pass, false), ("SPLIT", Then::Split, false)]);
         assert_eq!(down(c.iter().rev(), from_peer(9).1, &mut Tally::default()).await.len(), 2);
         assert_eq!(*log.lock().unwrap(), ["LOW down 9", "LOW down 9"]);
+    }
+
+    /// What an application's protocol sees of `frames`, all received before the receive task looks.
+    async fn run_over(frames: impl IntoIterator<Item = (Address, Message)>) -> Vec<String> {
+        let is_coord = Arc::new(AtomicBool::new(false));
+        let local = Address::uuid(9, 9);
+        let (transport, _) = crate::transport::shared_loopback::SharedLoopback::new(local.clone(), is_coord.clone());
+        let (tx, rx) = mpsc::unbounded_channel();
+        for (sender, msg) in frames {
+            let mut bytes = Vec::new();
+            crate::wire::message::write_message(&msg, msg.dest.is_none(), &mut bytes);
+            tx.send((sender, bytes)).unwrap();
+        }
+        drop(tx);
+        let (stack, incoming) = RunningStack::new("SHARED_LOOPBACK", Arc::new(transport), rx, local, is_coord, 9);
+        let (c, log) = chain(&[("APP", Then::Pass, true)]);
+        stack.set_chain(c);
+        stack.run(incoming, |_, _| ()).await;
+        let log = log.lock().unwrap();
+        log.clone()
+    }
+
+    fn unicast(sender: Address, n: u8) -> (Address, Message) {
+        let mut msg = Message::bytes(Some(Address::uuid(9, 9)), vec![n]);
+        msg.src = Some(sender.clone());
+        (sender, msg)
+    }
+
+    #[tokio::test]
+    async fn queued_regular_unicasts_of_one_sender_go_up_together_and_nothing_else_joins_them() {
+        let (a, b) = (Address::uuid(1, 1), Address::uuid(2, 2));
+        let mut oob = unicast(a.clone(), 5);
+        oob.1.set_flag(FLAG_OOB);
+        let of_a = |n| unicast(a.clone(), n);
+        let frames = [of_a(1), of_a(2), of_a(3), from_peer(4), oob, of_a(6), unicast(b.clone(), 7), unicast(b, 8)];
+        assert_eq!(run_over(frames).await, ["APP batch 3", "APP up 4", "APP up 5", "APP up 6", "APP batch 2"]);
+    }
+
+    #[tokio::test]
+    async fn a_long_queue_goes_up_in_bounded_parts() {
+        let frames = (0..MAX_MERGED + 2).map(|_| unicast(Address::uuid(1, 1), 1));
+        assert_eq!(run_over(frames).await, [format!("APP batch {MAX_MERGED}"), "APP batch 2".to_string()]);
     }
 
     #[test]

@@ -373,9 +373,9 @@ impl Message {
         self.headers.iter().map(|(_, hdr)| 4 + hdr.serialized_size()).sum()
     }
 
-    fn write_headers(&self, out: &mut Vec<u8>) {
-        out.write_i16(self.headers.len() as i16);
-        for (id, hdr) in &self.headers {
+    fn write_headers(&self, extra: Option<&(i16, HeaderValue)>, out: &mut Vec<u8>) {
+        out.write_i16((self.headers.len() + usize::from(extra.is_some())) as i16);
+        for (id, hdr) in self.headers.iter().chain(extra) {
             out.write_i16(*id);
             out.write_i16(hdr.magic_id());
             hdr.write_to(out);
@@ -415,6 +415,11 @@ impl Message {
     /// `BaseMessage.writeTo(DataOutput)`, `BaseMessage.java:246-274` (the single-message frame's
     /// per-message body, i.e. everything after the outer `writeMessage`'s version/flags/type).
     pub fn write_to(&self, out: &mut Vec<u8>) {
+        self.write_with(None, out);
+    }
+
+    /// [`write_to`](Self::write_to) as if the message had `extra` after its own headers.
+    fn write_with(&self, extra: Option<&(i16, HeaderValue)>, out: &mut Vec<u8>) {
         let mut leading = 0u8;
         if self.dest.is_some() {
             leading |= DEST_SET;
@@ -430,7 +435,7 @@ impl Message {
         if let Some(src) = &self.src {
             address::write_address(Some(src), out);
         }
-        self.write_headers(out);
+        self.write_headers(extra, out);
         self.write_payload(out);
     }
 
@@ -448,7 +453,7 @@ impl Message {
         if write_src_addr {
             address::write_address(self.src.as_ref(), out);
         }
-        self.write_headers(out);
+        self.write_headers(None, out);
         self.write_payload(out);
     }
 
@@ -478,6 +483,14 @@ pub fn write_message(msg: &Message, multicast: bool, out: &mut Vec<u8>) {
     out.write_byte(if multicast { 2 } else { 0 });
     out.write_i16(msg.get_type());
     msg.write_to(out);
+}
+
+/// [`write_message`] with `header` put on the message, if it has none under that id, on the way.
+pub(crate) fn write_message_with_header(msg: &Message, header: &(i16, HeaderValue), multicast: bool, out: &mut Vec<u8>) {
+    out.write_i16(version::VERSION as i16);
+    out.write_byte(if multicast { 2 } else { 0 });
+    out.write_i16(msg.get_type());
+    msg.write_with(msg.get_header(header.0).is_none().then_some(header), out);
 }
 
 /// `Util.readMessage(DataInput, MessageFactory)`, `Util.java:1416-1419`. Unlike upstream, this

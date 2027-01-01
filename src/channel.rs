@@ -512,17 +512,20 @@ impl JChannel {
         if msg.src.is_none() {
             msg.src = Some(self.local_address().clone());
         }
-        let dest = msg.dest.clone();
         let dont_loopback = msg.is_transient_flag_set(message::TRANSIENT_FLAG_DONT_LOOPBACK);
         let decision =
-            crate::transport::tp::decide_send(dest.as_ref(), Some(self.local_address()), dont_loopback, Some(self.physical_address()));
+            crate::transport::tp::decide_send(msg.dest.as_ref(), Some(self.local_address()), dont_loopback, Some(self.physical_address()));
+        if !decision.loop_back {
+            if decision.send {
+                self.shared.stack.send(msg).await?;
+            }
+            return Ok(());
+        }
         let mut own = None;
         if decision.send {
             own = Some(self.shared.stack.send(msg.clone()).await?);
         }
-        if decision.loop_back {
-            self.loop_back(msg, own).await;
-        }
+        self.loop_back(msg, own).await;
         Ok(())
     }
 
