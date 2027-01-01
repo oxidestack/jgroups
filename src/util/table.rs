@@ -45,7 +45,27 @@ const DEFAULT_RESIZE_FACTOR: f64 = 1.2;
 /// How far past the highest delivered seqno a received message may be and still be stored. The matrix grows up to the
 /// row of a stored seqno, and every scan for gaps walks up to it, so a seqno read off the network needs a limit;
 /// JGroups has none. A dropped message is one not received yet: its sender keeps it until it is acknowledged or stable.
+/// The highest seqno dropped is remembered, and the range up to it asked for as the window moves.
 const MAX_AHEAD: i64 = 1 << 20;
+
+/// The most seqnos one request for the range past the highest received asks for.
+const MAX_BEYOND_REQUEST: usize = 8192;
+
+/// How many requests for that range may go unanswered before the remembered seqno is forgotten: no message may exist
+/// there. The wait doubles after each, so the last is sent some 500 retransmission rounds after the first.
+const BEYOND_TRIES: u8 = 10;
+
+/// What is known about the seqnos past a window: see [`Table::request_beyond`].
+#[derive(Debug, Clone, Copy, Default)]
+struct Beyond {
+    /// The highest seqno dropped as too far ahead; nothing is left to ask for once the window has received it.
+    seqno: i64,
+    /// The highest received seqno at the previous round, and the last seqno asked for.
+    seen: i64,
+    asked: i64,
+    tries: u8,
+    wait: u16,
+}
 
 fn next_power_of_two(n: usize) -> usize {
     n.next_power_of_two().max(1)
@@ -69,6 +89,9 @@ pub struct Table<T> {
     num_resizes: u32,
     num_moves: u32,
     num_purges: u32,
+    /// [`MAX_AHEAD`], held per table so that a test can use a small one.
+    window: i64,
+    beyond: Beyond,
 }
 
 impl<T: Clone> Table<T> {
@@ -96,7 +119,14 @@ impl<T: Clone> Table<T> {
             num_resizes: 0,
             num_moves: 0,
             num_purges: 0,
+            window: MAX_AHEAD,
+            beyond: Beyond { seqno: offset, seen: offset, asked: offset, tries: 0, wait: 0 },
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_window(&mut self, window: i64) {
+        self.window = window;
     }
 
     /// The seqno the first row starts at.
@@ -230,9 +260,63 @@ impl<T: Clone> Table<T> {
         true
     }
 
-    /// Whether `seqno`, read off the network, is near enough to the window to be stored; see [`MAX_AHEAD`].
-    pub(crate) fn accepts(&self, seqno: i64) -> bool {
-        seqno.wrapping_sub(self.hd) <= MAX_AHEAD
+    /// Whether `seqno`, read off the network, is near enough to the window to be stored; see [`MAX_AHEAD`]. One that
+    /// is not is remembered, for [`Table::request_beyond`].
+    pub(crate) fn admit(&mut self, seqno: i64) -> bool {
+        if seqno.wrapping_sub(self.hd) <= self.window {
+            return true;
+        }
+        if seqno.wrapping_sub(self.beyond.seqno) > 0 {
+            self.beyond.seqno = seqno;
+        }
+        self.beyond.tries = 0;
+        self.beyond.wait = 0;
+        false
+    }
+
+    /// Called once per retransmission round: the first and last seqno to ask the sender for past the highest received,
+    /// where messages were dropped as too far ahead. Gaps below it are [`Table::missing`]'s. Nothing is asked while
+    /// messages arrive by themselves, nothing past the window, and after [`BEYOND_TRIES`] requests without an answer
+    /// the seqno is forgotten.
+    pub(crate) fn request_beyond(&mut self, max_msgs: usize) -> Option<(i64, i64)> {
+        let (hr, beyond) = (self.hr, &mut self.beyond);
+        if beyond.seqno.wrapping_sub(hr) <= 0 {
+            return None;
+        }
+        if hr != beyond.seen {
+            beyond.seen = hr;
+            beyond.tries = 0;
+            beyond.wait = 0;
+            if hr != beyond.asked {
+                return None;
+            }
+        }
+        if beyond.wait > 0 {
+            beyond.wait -= 1;
+            return None;
+        }
+        if beyond.tries == BEYOND_TRIES {
+            beyond.seqno = hr;
+            return None;
+        }
+        let max = if max_msgs == 0 { MAX_BEYOND_REQUEST } else { max_msgs.min(MAX_BEYOND_REQUEST) };
+        let from = hr.wrapping_add(1);
+        let room = self.hd.wrapping_add(self.window).wrapping_sub(hr);
+        let len = beyond.seqno.wrapping_sub(hr).min(room).min(max as i64);
+        if len <= 0 {
+            return None;
+        }
+        let to = hr.wrapping_add(len);
+        beyond.asked = to;
+        beyond.wait = (1 << beyond.tries) - 1;
+        beyond.tries += 1;
+        Some((from, to))
+    }
+
+    /// Takes over what `old`, the table this one replaces, knew about the seqnos past its window.
+    pub(crate) fn inherit_beyond(&mut self, old: &Table<T>) {
+        self.window = old.window;
+        self.beyond = old.beyond;
     }
 
     /// `Table.add`: stores `element` at `seqno`; false if it was already delivered, already there or below the window.
