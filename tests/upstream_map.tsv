@@ -1203,6 +1203,8 @@ tls_test::pinned_client_refuses_an_expired_server_that_offers_resumption	own	-	-
 tls_test::pinned_takes_each_of_two_trusted_certificates_with_its_own_key	own	-	-
 tls_test::pinned_checks_the_validity_of_the_presented_certificate_of_two	own	-	-
 tls_test::pinned_server_refuses_a_tls_1_2_client	own	-	-
+tls_test::a_client_whose_certificate_has_expired_since_is_not_let_in_by_resuming	own	-	-
+tls_test::a_server_whose_certificate_has_expired_since_is_not_accepted_by_resuming	own	-	-
 tls_test::pinned_refuses_a_trusted_certificate_whose_key_cannot_verify	own	-	-
 tls_test::a_version_1_certificate_is_refused_unless_pinned	own	-	-
 tls_test::pinned_certificates_rotate_on_a_running_channel	own	-	-

@@ -72,6 +72,14 @@ impl Ca {
         self.issue(params)
     }
 
+    /// A certificate that is valid now and has expired after [`expire`].
+    fn expiring(&self) -> Identity {
+        let mut params = params("expiring", &["127.0.0.1"]);
+        params.not_before = rcgen::date_time_ymd(2001, 1, 1);
+        params.not_after = rcgen::date_time_ymd(2001, 1, 1) + Duration::from_secs(now() + SHORT - 978_307_200);
+        self.issue(params)
+    }
+
     fn roots(&self) -> RootCertStore {
         let mut roots = RootCertStore::empty();
         roots.add(self.der.clone()).unwrap();
@@ -337,6 +345,111 @@ async fn a_client_with_an_expired_certificate_is_refused() {
 async fn a_server_with_an_expired_certificate_is_refused() {
     let ca = ca();
     assert_expired(&refused_as_server(&ca, &ca.expired()).await);
+}
+
+// --- a certificate that expires between two connections ---
+
+/// How long an [`expiring`](Ca::expiring) certificate still holds: time enough for the first connection.
+const SHORT: u64 = 3;
+
+async fn expire() {
+    tokio::time::sleep(Duration::from_secs(SHORT + 1)).await;
+}
+
+/// Two connections to one listener, the second after [`expire`], as [`exchange`] makes one. Returns the results of
+/// each side for the second.
+async fn exchange_over_expiry(server: &dyn SocketFactory, client: &dyn SocketFactory) -> (io::Result<()>, io::Result<()>) {
+    let options = SocketOptions::new(true);
+    let listener = server.bind("127.0.0.1:0".parse().unwrap(), options).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let once = || async {
+        let accept = async { byte_each_way(listener.accept().await?.await?, b's').await };
+        let connect = async { byte_each_way(client.connect(addr, options).await?, b'c').await };
+        tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(accept, connect) }).await.expect("neither side hangs")
+    };
+    let (server, client) = once().await;
+    server.expect("the certificate still holds");
+    client.expect("the certificate still holds");
+    expire().await;
+    once().await
+}
+
+/// A client that keeps the session tickets it is given, which the crate's own does not.
+struct KeepsTickets(Arc<rustls::ClientConfig>);
+
+impl SocketFactory for KeepsTickets {
+    fn bind(
+        &self,
+        addr: SocketAddr,
+        options: SocketOptions,
+    ) -> jgroups::transport::BoxFuture<'_, io::Result<Box<dyn jgroups::transport::tcp::socket::Listener>>> {
+        Box::pin(async move { PlainSockets.bind(addr, options).await })
+    }
+
+    fn connect(&self, addr: SocketAddr, _: SocketOptions) -> jgroups::transport::BoxFuture<'_, io::Result<Connection>> {
+        let config = self.0.clone();
+        Box::pin(async move {
+            let stream = TcpStream::connect(addr).await?;
+            let stream = tokio_rustls::TlsConnector::from(config).connect(ServerName::from(addr.ip()), stream).await?;
+            let (read, write) = tokio::io::split(stream);
+            Ok(Connection { read: Box::new(read), write: Box::new(write) })
+        })
+    }
+}
+
+/// A server that issues session tickets and takes them back, which the crate's own does not.
+fn issues_tickets(ca: &Ca, identity: &Identity) -> TicketServer {
+    #[allow(deprecated)] // `ring` as the crate uses it
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(Arc::new(ca.roots()), provider.clone()).build().unwrap();
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(vec![identity.cert.clone()], identity.key())
+        .unwrap();
+    TicketServer(Arc::new(config))
+}
+
+struct TicketServer(Arc<rustls::ServerConfig>);
+
+impl SocketFactory for TicketServer {
+    fn bind(
+        &self,
+        addr: SocketAddr,
+        _: SocketOptions,
+    ) -> jgroups::transport::BoxFuture<'_, io::Result<Box<dyn jgroups::transport::tcp::socket::Listener>>> {
+        Box::pin(async move {
+            let listener = tokio::net::TcpListener::bind(addr).await?;
+            Ok(Box::new(ImpostorListener(listener, self.0.clone())) as Box<dyn jgroups::transport::tcp::socket::Listener>)
+        })
+    }
+
+    fn connect(&self, _: SocketAddr, _: SocketOptions) -> jgroups::transport::BoxFuture<'_, io::Result<Connection>> {
+        unreachable!("only listens")
+    }
+}
+
+#[tokio::test]
+async fn a_client_whose_certificate_has_expired_since_is_not_let_in_by_resuming() {
+    let ca = ca();
+    let server = tls(ca.config(&ca.node("s")));
+    let expiring = ca.expiring();
+    let config = client_config(&[&rustls::version::TLS13], ca.roots())
+        .with_client_auth_cert(vec![expiring.cert.clone()], expiring.key())
+        .unwrap();
+    let (server, client) = exchange_over_expiry(&*server, &KeepsTickets(Arc::new(config))).await;
+    assert_expired(&server);
+    client.expect_err("the server closes on it");
+}
+
+#[tokio::test]
+async fn a_server_whose_certificate_has_expired_since_is_not_accepted_by_resuming() {
+    let ca = ca();
+    let server = issues_tickets(&ca, &ca.expiring());
+    let (server, client) = exchange_over_expiry(&server, &*tls(ca.config(&ca.node("c")))).await;
+    assert_expired(&client);
+    server.expect_err("the client closes on it");
 }
 
 #[tokio::test]

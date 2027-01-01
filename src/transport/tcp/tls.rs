@@ -7,6 +7,10 @@
 //! Where the certificates, keys and roots come from is the application's business. [`TlsSockets::replace`] swaps them
 //! while the channel runs: the next connection uses the new ones, and established connections are left as they are.
 //!
+//! Every connection does a full handshake, so the peer's certificate is checked each time: no configuration resumes a
+//! TLS session. JSSE, which JGroups runs on, does resume, and accepts a resumed session whose certificate has expired
+//! since the full handshake.
+//!
 //! Where a configuration made with [`new`](TlsConfig::new) is stricter than JGroups:
 //! - a certificate a node dials must name, in a subject alternative name, the address dialled or the
 //!   [`server_name`](TlsConfig::server_name) the configuration expects. Java's `SSLSocket` checks no name;
@@ -69,7 +73,7 @@ impl TlsConfig {
             .with_protocol_versions(&[&version::TLS13])?
             .with_root_certificates(roots)
             .with_client_auth_cert(cert_chain, key)?;
-        Ok(TlsConfig { client: Arc::new(client), server: Arc::new(server), server_name: None })
+        Ok(TlsConfig::full_handshakes(client, server))
     }
 
     /// A node that trusts exactly the certificates in `trusted`, whatever their version: this is for the version 1
@@ -81,7 +85,6 @@ impl TlsConfig {
     /// A peer is accepted only when its certificate is byte for byte one of `trusted`, the present time is within that
     /// certificate's validity, and its handshake signature verifies under the certificate's key. There is no path from a
     /// trusted certificate to another one, and no name is checked ([`server_name`](Self::server_name) is only sent).
-    /// Sessions are not resumed.
     ///
     /// Two deliberate deviations from the JDK's trust manager over the same certificate, both refusing what it accepts:
     /// the trusted certificate itself when it has expired or is not yet valid, and a certificate that the trusted one's
@@ -94,20 +97,25 @@ impl TlsConfig {
         let provider = provider();
         let own = pinned::own_key(&provider, cert, key)?;
         let pins = Arc::new(pinned::Pins::new(trusted, provider.signature_verification_algorithms)?);
-        let mut server = ServerConfig::builder_with_provider(provider.clone())
+        let server = ServerConfig::builder_with_provider(provider.clone())
             .with_protocol_versions(&[&version::TLS13])?
             .with_client_cert_verifier(pins.clone())
             .with_cert_resolver(own.clone());
-        // a resumed session is accepted without its certificate being looked at again, expired or not
-        server.send_tls13_tickets = 0;
-        server.session_storage = Arc::new(NoServerSessionStorage {});
-        let mut client = ClientConfig::builder_with_provider(provider)
+        let client = ClientConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&version::TLS13])?
             .dangerous()
             .with_custom_certificate_verifier(pins)
             .with_client_cert_resolver(own);
+        Ok(TlsConfig::full_handshakes(client, server))
+    }
+
+    /// The two sides with session resumption off: a resumed session is accepted without its certificate being looked
+    /// at again, expired or not.
+    fn full_handshakes(mut client: ClientConfig, mut server: ServerConfig) -> TlsConfig {
+        server.send_tls13_tickets = 0;
+        server.session_storage = Arc::new(NoServerSessionStorage {});
         client.resumption = Resumption::disabled();
-        Ok(TlsConfig { client: Arc::new(client), server: Arc::new(server), server_name: None })
+        TlsConfig { client: Arc::new(client), server: Arc::new(server), server_name: None }
     }
 
     /// The name every dialled peer's certificate must carry, for certificates that do not name the nodes' addresses
