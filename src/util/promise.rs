@@ -60,24 +60,38 @@ impl<T: Clone + Send + 'static> Promise<T> {
         self.result.lock().await.clone()
     }
 
-    /// `Promise.getResult(long timeout)`: blocks up to `timeout` for a result, returning early the
-    /// moment one is set. Checks immediately first (so a result set before this call started, e.g.
-    /// by unit 1's non-blocking peek already having raced it, or between `reset` and `wait`, is seen
-    /// without waiting at all) and once more after the `Notify` fires or the timeout elapses to
-    /// cover the two harmless races `tokio::sync::Notify` has (a `notify_waiters()` that lands
-    /// between this method's initial check and registering interest in the notification — never
-    /// observed in this crate's tests, since every call site's timeout is generous relative to
-    /// local-network round trips, but the final re-check makes it a non-issue either way).
+    /// `Promise.hasResult()`.
+    pub async fn has_result(&self) -> bool {
+        self.result.lock().await.is_some()
+    }
+
+    /// `Promise.getResult(long timeout, true)`: the result, then the promise reset.
+    pub async fn take_result(&self, timeout: Duration) -> Option<T> {
+        let v = self.get_result(timeout).await;
+        self.reset().await;
+        v
+    }
+
+    /// `Promise.getResult(long timeout)`: blocks up to `timeout` for a result, returning as soon as one is set (at
+    /// once when it is already there). A zero timeout waits until there is one, as upstream's `getResult(0)`. A
+    /// [`Promise::reset`] does not end the wait.
     pub async fn get_result(&self, timeout: Duration) -> Option<T> {
-        let notified = self.notify.notified(); // registered before the look: no missed wake-up
-        if let Some(v) = self.get_result_now().await {
-            return Some(v);
+        let deadline = (!timeout.is_zero()).then(|| tokio::time::Instant::now() + timeout);
+        loop {
+            // registered before the look: no missed wake-up
+            let mut notified = std::pin::pin!(self.notify.notified());
+            notified.as_mut().enable();
+            if let Some(v) = self.get_result_now().await {
+                return Some(v);
+            }
+            match deadline {
+                Some(deadline) => tokio::select! {
+                    _ = notified => {}
+                    _ = tokio::time::sleep_until(deadline) => return self.get_result_now().await,
+                },
+                None => notified.await,
+            }
         }
-        tokio::select! {
-            _ = notified => {}
-            _ = tokio::time::sleep(timeout) => {}
-        }
-        self.get_result_now().await
     }
 }
 
