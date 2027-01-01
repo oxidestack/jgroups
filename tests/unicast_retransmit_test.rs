@@ -1,6 +1,9 @@
 //! `UNICAST_RetransmitTest` (`tests/junit-functional/org/jgroups/protocols/UNICAST_RetransmitTest.java`). A binary of
-//! its own, so that no other test runs beside it, as upstream's single-threaded class: both implementations ask for
-//! 5000 sequence numbers every second round of `xmit_interval`, which leaves little of the 10 s it allows.
+//! its own, so that no other test runs beside it, as upstream's single-threaded class.
+//!
+//! The time goes in ticks of the retransmit task, not in the work: both implementations ask for 5000 sequence numbers
+//! every second round of `xmit_interval`, ten requests a second apart for the 50000 messages. The jar took 9.5 s under
+//! upstream's bound of 10 s, so the bound here is 30 s.
 
 mod nakack_support;
 
@@ -55,7 +58,7 @@ async fn large_retransmission() {
     a.unicast3().start_retransmit_task();
     b.unicast3().start_retransmit_task();
 
-    wait_until_list_has_size(&list, NUM_MSGS as usize, Duration::from_secs(10), Duration::from_secs(1)).await;
+    wait_until_list_has_size(&list, NUM_MSGS as usize, Duration::from_secs(30), Duration::from_secs(1)).await;
     assert!(list.numbers().into_iter().eq(1..=NUM_MSGS));
     b.close().await;
     a.close().await;
