@@ -33,10 +33,25 @@ The versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
    its nodes and those of the release before it, and Java nodes of that JGroups version, form one cluster. A release
    that ports a different JGroups version says so under **Action required**, with what that means for a mixed cluster.
 
-## Upgrading to X.Y.Z (first release, version and date not yet set)
+## Upgrading to 0.1.1
 
-<!-- Placeholder: replace "X.Y.Z" in this heading and the Unreleased heading of CHANGELOG.md with the first release's
-     number when it is cut (expected 0.1.0). Every later release gets its own section above this one. -->
+Fixes only. A 0.1.0 node and a 0.1.1 node speak the same wire format. The
+[changelog](https://github.com/oxidestack/jgroups/blob/main/CHANGELOG.md) lists the behaviour that changes: multicasts
+go to the members of the view, and `TCPPING`'s `send_cache_on_join` is on by default.
+
+### Action required
+
+Nothing.
+
+### Deprecated
+
+Nothing.
+
+### Removed
+
+Nothing.
+
+## Upgrading to 0.1.0
 
 The first release of jgroups: a port of JGroups 5.2.28.Final's channel, membership, failure detection, reliable
 delivery and TCP transport, interoperating with Java nodes of that version on the wire. There is nothing to upgrade
