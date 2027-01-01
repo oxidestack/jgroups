@@ -1,15 +1,18 @@
 //! TLS 1.3 with client authentication on `TCP`'s sockets, over rustls (cargo feature `tls`): [`TlsSockets`] is the
 //! [`SocketFactory`] that does what `DefaultSocketFactory(SSLContext)` does upstream with a server socket that needs a
-//! client certificate. Both sides of every connection present a certificate, and both verify the other's with
-//! rustls-webpki against the roots of their [`TlsConfig`].
+//! client certificate. Both sides of every connection present a certificate, and both verify the other's: with
+//! rustls-webpki against the roots of their [`TlsConfig`], or, for a [`pinned`](TlsConfig::pinned) configuration,
+//! byte for byte against the certificates it trusts.
 //!
 //! Where the certificates, keys and roots come from is the application's business. [`TlsSockets::replace`] swaps them
 //! while the channel runs: the next connection uses the new ones, and established connections are left as they are.
 //!
-//! Where this is stricter than JGroups:
+//! Where a configuration made with [`new`](TlsConfig::new) is stricter than JGroups:
 //! - a certificate a node dials must name, in a subject alternative name, the address dialled or the
 //!   [`server_name`](TlsConfig::server_name) the configuration expects. Java's `SSLSocket` checks no name;
 //! - certificates are X.509 version 3: webpki refuses a version 1 certificate.
+//!
+//! [`TlsConfig::pinned`] says where it stands against the JDK.
 
 use std::io;
 use std::net::SocketAddr;
@@ -18,11 +21,14 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, BufWriter};
 use tokio::net::TcpListener;
-use tokio_rustls::rustls::crypto::ring;
+use tokio_rustls::rustls::client::Resumption;
+use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
-use tokio_rustls::rustls::server::WebPkiClientVerifier;
+use tokio_rustls::rustls::server::{NoServerSessionStorage, WebPkiClientVerifier};
 use tokio_rustls::rustls::{ClientConfig, Error, RootCertStore, ServerConfig, version};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
+
+mod pinned;
 
 use super::socket::{Accepting, Connection, Listener, SocketFactory, SocketOptions, accept_tcp, connect_tcp, listen};
 use crate::transport::BoxFuture;
@@ -34,8 +40,8 @@ pub use tokio_rustls::rustls;
 /// an outbound connection, for ever.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// One node's certificate and key, and the roots its peers' certificates must chain to. TLS 1.3 only; client
-/// authentication is required.
+/// One node's certificate and key, and what it trusts: roots its peers' certificates must chain to, or the
+/// certificates themselves ([`pinned`](Self::pinned)). TLS 1.3 only; client authentication is required.
 #[derive(Clone)]
 pub struct TlsConfig {
     client: Arc<ClientConfig>,
@@ -49,10 +55,7 @@ impl TlsConfig {
     ///
     /// Fails when the key does not fit the certificate or `roots` is empty.
     pub fn new(cert_chain: Vec<CertificateDer<'static>>, key: PrivateKeyDer<'static>, roots: RootCertStore) -> Result<TlsConfig, Error> {
-        // `ring`, which has no post-quantum key exchange: rustls marks it deprecated for that. JGroups on Java 21 offers
-        // none either, and `aws-lc-rs`, which does, needs a C toolchain.
-        #[allow(deprecated)]
-        let provider = Arc::new(ring::default_provider());
+        let provider = provider();
         let roots = Arc::new(roots);
         // mandatory unless `allow_unauthenticated` is asked for, which it is not
         let verifier = WebPkiClientVerifier::builder_with_provider(roots.clone(), provider.clone())
@@ -69,12 +72,55 @@ impl TlsConfig {
         Ok(TlsConfig { client: Arc::new(client), server: Arc::new(server), server_name: None })
     }
 
+    /// A node that trusts exactly the certificates in `trusted`, whatever their version: this is for the version 1
+    /// certificate Keycloak generates for its cluster, which [`new`](Self::new) cannot take. `cert` and `key` are
+    /// the node's own. To rotate, [`replace`](TlsSockets::replace) the configuration with one for the new certificate,
+    /// as a Keycloak node does on a reload: it trusts one certificate at a time, so until both ends of a new
+    /// connection have reloaded, it is refused. Established connections are left as they are.
+    ///
+    /// A peer is accepted only when its certificate is byte for byte one of `trusted`, the present time is within that
+    /// certificate's validity, and its handshake signature verifies under the certificate's key. There is no path from a
+    /// trusted certificate to another one, and no name is checked ([`server_name`](Self::server_name) is only sent).
+    /// Sessions are not resumed.
+    ///
+    /// Two deliberate deviations from the JDK's trust manager over the same certificate, both refusing what it accepts:
+    /// the trusted certificate itself when it has expired or is not yet valid, and a certificate that the trusted one's
+    /// key signed but that is not equal to a trusted one.
+    ///
+    /// Fails when `trusted` is empty, when a certificate cannot be parsed, or when the key does not fit `cert`.
+    pub fn pinned(cert: CertificateDer<'static>, key: PrivateKeyDer<'static>, trusted: Vec<CertificateDer<'static>>) -> Result<TlsConfig, Error> {
+        let provider = provider();
+        let own = pinned::own_key(&provider, cert, key)?;
+        let pins = Arc::new(pinned::Pins::new(trusted, provider.signature_verification_algorithms)?);
+        let mut server = ServerConfig::builder_with_provider(provider.clone())
+            .with_protocol_versions(&[&version::TLS13])?
+            .with_client_cert_verifier(pins.clone())
+            .with_cert_resolver(own.clone());
+        // a resumed session is accepted without its certificate being looked at again, expired or not
+        server.send_tls13_tickets = 0;
+        server.session_storage = Arc::new(NoServerSessionStorage {});
+        let mut client = ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&version::TLS13])?
+            .dangerous()
+            .with_custom_certificate_verifier(pins)
+            .with_client_cert_resolver(own);
+        client.resumption = Resumption::disabled();
+        Ok(TlsConfig { client: Arc::new(client), server: Arc::new(server), server_name: None })
+    }
+
     /// The name every dialled peer's certificate must carry, for certificates that do not name the nodes' addresses
     /// (one name shared by the cluster, say). Without it, the IP address dialled.
     pub fn server_name(mut self, name: ServerName<'static>) -> TlsConfig {
         self.server_name = Some(name);
         self
     }
+}
+
+/// `ring`, which has no post-quantum key exchange: rustls marks it deprecated for that. JGroups on Java 21 offers none
+/// either, and `aws-lc-rs`, which does, needs a C toolchain.
+fn provider() -> Arc<CryptoProvider> {
+    #[allow(deprecated)]
+    Arc::new(ring::default_provider())
 }
 
 impl std::fmt::Debug for TlsConfig {
