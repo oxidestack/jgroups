@@ -18,12 +18,14 @@ pub mod tls;
 
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::{mpsc, Mutex};
 
 use crate::conf::ProtocolConfig;
+use crate::transport::bundler::BundlerConfig;
 use crate::transport::tp;
 use crate::transport::{BoxFuture, Transport};
 use crate::wire::address::Address;
@@ -121,6 +123,32 @@ pub struct Tcp {
     /// computed from the *configured* port, not wherever this node itself actually landed.
     configured_bind_port: u16,
     configured_port_range: u16,
+    queue: SendQueue,
+}
+
+/// The messages in [`Tcp::send_wire`], what `RED` takes for the bundler's queue. Counted once someone asks.
+#[derive(Default)]
+struct SendQueue {
+    watched: AtomicBool,
+    size: AtomicUsize,
+}
+
+impl SendQueue {
+    fn enter(&self) -> Option<Queued<'_>> {
+        self.watched.load(Ordering::Relaxed).then(|| {
+            self.size.fetch_add(1, Ordering::Relaxed);
+            Queued(&self.size)
+        })
+    }
+}
+
+/// One message in the queue, out of it when dropped: sent, failed or given up.
+struct Queued<'a>(&'a AtomicUsize);
+
+impl Drop for Queued<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 impl Tcp {
@@ -144,6 +172,7 @@ impl Tcp {
                 logical_addr_cache: Mutex::new(HashMap::new()),
                 configured_bind_port: config.bind_port,
                 configured_port_range: config.port_range,
+                queue: SendQueue::default(),
             },
             up_rx,
         ))
@@ -242,6 +271,7 @@ impl Tcp {
             }
             _ => message::write_message(msg, multicast, &mut buf),
         }
+        let _queued = self.queue.enter();
         self.server.send(physical_dest, &buf).await
     }
 
@@ -280,6 +310,10 @@ impl Tcp {
 impl Transport for Tcp {
     fn connect(&self, cluster_name: &str) {
         self.set_cluster_name(cluster_name);
+    }
+    fn send_queue(&self) -> Option<(usize, usize)> {
+        self.queue.watched.store(true, Ordering::Relaxed);
+        Some((self.queue.size.load(Ordering::Relaxed), BundlerConfig::default().capacity))
     }
     fn decode_received_all(&self, sender: Address, bytes: &[u8]) -> Vec<(Address, Message)> {
         tp::decode_received_all(sender, bytes, Some(self.local_address()))
@@ -444,5 +478,22 @@ mod tests {
 
         a.stop().await;
         b.stop().await;
+    }
+}
+
+#[cfg(test)]
+mod send_queue_tests {
+    use super::*;
+
+    #[test]
+    fn the_send_queue_counts_what_is_in_it_once_watched() {
+        let queue = SendQueue::default();
+        assert!(queue.enter().is_none());
+        queue.watched.store(true, Ordering::Relaxed);
+        let first = queue.enter();
+        let second = queue.enter();
+        assert_eq!(queue.size.load(Ordering::Relaxed), 2);
+        drop((first, second));
+        assert_eq!(queue.size.load(Ordering::Relaxed), 0);
     }
 }

@@ -26,7 +26,7 @@ y dentro de ese alcance cualquier diferencia con el comportamiento de JGroups es
 - **Transportes**: `TCP` y `SHARED_LOOPBACK`, un transporte dentro del proceso para pruebas.
 - **Descubrimiento (discovery)**: `TCPPING`, `DNS_PING`, `FILE_PING` y `JDBC_PING2` sobre una tabla a la que la aplicación le da acceso.
 - **Pertenencia y detección de fallos**: `GMS`, `MERGE3`, `FD_ALL3`, `VERIFY_SUSPECT2`.
-- **Entrega fiable, control de flujo, fragmentación**: `NAKACK2`, `UNICAST3`, `STABLE`, `UFC`, `MFC`, `FRAG2`.
+- **Entrega fiable, control de flujo, fragmentación**: `NAKACK2`, `UNICAST3`, `STABLE`, `UFC`, `MFC`, `FRAG2`, `FRAG4`, `RED`.
 - **Configuración**: el XML de pila de JGroups, con la sustitución `${VAR:default}` tal como la hace JGroups.
 - **TLS**: con la feature de cargo `tls`, TLS 1.3 con autenticación del cliente en los sockets de `TCP`, sobre rustls.
   La aplicación aporta los certificados (`transport::tcp::tls`) y puede reemplazarlos con el canal en marcha; el
