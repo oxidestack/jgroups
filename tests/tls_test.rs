@@ -453,6 +453,11 @@ fn now() -> u64 {
 /// A certificate without version or extensions field, so version 1, signed with SHA-256: `subject`'s key under the name
 /// `CN=<cn>`, issued by `signer` under the name `CN=<issuer>`. `rcgen` only writes version 3.
 fn version_1(cn: &str, issuer: &str, serial: u8, valid: (u64, u64), subject: &KeyPair, signer: &KeyPair) -> CertificateDer<'static> {
+    version_1_of(cn, issuer, serial, valid, &subject.subject_public_key_info(), signer)
+}
+
+/// [`version_1`] with the subject's key given as its `SubjectPublicKeyInfo`.
+fn version_1_of(cn: &str, issuer: &str, serial: u8, valid: (u64, u64), spki: &[u8], signer: &KeyPair) -> CertificateDer<'static> {
     let algorithm = if signer.algorithm() == &rcgen::PKCS_RSA_SHA256 {
         // sha256WithRSAEncryption, with its NULL parameters
         der(0x30, &[&der(0x06, &[&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b]]), &der(0x05, &[])])
@@ -468,7 +473,7 @@ fn version_1(cn: &str, issuer: &str, serial: u8, valid: (u64, u64), subject: &Ke
             &name(issuer),
             &der(0x30, &[&time(valid.0), &time(valid.1)]),
             &name(cn),
-            &subject.subject_public_key_info(),
+            spki,
         ],
     );
     let signature = rcgen::SigningKey::sign(signer, &tbs).unwrap();
@@ -813,29 +818,148 @@ fn pinned_needs_a_trusted_certificate_and_the_key_of_its_own() {
     TlsConfig::pinned(good.cert.clone(), other.key(), vec![good.cert.clone()]).expect_err("the key does not fit");
 }
 
-/// A session is not resumed: resuming would accept the peer again without looking at its certificate.
-#[tokio::test]
-async fn pinned_checks_the_validity_again_on_the_next_connection() {
-    let (short, _) = keycloak_like((now() - HOUR, now() + 2));
-    let server = tls(pinned(&short, &[&short]));
-    let client = tls(pinned(&short, &[&short]));
-    // one listener and one configuration for both connections, so that a session could be resumed
+/// Two connections through one listener and one configuration on each side, so that the second could resume the
+/// first's session, with four seconds between them. The first succeeds; what each side got of the second is returned.
+async fn again_after_four_seconds(server: &dyn SocketFactory, client: &dyn SocketFactory) -> (io::Result<()>, io::Result<()>) {
     let options = SocketOptions::new(true);
     let listener = server.bind("127.0.0.1:0".parse().unwrap(), options).await.unwrap();
     let addr = listener.local_addr().unwrap();
-    for expired in [false, true] {
+    let connection = || async {
         let accept = async { byte_each_way(listener.accept().await?.await?, b's').await };
         let connect = async { byte_each_way(client.connect(addr, options).await?, b'c').await };
-        let (accepted, connected) = tokio::join!(accept, connect);
-        if expired {
-            let error = tls_error(&connected);
-            assert!(matches!(error, Error::InvalidCertificate(CertificateError::ExpiredContext { .. })), "{error:?}");
-            accepted.expect_err("the client closes on it");
-        } else {
-            accepted.unwrap();
-            connected.unwrap();
-            tokio::time::sleep(Duration::from_secs(4)).await;
+        tokio::join!(accept, connect)
+    };
+    let (accepted, connected) = connection().await;
+    accepted.unwrap();
+    connected.unwrap();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    connection().await
+}
+
+/// A certificate that has expired by the second of [`again_after_four_seconds`]'s connections.
+fn about_to_expire() -> Identity {
+    keycloak_like((now() - HOUR, now() + 2)).0
+}
+
+fn expired(error: &Error) -> bool {
+    matches!(error, Error::InvalidCertificate(CertificateError::ExpiredContext { .. }))
+}
+
+/// A session is not resumed: resuming would accept the peer again without looking at its certificate.
+#[tokio::test]
+async fn pinned_checks_the_validity_again_on_the_next_connection() {
+    let short = about_to_expire();
+    let (server, client) = (tls(pinned(&short, &[&short])), tls(pinned(&short, &[&short])));
+    let (accepted, connected) = again_after_four_seconds(&*server, &*client).await;
+    assert!(expired(tls_error(&connected)), "{connected:?}");
+    accepted.expect_err("the client closes on it");
+}
+
+/// A client that keeps the tickets it is given and offers them, as one of one's own making would.
+struct Resuming(rustls::ClientConfig);
+
+impl SocketFactory for Resuming {
+    fn bind(
+        &self,
+        addr: SocketAddr,
+        options: SocketOptions,
+    ) -> jgroups::transport::BoxFuture<'_, io::Result<Box<dyn jgroups::transport::tcp::socket::Listener>>> {
+        Box::pin(async move { PlainSockets.bind(addr, options).await })
+    }
+
+    fn connect(&self, addr: SocketAddr, _: SocketOptions) -> jgroups::transport::BoxFuture<'_, io::Result<Connection>> {
+        // the clone shares the session store
+        let config = self.0.clone();
+        Box::pin(async move { connect_with(config, addr).await })
+    }
+}
+
+#[tokio::test]
+async fn pinned_server_refuses_an_expired_client_that_asks_to_resume() {
+    let short = about_to_expire();
+    let mut config = client_config(&[&rustls::version::TLS13], RootCertStore::empty())
+        .with_client_cert_resolver(Presents::new(vec![short.cert.clone()], short.key()));
+    config.dangerous().set_certificate_verifier(Arc::new(AnyServer));
+    let (accepted, _) = again_after_four_seconds(&*tls(pinned(&short, &[&short])), &Resuming(config)).await;
+    assert!(expired(tls_error(&accepted)), "{accepted:?}");
+}
+
+#[tokio::test]
+async fn pinned_client_refuses_an_expired_server_that_offers_resumption() {
+    let short = about_to_expire();
+    // rustls' server, as it comes, hands out tickets
+    let server = Impostor(Presents::new(vec![short.cert.clone()], short.key()));
+    let (_, connected) = again_after_four_seconds(&server, &*tls(pinned(&short, &[&short]))).await;
+    assert!(expired(tls_error(&connected)), "{connected:?}");
+}
+
+/// What a pinned node makes of a peer presenting `cert` and signing with `key`: as the server, then as the client.
+async fn presented(node: TlsConfig, cert: &Identity, key: &Identity) -> [io::Result<()>; 2] {
+    let node = tls(node);
+    let peer = || Impostor(Presents::new(vec![cert.cert.clone()], key.key()));
+    let (as_server, _) = exchange(&*node, &peer()).await;
+    let (_, as_client) = exchange(&peer(), &*node).await;
+    [as_server, as_client]
+}
+
+#[tokio::test]
+async fn pinned_takes_each_of_two_trusted_certificates_with_its_own_key() {
+    let (a, _) = keycloak_like(current_validity());
+    let (b, _) = keycloak_like(current_validity());
+    for (cert, other) in [(&a, &b), (&b, &a)] {
+        for result in presented(pinned(&a, &[&a, &b]), cert, cert).await {
+            result.unwrap();
         }
+        for result in presented(pinned(&a, &[&a, &b]), cert, other).await {
+            assert!(matches!(tls_error(&result), Error::InvalidCertificate(CertificateError::BadSignature)), "{result:?}");
+        }
+    }
+}
+
+/// The validity that counts is the presented certificate's own, in whichever order the two are trusted.
+#[tokio::test]
+async fn pinned_checks_the_validity_of_the_presented_certificate_of_two() {
+    let (live, _) = keycloak_like(current_validity());
+    let (old, _) = keycloak_like((now() - 2 * HOUR, now() - HOUR));
+    for trusted in [[&live, &old], [&old, &live]] {
+        for result in presented(pinned(&live, &trusted), &old, &old).await {
+            assert!(expired(tls_error(&result)), "{result:?}");
+        }
+        for result in presented(pinned(&live, &trusted), &live, &live).await {
+            result.unwrap();
+        }
+    }
+}
+
+/// The server refuses TLS 1.2 at the client's hello: the alert the client gets says so.
+#[tokio::test]
+async fn pinned_server_refuses_a_tls_1_2_client() {
+    let (good, _) = keycloak_like(current_validity());
+    let (server, client) = exchange(&*tls(pinned(&good, &[&good])), &Tls12(RootCertStore::empty(), ca().node("c"))).await;
+    assert!(matches!(tls_error(&server), Error::PeerIncompatible(_)), "{server:?}");
+    assert!(matches!(tls_error(&client), Error::AlertReceived(rustls::AlertDescription::ProtocolVersion)), "{client:?}");
+}
+
+/// A trusted certificate that no handshake could be verified with is refused when it is configured.
+#[test]
+fn pinned_refuses_a_trusted_certificate_whose_key_cannot_verify() {
+    let (good, signer) = keycloak_like(current_validity());
+    let spki = |algorithm: &[u8], key: usize| der(0x30, &[algorithm, &der(0x03, &[&[0, 4], &vec![1; key]])]);
+    // id-ecPublicKey on secp521r1, and id-RSASSA-PSS: `ring` verifies with neither
+    let p521 = der(0x30, &[&der(0x06, &[&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]]), &der(0x06, &[&[0x2b, 0x81, 0x04, 0x00, 0x23]])]);
+    let pss = der(0x30, &[&der(0x06, &[&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a]])]);
+    for unusable in [spki(&p521, 132), spki(&pss, 132)] {
+        let unusable = version_1_of("jgroups", "jgroups", 1, current_validity(), &unusable, &signer);
+        let error = TlsConfig::pinned(good.cert.clone(), good.key(), vec![good.cert.clone(), unusable]).expect_err("can never verify");
+        assert_eq!(
+            error.to_string(),
+            "unexpected error: trusted certificate 1 has a key no handshake can be verified with: it must be ECDSA P-256 or P-384, Ed25519 or RSA"
+        );
+    }
+    for algorithm in [&rcgen::PKCS_ECDSA_P384_SHA384, &rcgen::PKCS_ED25519] {
+        let key = KeyPair::generate_for(algorithm).unwrap();
+        let cert = version_1("jgroups", "jgroups", 1, current_validity(), &key, &signer);
+        TlsConfig::pinned(good.cert.clone(), good.key(), vec![cert]).unwrap();
     }
 }
 

@@ -331,6 +331,7 @@ lib::transport::tcp::server::tests::binds_an_ephemeral_port_and_reports_local_ad
 lib::transport::tcp::server::tests::compare_by_numeric_address_then_port	own	-	-
 lib::transport::tcp::server::tests::port_range_retries_next_port_when_first_is_taken	own	-	-
 lib::transport::tcp::tests::a_configuration_that_asks_for_tls_in_the_xml_is_refused	own	-	-
+lib::transport::tcp::tls::pinned::tests::a_trusted_certificate_behind_another_is_no_help	own	-	-
 lib::transport::tcp::tls::pinned::tests::both_ends_of_the_validity_are_inside_it	own	-	-
 lib::transport::tcp::tests::an_unknown_member_is_asked_for_once_in_two_seconds	own	-	-
 lib::transport::tcp::tests::a_multicast_asks_for_the_addresses_it_lacks_together_once_in_ten_seconds	own	-	-
@@ -1001,6 +1002,12 @@ tls_test::a_pinned_rsa_certificate_connects_with_its_pkcs1_key	own	-	-
 tls_test::pinned_refuses_a_peer_without_the_rsa_certificates_private_key	own	-	-
 tls_test::pinned_says_that_the_own_key_is_not_the_certificates	own	-	-
 tls_test::pinned_checks_the_validity_again_on_the_next_connection	own	-	-
+tls_test::pinned_server_refuses_an_expired_client_that_asks_to_resume	own	-	-
+tls_test::pinned_client_refuses_an_expired_server_that_offers_resumption	own	-	-
+tls_test::pinned_takes_each_of_two_trusted_certificates_with_its_own_key	own	-	-
+tls_test::pinned_checks_the_validity_of_the_presented_certificate_of_two	own	-	-
+tls_test::pinned_server_refuses_a_tls_1_2_client	own	-	-
+tls_test::pinned_refuses_a_trusted_certificate_whose_key_cannot_verify	own	-	-
 tls_test::a_version_1_certificate_is_refused_unless_pinned	own	-	-
 tls_test::pinned_certificates_rotate_on_a_running_channel	own	-	-
 lib::transport::tcp::tests::sock_conn_timeout_is_a_time_with_the_upstream_default	own	-	-

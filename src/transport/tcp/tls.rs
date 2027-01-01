@@ -87,7 +87,9 @@ impl TlsConfig {
     /// the trusted certificate itself when it has expired or is not yet valid, and a certificate that the trusted one's
     /// key signed but that is not equal to a trusted one.
     ///
-    /// Fails when `trusted` is empty, when a certificate cannot be parsed, or when the key does not fit `cert`.
+    /// Fails when `trusted` is empty, when a certificate cannot be parsed, when the key of a trusted one is of a type no
+    /// handshake can be verified with (anything but ECDSA P-256 or P-384, Ed25519 and RSA), or when `key` does not fit
+    /// `cert`.
     pub fn pinned(cert: CertificateDer<'static>, key: PrivateKeyDer<'static>, trusted: Vec<CertificateDer<'static>>) -> Result<TlsConfig, Error> {
         let provider = provider();
         let own = pinned::own_key(&provider, cert, key)?;
