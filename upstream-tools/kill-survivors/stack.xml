@@ -1,0 +1,17 @@
+<!-- Short failure detection, and TCP's sock_conn_timeout left at its default, 2 s. run.sh sets it from
+     SOCK_CONN_TIMEOUT when that is given. -->
+<config xmlns="urn:org:jgroups">
+    <TCP bind_addr="match-interface:eth0" bind_port="7800" port_range="0"/>
+    <TCPPING initial_hosts="n1[7800],n2[7800],n3[7800]" port_range="0"/>
+    <MERGE3 min_interval="1s" max_interval="2s"/>
+    <FD_SOCK2 offset="50000"/>
+    <FD_ALL3 timeout="6s" interval="1s"/>
+    <VERIFY_SUSPECT2 timeout="1500ms"/>
+    <pbcast.NAKACK2/>
+    <UNICAST3/>
+    <pbcast.STABLE desired_avg_gossip="3s" max_bytes="1M"/>
+    <pbcast.GMS join_timeout="2s"/>
+    <UFC max_credits="2M" min_threshold="0.4"/>
+    <MFC max_credits="2M" min_threshold="0.4"/>
+    <FRAG2 frag_size="60K"/>
+</config>
