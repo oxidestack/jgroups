@@ -1,0 +1,12 @@
+# The jgroups-rs node of the FD_SOCK2 join. Built by ../run.sh, never published.
+[package]
+name = "rs-node"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+jgroups = { path = "../../..", features = ["tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+[workspace]

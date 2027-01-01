@@ -39,6 +39,8 @@ pub const PROT_ID_DNS_PING: i16 = 61;
 pub const PROT_ID_TCP: i16 = 17;
 /// The protocol id of `FD_ALL3`, heartbeat failure detection.
 pub const PROT_ID_FD_ALL3: i16 = 70;
+/// The protocol id of `FD_SOCK2`, failure detection over sockets.
+pub const PROT_ID_FD_SOCK2: i16 = 71;
 /// The protocol id of `VERIFY_SUSPECT2`, which double-checks a suspected member.
 pub const PROT_ID_VERIFY_SUSPECT2: i16 = 72;
 /// The protocol id of `JDBC_PING2`, which 5.3 adds; the protocol itself is not ported.
@@ -80,7 +82,7 @@ pub const MAGIC_HDR_FD_SOCK: i16 = 51;
 pub const MAGIC_HDR_FRAG: i16 = 52;
 /// The magic id of `VERIFY_SUSPECT`'s header, kept verbatim as [`crate::wire::header::HeaderValue::Foreign`].
 pub const MAGIC_HDR_VERIFY_SUSPECT: i16 = 54;
-/// The magic id of `FD_SOCK2`'s header, kept verbatim as [`crate::wire::header::HeaderValue::Foreign`].
+/// The magic id of `FD_SOCK2.FdHeader`.
 pub const MAGIC_HDR_FD_SOCK2: i16 = 93;
 /// The magic id of `PingHeader`.
 pub const MAGIC_HDR_PING: i16 = 53;
@@ -133,6 +135,7 @@ mod tests {
             ("DNS_PING", PROT_ID_DNS_PING),
             ("FD_ALL3", PROT_ID_FD_ALL3),
             ("VERIFY_SUSPECT2", PROT_ID_VERIFY_SUSPECT2),
+            ("FD_SOCK2", PROT_ID_FD_SOCK2),
             ("JDBC_PING2", PROT_ID_JDBC_PING2),
         ] {
             assert_eq!(id(&format!("ids.proto.{name}")), v, "protocol id {name}");

@@ -5,9 +5,10 @@
 use jgroups::protocols::discovery::PingData;
 use jgroups::wire::address::{self, Address};
 use jgroups::wire::header::{
-    FC_REPLENISH, FcHeader, FragHeader, GMS_JOIN_REQ, GMS_JOIN_RSP, GMS_MERGE_REQ, GMS_MERGE_RSP, GmsHeader,
-    HeaderValue, MergeHeader, MergeId, NakAckHeader2, PING_GET_MBRS_REQ, PING_GET_MBRS_RSP, PingHeader,
-    REQCORR_REQ, REQCORR_RSP, RequestCorrelatorHeader, STABILITY, STABLE_GOSSIP, StableHeader, TP_RTT_REQ,
+    FC_REPLENISH, FD_SOCK2_CONNECT_RSP, FD_SOCK2_SUSPECT, FcHeader, FdSock2Header, FragHeader, GMS_JOIN_REQ,
+    GMS_JOIN_RSP, GMS_MERGE_REQ, GMS_MERGE_RSP, GmsHeader, HeaderValue, MergeHeader, MergeId, NakAckHeader2,
+    PING_GET_MBRS_REQ, PING_GET_MBRS_RSP, PingHeader, REQCORR_REQ, REQCORR_RSP, RequestCorrelatorHeader, STABILITY,
+    STABLE_GOSSIP, StableHeader, TP_RTT_REQ,
     TP_RTT_RSP, TpHeader, UnicastHeader3, ViewId, try_read_header,
 };
 use jgroups::wire::stream::WireReader;
@@ -352,4 +353,27 @@ fn request_correlator_header() {
     let hdr = |kind, req_id, corr_id| header(HeaderValue::RequestCorrelator(RequestCorrelatorHeader { kind, req_id, corr_id }));
     hdr(REQCORR_REQ, 0, 1000);
     hdr(REQCORR_RSP, 322649, 356);
+}
+
+// the `FD_SOCK2` half of testFdHeaders; `FD_SOCK` is not ported
+#[test]
+fn fd_sock2_headers() {
+    let two = vec![local(5555), local(6666)];
+    let hdr = |kind, mbrs: &[Address], cluster: Option<&str>, server: Option<Address>| {
+        HeaderValue::FdSock2(Box::new(FdSock2Header {
+            kind,
+            mbrs: mbrs.to_vec(),
+            cluster: cluster.map(str::to_string),
+            server,
+        }))
+    };
+    header(hdr(FD_SOCK2_SUSPECT, &[], None, None));
+    header(hdr(FD_SOCK2_SUSPECT, &two, None, None));
+    header(hdr(FD_SOCK2_CONNECT_RSP, &[], None, Some(local(5555))));
+    header(hdr(
+        FD_SOCK2_CONNECT_RSP,
+        &[],
+        Some("demo"),
+        Some(local(5555)),
+    ));
 }

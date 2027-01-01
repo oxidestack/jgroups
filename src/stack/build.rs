@@ -1,12 +1,13 @@
 //! [`build_stack`]: binds the transport of a [`ProtocolStack`], constructs its protocols and wires them to each other.
 //!
 //! `NAKACK2`, `UNICAST3`, `STABLE` and `GMS` are in every stack, defaulted when it does not name them
-//! (`stack::plan`). `UFC`/`MFC`/`FRAG2` and `FD_ALL3`/`VERIFY_SUSPECT2`/`MERGE3` are not: a stack that does not mention
-//! these six runs with no flow control, fragmentation or failure detection/merging applied at all.
+//! (`stack::plan`). `UFC`/`MFC`/`FRAG2` and `FD_ALL3`/`FD_SOCK2`/`VERIFY_SUSPECT2`/`MERGE3` are not: a stack that does not mention
+//! these seven runs with no flow control, fragmentation or failure detection/merging applied at all.
 //!
 //! **Construction order**: not the stack's, but the one the protocols' references to each other ask for. The
 //! application's protocols come first, because one of them may be the discovery protocol; `Ufc`/`Mfc`/`Frag2` need no
-//! other protocol; `FdAll3` reports to `VerifySuspect2`, and that one to `Gms` (`set_suspect_target`, `set_target`);
+//! other protocol; `FdAll3` and `FdSock2` report to `VerifySuspect2`, and that one to `Gms` (`set_suspect_target`,
+//! `set_target`; with `FD_SOCK2` it tells that one of an `UNSUSPECT` too);
 //! `Merge3` needs discovery, and `Gms` (`set_gms`); `Gms` tells all of these and `Nakack2`/`Unicast3` of a new view
 //! (`protocols::gms::ViewListener`); `Stable` needs `Gms` and `Nakack2`. A stack naming `FD_ALL3` without
 //! `VERIFY_SUSPECT2` builds; its suspect target stays unset.
@@ -20,13 +21,14 @@ use std::sync::Arc;
 
 use super::plan::{plan_chain, Planned};
 use super::running::{Entry, Incoming, ViewEvents};
-use super::{Protocol, ProtocolStack, RunningStack};
+use super::{BoxFuture, Protocol, ProtocolStack, RunningStack};
 use crate::conf::ProtocolConfig;
 use crate::protocols::discovery::dns_ping::DnsPingConfig;
 use crate::protocols::discovery::tcpping::TcpPingConfig;
 use crate::protocols::discovery::{Discovery, DnsPing, TcpPing};
 use crate::protocols::fc::{FlowControlConfig, Mfc, Ufc};
 use crate::protocols::fd_all3::{FdAll3, FdAll3Config, SuspectTarget};
+use crate::protocols::fd_sock2::{FdSock2, FdSock2Config};
 use crate::protocols::frag2::{Frag2, Frag2Config};
 use crate::protocols::gms::{Gms, GmsConfig, ViewListener};
 use crate::protocols::merge3::{Merge3, Merge3Config};
@@ -200,6 +202,22 @@ fn build_protocols(
         protocols[at] = Some(p.clone());
         fd_all3 = Some(p);
     }
+    let mut fd_sock2 = None;
+    if let Some(at) = find("FD_SOCK2") {
+        if discard.is_some() {
+            return Err(BuildError(
+                "FD_SOCK2 needs TCP: SHARED_LOOPBACK has no IP address to listen on".into(),
+            ));
+        }
+        let config = config(at)
+            .map(FdSock2Config::from_protocol_config)
+            .transpose()?
+            .unwrap_or_default();
+        let p = FdSock2::new(local.clone(), below(at), config);
+        view_listeners.push(p.clone());
+        protocols[at] = Some(p.clone());
+        fd_sock2 = Some(p);
+    }
     let mut verify_suspect2 = None;
     if let Some(at) = find("VERIFY_SUSPECT2") {
         let p = VerifySuspect2::new(local.clone(), below(at), config(at).map(VerifySuspect2Config::from_protocol_config).unwrap_or_default());
@@ -238,7 +256,19 @@ fn build_protocols(
     gms.set_nakack2(nakack2.clone());
     Gms::init_self_ref(&gms);
     if let Some(vs) = &verify_suspect2 {
-        vs.set_target(gms.clone() as Arc<dyn SuspectTarget>);
+        match &fd_sock2 {
+            Some(fd) => vs.set_target(Arc::new(GmsAndFdSock2 {
+                gms: gms.clone(),
+                fd: fd.clone(),
+            })),
+            None => vs.set_target(gms.clone() as Arc<dyn SuspectTarget>),
+        }
+    }
+    if let Some(fd) = &fd_sock2 {
+        fd.set_suspect_target(match &verify_suspect2 {
+            Some(vs) => vs.clone() as Arc<dyn SuspectTarget>,
+            None => gms.clone(),
+        });
     }
     if let Some(m3) = &merge3 {
         m3.set_gms(gms.clone());
@@ -256,4 +286,24 @@ fn build_protocols(
     let chain = entries.filter_map(|(at, (planned, p))| Some(Arc::new(Entry::new(at as u64, &planned.name, planned.class.is_some(), p?))));
     stack.set_chain(chain.collect());
     Ok(BuiltStack { stack, transport, nakack2, unicast3, stable, gms, ufc, mfc, frag2, fd_all3, verify_suspect2, merge3, discard })
+}
+
+/// Where `VERIFY_SUSPECT2` reports in a stack with `FD_SOCK2`: its `UNSUSPECT` goes down the stack to `FD_SOCK2` as
+/// well as up to `GMS`.
+struct GmsAndFdSock2 {
+    gms: Arc<Gms>,
+    fd: Arc<FdSock2>,
+}
+
+impl SuspectTarget for GmsAndFdSock2 {
+    fn suspect<'a>(&'a self, mbrs: Vec<Address>) -> BoxFuture<'a, ()> {
+        SuspectTarget::suspect(&*self.gms, mbrs)
+    }
+
+    fn unsuspect<'a>(&'a self, mbr: Address) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            self.fd.broadcast_unsuspect(mbr.clone()).await;
+            SuspectTarget::unsuspect(&*self.gms, mbr).await;
+        })
+    }
 }

@@ -118,8 +118,8 @@ fn required_down(p: &Planned) -> &'static [&'static str] {
 }
 
 const TRANSPORTS: [&str; 2] = ["TCP", "SHARED_LOOPBACK"];
-const KNOWN: [&str; 16] = [
-    "TCPPING", "DNS_PING", "SHARED_LOOPBACK_PING", "MERGE3", "FD_ALL3", "VERIFY_SUSPECT2", "NAKACK2", "UNICAST3", "STABLE", "GMS", "UFC", "MFC", "FRAG2",
+const KNOWN: [&str; 17] = [
+    "TCPPING", "DNS_PING", "SHARED_LOOPBACK_PING", "MERGE3", "FD_SOCK2", "FD_ALL3", "VERIFY_SUSPECT2", "NAKACK2", "UNICAST3", "STABLE", "GMS", "UFC", "MFC", "FRAG2",
     "FILE_PING", "FRAG4", "RED",
 ];
 

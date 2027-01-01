@@ -51,7 +51,7 @@
   сообщение пакета несёт все свои заголовки.
 - Сообщение обнаружения несёт список: вместо `PingData::write_streamable` и `read_streamable` — `discovery::marshal` и
   `discovery::unmarshal`, а варианты `DiscoveryEvent` содержат `Vec<PingData>`.
-- У `HeaderValue` новый вариант, `Application`, — для заголовков, которые регистрирует приложение.
+- У `HeaderValue` два новых варианта: `Application` — для заголовков, которые регистрирует приложение, — и `FdSock2`.
 
 Изменения поведения в JGroups 5.3 ([список](https://github.com/oxidestack/jgroups/blob/v5.3/docs/behaviour-5.3.md)):
 
