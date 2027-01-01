@@ -54,7 +54,7 @@ pub struct TcpConfig {
     pub bind_port: u16,
     /// `TP.port_range`, default 10 (`TP.java` field default).
     pub port_range: u16,
-    /// `TCP.tcp_nodelay`: disables Nagle's algorithm on the sockets (default true).
+    /// `TCP.tcp_nodelay`: disables Nagle's algorithm on the sockets (default false, as in JGroups 5.3).
     pub tcp_nodelay: bool,
     /// `TCP.use_acks`: whether an accepted connection is answered with an ack, or a reject when one to that peer exists (default false).
     pub use_acks: bool,
@@ -82,13 +82,13 @@ impl TcpConfig {
             Some(v) => v.parse().map_err(|_| TcpConfigError(format!("invalid port_range: {v:?}")))?,
             None => 10,
         };
-        let tcp_nodelay = cfg.get("tcp_nodelay").map(crate::conf::convert::parse_bool).unwrap_or(true);
+        let tcp_nodelay = cfg.get("tcp_nodelay").map(crate::conf::convert::parse_bool).unwrap_or(false);
         let use_acks = cfg.get("use_acks").map(crate::conf::convert::parse_bool).unwrap_or(false);
         Ok(TcpConfig { bind_addr, bind_port, port_range, tcp_nodelay, use_acks })
     }
 }
 
-/// The `TCP` attributes about its sockets that [`TcpConfig`] does not have.
+/// The `TCP` attributes that [`TcpConfig`] does not have.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SocketSettings {
@@ -102,6 +102,13 @@ pub struct SocketSettings {
     pub recv_buf_size: usize,
     /// `BasicTCP.linger`: `SO_LINGER`, set when more than zero seconds.
     pub linger: Option<Duration>,
+    /// `BasicTCP.peer_addr_read_timeout`: how long an accepted connection may take to say who it is; `None` is the
+    /// default of 1 s, zero is no limit.
+    pub peer_addr_read_timeout: Option<Duration>,
+    /// `TP.rtt.enabled`: answer a round-trip-time request, and deliver no message of such a measurement.
+    pub rtt_enabled: bool,
+    /// `TP.rtt.oob`: the answer is sent out of band.
+    pub rtt_oob: bool,
 }
 
 impl SocketSettings {
@@ -120,7 +127,21 @@ impl SocketSettings {
         let external_port = u16::try_from(external_port).map_err(|_| TcpConfigError(format!("invalid external_port: {external_port}")))?;
         let linger = u64::try_from(number("linger")?).ok().filter(|s| *s > 0).map(Duration::from_secs);
         let size = |name: &str| number(name).map(|v| usize::try_from(v).unwrap_or(0));
-        Ok(SocketSettings { external_addr, external_port, send_buf_size: size("send_buf_size")?, recv_buf_size: size("recv_buf_size")?, linger })
+        let peer_addr_read_timeout = cfg
+            .get("peer_addr_read_timeout")
+            .map(|v| crate::conf::convert::read_duration(v).ok_or_else(|| TcpConfigError(format!("invalid peer_addr_read_timeout: {v:?}"))))
+            .transpose()?;
+        let flag = |name: &str| cfg.get(name).is_some_and(crate::conf::convert::parse_bool);
+        Ok(SocketSettings {
+            external_addr,
+            external_port,
+            send_buf_size: size("send_buf_size")?,
+            recv_buf_size: size("recv_buf_size")?,
+            linger,
+            peer_addr_read_timeout,
+            rtt_enabled: flag("rtt.enabled"),
+            rtt_oob: flag("rtt.oob"),
+        })
     }
 }
 
@@ -165,6 +186,8 @@ pub struct Tcp {
     configured_bind_port: u16,
     configured_port_range: u16,
     queue: SendQueue,
+    /// `rtt.oob` when `rtt.enabled`.
+    rtt: Option<bool>,
 }
 
 /// `TP.who_has_cache_timeout`: a member's address is asked for once in this time.
@@ -271,6 +294,9 @@ impl Tcp {
         let (server, up_rx) =
             TcpServer::bind_external(sockets, config.bind_addr, config.bind_port, config.port_range, config.use_acks, options, external)
                 .await?;
+        if let Some(limit) = settings.peer_addr_read_timeout {
+            server.set_peer_addr_read_timeout(limit);
+        }
         Ok((
             Tcp {
                 server,
@@ -281,6 +307,7 @@ impl Tcp {
                 configured_bind_port: config.bind_port,
                 configured_port_range: config.port_range,
                 queue: SendQueue::default(),
+                rtt: settings.rtt_enabled.then_some(settings.rtt_oob),
             },
             up_rx,
         ))
@@ -479,6 +506,12 @@ impl Transport for Tcp {
     fn decode_received_all(&self, sender: Address, bytes: &[u8]) -> Vec<(Address, Message)> {
         tp::decode_received_all(sender, bytes, Some(self.local_address()))
     }
+    fn take_round_trips(&self, messages: &mut Vec<(Address, Message)>) -> Vec<(Address, Message)> {
+        match self.rtt {
+            Some(oob) => tp::take_round_trips(messages, self.cluster_name().as_deref(), oob),
+            None => Vec::new(),
+        }
+    }
     fn local_address(&self) -> &Address {
         Tcp::local_address(self)
     }
@@ -608,7 +641,7 @@ mod tests {
         let tcp_cfg = TcpConfig::from_protocol_config(&cfg[0]).unwrap();
         assert_eq!(tcp_cfg.bind_addr, std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
         assert_eq!(tcp_cfg.port_range, 10);
-        assert!(tcp_cfg.tcp_nodelay);
+        assert!(!tcp_cfg.tcp_nodelay);
         assert!(!tcp_cfg.use_acks);
     }
 

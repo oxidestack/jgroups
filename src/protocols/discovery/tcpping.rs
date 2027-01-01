@@ -104,12 +104,18 @@ impl TcpPingConfig {
     }
 }
 
-/// `Util.parseCommaDelimitedHostsInto`, `util/Util.java:3798-3829`, restricted to `StackType.Dual`
-/// (every address family a resolved host offers) since this crate has no `bind_addr`-derived
-/// `StackType` gate yet — TP/TCP's `bind_addr` resolution (`conf::bind_addr`) only ever returns one
-/// address, not a whole-stack-type decision, so the IPv4/IPv6-only filtering upstream applies when
-/// `stack_type` isn't `Dual` is not reproduced (documented gap, not exercised by loopback-only
-/// tests).
+impl TcpPingConfig {
+    /// [`resolve_initial_hosts`](Self::resolve_initial_hosts) for a transport bound to `bind_addr`: the addresses of
+    /// its family alone, as `TCPPING.init()` takes the `StackType` from `bind_addr`.
+    pub fn resolve_initial_hosts_for(&self, bind_addr: IpAddr) -> (Vec<SocketAddr>, HashSet<String>) {
+        let (mut resolved, unresolved) = self.resolve_initial_hosts();
+        resolved.retain(|host| host.is_ipv4() == bind_addr.is_ipv4());
+        (resolved, unresolved)
+    }
+}
+
+/// `Util.parseCommaDelimitedHostsInto` with `StackType.Dual`: every address a host resolves to, of either family.
+/// [`TcpPingConfig::resolve_initial_hosts_for`] keeps one family.
 pub fn parse_comma_delimited_hosts(hosts: &str, default_port: u16, port_range: i32) -> (Vec<SocketAddr>, HashSet<String>) {
     let mut resolved = Vec::new();
     let mut unresolved = HashSet::new();

@@ -65,6 +65,11 @@ pub trait Transport: Send + Sync {
     fn decode_received_all(&self, sender: Address, bytes: &[u8]) -> Vec<(Address, Message)> {
         self.decode_received(sender, bytes).into_iter().collect()
     }
+    /// With `rtt.enabled`, takes the messages of a round-trip-time measurement out of what was received and returns
+    /// the answers, each with where to send it; the caller names itself as their source.
+    fn take_round_trips(&self, _messages: &mut Vec<(Address, Message)>) -> Vec<(Address, Message)> {
+        Vec::new()
+    }
     /// `Bundler.getQueueSize()` and `getCapacity()`: how many messages wait to be written to the network, and how
     /// many the queue is taken to hold. `None` for a transport without such a queue.
     fn send_queue(&self) -> Option<(usize, usize)> {

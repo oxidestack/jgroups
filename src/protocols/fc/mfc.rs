@@ -3,6 +3,7 @@
 //! message; a unicast bypasses it entirely. See `fc`'s module doc comment for what's shared with
 //! `ufc::Ufc` and what's out of scope.
 
+use std::time::Duration;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -65,9 +66,12 @@ impl Mfc {
     }
 
     /// `MFC.handleDownMessage`, `MFC.java:112-132`.
-    async fn handle_down_message(&self, msg: Message, length: i64) -> Message {
+    async fn handle_down_message(&self, msg: Message, length: i64) -> Option<Message> {
+        // a message that may not block is tried once, and dropped when there are no credits for it
+        let dont_block = msg.is_transient_flag_set(message::TRANSIENT_FLAG_DONT_BLOCK);
+        let wait = if dont_block { Duration::ZERO } else { self.config.max_block_time };
         while self.running.load(Ordering::SeqCst) {
-            let ok = self.credits.decrement(length, self.config.max_block_time).await;
+            let ok = self.credits.decrement(length, wait).await;
             if ok || !self.running.load(Ordering::SeqCst) {
                 break;
             }
@@ -78,11 +82,14 @@ impl Mfc {
                     self.send_credit_request(dest, needed).await;
                 }
             }
+            if dont_block {
+                return None;
+            }
             // `CreditMap.decrement`'s own internal wait (up to `max_block_time`) is what paces a
             // failed iteration — no separate sleep needed here, matching upstream's tight `while`
             // loop (`MFC.java:118-128`), which relies on the same thing.
         }
-        msg
+        Some(msg)
     }
 
     /// The bytes of `msg` this protocol counts: a multicast's payload, unless it is `NO_FC` or a credit message.
@@ -178,7 +185,7 @@ impl Protocol for Mfc {
             if length == 0 {
                 return Some(msg);
             }
-            Some(self.handle_down_message(msg, length).await)
+            self.handle_down_message(msg, length).await
         })
     }
 
@@ -261,6 +268,20 @@ mod tests {
         let msg = Message::bytes(Some(addr(2)), vec![1, 2, 3]);
         let out = mfc.down_message(msg.clone()).await;
         assert_eq!(out, Some(msg));
+    }
+
+    // `MFC.handleDownMessage`: a message marked `DONT_BLOCK` is dropped rather than waited for.
+    #[tokio::test]
+    async fn a_multicast_that_may_not_block_is_dropped_without_credits() {
+        let local = addr(1);
+        let (tcp, _rx) = test_tcp().await;
+        let mfc = Mfc::new(local.clone(), Arc::new(tcp), FlowControlConfig { max_credits: 100, max_block_time: Duration::from_millis(60_000), min_credits: 40 });
+        mfc.on_view_change(&[local.clone(), addr(2)]).await;
+        let mut msg = Message::bytes(None, vec![0u8; 100]);
+        msg.transient_flags = message::TRANSIENT_FLAG_DONT_BLOCK;
+        assert_eq!(mfc.down_message(msg.clone()).await, Some(msg.clone()));
+        let out = tokio::time::timeout(Duration::from_secs(2), mfc.down_message(msg)).await.expect("no wait");
+        assert_eq!(out, None);
     }
 
     // FlowControlUnitTest#testMulticastBlocking-equivalent: a multicast sender blocks once the

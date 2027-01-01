@@ -16,7 +16,7 @@ docker run --rm --name "jgroups-behaviour-probe-$$" -v "$PWD/..:/tools:ro" "$IMA
     cd /tmp
     mvn -B -q dependency:build-classpath -Dmdep.outputFile=/tmp/classpath >&2
     java -Djava.net.preferIPv4Stack=true -cp "$(cat /tmp/classpath)" BehaviourProbe.java
-' | grep -E '^(flags|dont_block|time|hosts)\.' >"$TMP"
+' | grep -E '^(flags|dont_block|time|hosts|ipv4hosts|tcp|name|rtt)\.' >"$TMP"
 
 cp "$TMP" "$OUT"
 echo "wrote $OUT"

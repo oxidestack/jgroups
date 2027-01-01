@@ -3,6 +3,8 @@
 //! (`connect`), `:218-272` (`sendLocalAddress`/`readPeerAddress`) and `:131-175`
 //! (`send`/`doSend`, the length-prefixed frame).
 
+use std::io::IoSlice;
+
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::wire::address::{self, Address};
@@ -11,9 +13,10 @@ use crate::wire::version;
 /// `Connection.cookie`, `blocks/cs/Connection.java:13`: `{'b','e','l','a'}`.
 pub const COOKIE: [u8; 4] = *b"bela";
 
-/// `BaseServer.OK`/`FAIL`, `blocks/cs/BaseServer.java:75-76`.
+/// `BaseServer.OK`, `blocks/cs/BaseServer.java`.
 pub const ACK_OK: [u8; 4] = [1, 2, 3, 4];
-/// `BaseServer.FAIL`: the answer to a connection that already exists.
+/// `BaseServer.FAIL` of JGroups 5.2: the answer to a connection that already exists. 5.3 closes such a connection
+/// without an answer, and so does this crate; one that arrives still fails the dial.
 pub const ACK_FAIL: [u8; 4] = [4, 3, 2, 1];
 
 /// Why a connection's handshake failed.
@@ -96,9 +99,27 @@ pub async fn read_handshake<R: AsyncRead + Unpin>(input: &mut R) -> Result<Addre
 /// `TcpConnection.doSend`, `:168-175`: a 4-byte big-endian length, then the payload. Used both for
 /// ordinary messages and for the OK/FAIL ack bytes (`TcpServer.Acceptor.handleAccept`,
 /// `:126-135`, sends the ack through the very same `conn.send()`).
+///
+/// Length and payload reach the socket in one write: with Nagle's algorithm on (`TCP.tcp_nodelay`'s default), a
+/// payload written after its length waits for the peer's delayed acknowledgement.
 pub async fn write_frame<W: AsyncWrite + Unpin>(out: &mut W, data: &[u8]) -> std::io::Result<()> {
-    out.write_all(&(data.len() as i32).to_be_bytes()).await?;
-    out.write_all(data).await?;
+    let len = (data.len() as i32).to_be_bytes();
+    if out.is_write_vectored() {
+        let mut slices = [IoSlice::new(&len), IoSlice::new(data)];
+        let mut left = &mut slices[..];
+        while !left.is_empty() {
+            let written = out.write_vectored(left).await?;
+            if written == 0 {
+                return Err(std::io::ErrorKind::WriteZero.into());
+            }
+            IoSlice::advance_slices(&mut left, written);
+        }
+    } else {
+        let mut frame = Vec::with_capacity(len.len() + data.len());
+        frame.extend_from_slice(&len);
+        frame.extend_from_slice(data);
+        out.write_all(&frame).await?;
+    }
     out.flush().await
 }
 
@@ -141,7 +162,57 @@ pub async fn read_ack<R: AsyncRead + Unpin>(input: &mut R) -> Result<(), Handsha
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
     use tokio::net::{TcpListener, TcpStream};
+
+    /// Keeps what each write call was given.
+    struct Writes {
+        vectored: bool,
+        calls: Vec<Vec<u8>>,
+        /// At most this many bytes a call takes.
+        most: usize,
+    }
+
+    impl AsyncWrite for Writes {
+        fn poll_write(mut self: Pin<&mut Self>, _: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+            let n = buf.len().min(self.most);
+            self.calls.push(buf[..n].to_vec());
+            Poll::Ready(Ok(n))
+        }
+        fn poll_write_vectored(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            bufs: &[std::io::IoSlice<'_>],
+        ) -> Poll<std::io::Result<usize>> {
+            let all: Vec<u8> = bufs.iter().flat_map(|b| b.to_vec()).collect();
+            self.as_mut().poll_write(cx, &all)
+        }
+        fn is_write_vectored(&self) -> bool {
+            self.vectored
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    // With Nagle's algorithm on, a length written on its own holds the payload back until the peer acknowledges it.
+    #[tokio::test]
+    async fn a_frame_goes_to_the_socket_in_one_write() {
+        for vectored in [true, false] {
+            let mut out = Writes { vectored, calls: Vec::new(), most: usize::MAX };
+            write_frame(&mut out, &[7; 100]).await.unwrap();
+            assert_eq!(out.calls.len(), 1, "vectored: {vectored}");
+            assert_eq!(out.calls[0].len(), 104);
+
+            let mut out = Writes { vectored, calls: Vec::new(), most: 3 };
+            write_frame(&mut out, b"abcdef").await.unwrap();
+            assert_eq!(out.calls.concat(), [&6_i32.to_be_bytes()[..], b"abcdef"].concat(), "vectored: {vectored}");
+        }
+    }
 
     fn ip4(a: u8, b: u8, c: u8, d: u8, port: u16) -> Address {
         Address::ip4(a, b, c, d, port)

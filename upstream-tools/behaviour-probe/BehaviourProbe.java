@@ -11,6 +11,10 @@ import org.jgroups.util.MessageBatch;
 import org.jgroups.util.Util;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.net.Socket;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -22,7 +26,9 @@ import java.util.stream.Stream;
  * Prints what a jgroups node does, for tests/behaviour_5_3_test.rs:
  * {@code flags.<protocol>.<header type>.<ucast|mcast>=<flags>} of every control message three nodes send each other,
  * {@code time.<protocol>.<attribute>.<value>=<milliseconds>} of attributes given with a unit, and
- * {@code hosts.<value>=<addresses>} of TCPPING's host list.
+ * {@code hosts.<value>=<addresses>} of TCPPING's host list ({@code ipv4hosts.} for a list that names IPv6 hosts
+ * too), {@code tcp.<what>=<value>} of what TCP does with a raw peer, {@code name.connected} of setName on a
+ * connected channel and {@code rtt.request|response=<frame>} of a round-trip-time exchange.
  */
 public class BehaviourProbe {
     static final Set<String> SEEN = new ConcurrentSkipListSet<>();
@@ -180,12 +186,87 @@ public class BehaviourProbe {
     }
 
     static void hosts(String value) throws Exception {
+        hosts("hosts", value);
+    }
+
+    static void hosts(String key, String value) throws Exception {
         List<PhysicalAddress> list = new ArrayList<>();
         Util.parseCommaDelimitedHostsInto(list, new ArrayList<>(), value, 7800, 1, StackType.IPv4);
         StringJoiner out = new StringJoiner(",");
         for (PhysicalAddress a : list)
             out.add(((IpAddress) a).getIpAddress().getHostAddress() + ":" + ((IpAddress) a).getPort());
-        System.out.println("hosts." + value.replace("\n", "\\n") + "=" + out);
+        System.out.println(key + "." + value.replace("\n", "\\n") + "=" + out);
+    }
+
+    static String hex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder();
+        for (byte b : bytes)
+            sb.append(String.format("%02x", b & 0xff));
+        return sb.toString();
+    }
+
+    /** A connection as the peer 127.0.0.1:port would open it: the cookie, the version and its address. */
+    static Socket dial(int to, int port) throws Exception {
+        Socket sock = new Socket("127.0.0.1", to);
+        sock.setSoTimeout(5000);
+        DataOutputStream out = new DataOutputStream(sock.getOutputStream());
+        IpAddress self = new IpAddress("127.0.0.1", port);
+        out.write("bela".getBytes(StandardCharsets.US_ASCII));
+        out.writeShort(Version.version);
+        out.writeShort(self.serializedSize());
+        self.writeTo(out);
+        out.flush();
+        return sock;
+    }
+
+    static byte[] frame(DataInputStream in) throws Exception {
+        byte[] data = new byte[in.readInt()];
+        in.readFully(data);
+        return data;
+    }
+
+    static void transport() throws Exception {
+        JChannel ch = new JChannel(new ByteArrayInputStream(("<config xmlns=\"urn:org:jgroups\">"
+            + "<TCP bind_addr=\"127.0.0.1\" bind_port=\"7810\" port_range=\"0\" use_acks=\"true\" rtt.enabled=\"true\"/>"
+            + "<TCPPING initial_hosts=\"127.0.0.1[7810]\" port_range=\"0\"/><pbcast.NAKACK2/><pbcast.GMS join_timeout=\"100\"/></config>").getBytes(StandardCharsets.UTF_8))).name("first");
+        ch.connect("probe");
+        ch.setName("second");
+        System.out.println("name.connected=" + ch.getName());
+        TCP tcp = ch.getProtocolStack().findProtocol(TCP.class);
+        System.out.println("tcp.tcp_nodelay=" + tcp.tcpNodelay());
+        System.out.println("tcp.peer_addr_read_timeout=" + tcp.getPeerAddrReadTimeout());
+
+        // a peer that never says who it is
+        try (Socket silent = new Socket("127.0.0.1", 7810)) {
+            silent.setSoTimeout(5000);
+            long start = System.currentTimeMillis();
+            int read = silent.getInputStream().read();
+            long took = System.currentTimeMillis() - start;
+            System.out.println("tcp.silent_peer=" + (read == -1 && took >= 500 && took < 4000 ? "closed" : read + " after " + took));
+        }
+
+        // the server's address is the bigger one, so a second connection from the same peer is refused
+        try (Socket first = dial(7810, 1)) {
+            DataInputStream in = new DataInputStream(first.getInputStream());
+            System.out.println("tcp.first_connection=" + hex(frame(in)));
+            try (Socket again = dial(7810, 1)) {
+                System.out.println("tcp.second_connection=" + hex(again.getInputStream().readAllBytes()));
+            }
+
+            Message req = new BytesMessage(null, new byte[3]).setSrc(new IpAddress("127.0.0.1", 1))
+                .putHeader(ClassConfigurator.getProtocolId(TP.class), new TpHeader("probe", TpHeader.REQ, 7));
+            req.setDest(ch.getAddress());
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            DataOutputStream out = new DataOutputStream(bytes);
+            Util.writeMessage(req, out, false);
+            DataOutputStream to = new DataOutputStream(first.getOutputStream());
+            to.writeInt(bytes.size());
+            to.write(bytes.toByteArray());
+            to.flush();
+            System.out.println("rtt.request=" + hex(bytes.toByteArray()));
+            System.out.println("rtt.response=" + hex(frame(in)));
+        }
+        ch.close();
     }
 
     public static void main(String[] args) throws Exception {
@@ -216,6 +297,9 @@ public class BehaviourProbe {
         for (String v : new String[]{"127.0.0.1", "127.0.0.1[7900]", "127.0.0.1,127.0.0.2[7900]",
             "127.0.0.1[7900] 127.0.0.2", "127.0.0.1[7900],\n127.0.0.2[7901]"})
             hosts(v);
+        for (String v : new String[]{"::1[7900],127.0.0.1[7900]", "0:0:0:0:0:0:0:1"})
+            hosts("ipv4hosts", v);
+        transport();
         System.exit(0);
     }
 }

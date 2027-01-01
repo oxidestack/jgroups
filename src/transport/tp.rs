@@ -13,8 +13,9 @@
 //! `SHARED_LOOPBACK.routing_table`).
 
 use crate::wire::address::Address;
-use crate::wire::header::TpHeader;
-use crate::wire::message::{self, Message};
+use crate::wire::header::{HeaderValue, TP_RTT_REQ, TP_RTT_RSP, TpHeader};
+use crate::wire::ids::PROT_ID_TP;
+use crate::wire::message::{self, FLAG_OOB, Message};
 use crate::wire::stream::WireReader;
 use crate::wire::version;
 
@@ -58,15 +59,16 @@ pub fn decide_send(
 }
 
 /// `TP.down(Message)`'s header/source attachment (`:1026-1029`), before [`decide_send`] runs.
-/// `putHeader` (`Headers.java:114-141`): replaces any existing header under the same protocol id
-/// rather than appending a duplicate — `Message::put_header` already has that behaviour.
-/// `TP.down` does `putHeader(this.id, hdr)` (`TP.java:1027`), and `TP.init` sets `this.id` to the id
+/// A header already there is kept, as by `putHeaderIfAbsent`.
+/// `TP.down` does `putHeaderIfAbsent(this.id, hdr)`, and `TP.init` sets `this.id` to the id
 /// of `TP` itself (`TP.java:695`: `ClassConfigurator.getProtocolId(TP.class)` = 57), not the concrete
 /// transport's (`TCP` = 17): every JGroups transport carries its `TpHeader` under 57. Without the cluster name set on the
 /// transport no `TpHeader` is attached at all, and a Java peer drops the message (`JGRP000027 ... hdr
 /// is null`).
 pub fn set_source_and_header(msg: &mut Message, local_addr: Address, cluster_name: &str) {
-    msg.put_header(crate::wire::ids::PROT_ID_TP, crate::wire::header::HeaderValue::Tp(TpHeader::new(cluster_name)));
+    if msg.get_header(PROT_ID_TP).is_none() {
+        msg.put_header(PROT_ID_TP, HeaderValue::Tp(TpHeader::new(cluster_name)));
+    }
     msg.src = Some(local_addr);
 }
 
@@ -110,6 +112,32 @@ pub fn decode_received_all(sender: Address, bytes: &[u8], local_physical_addr: O
         return Vec::new();
     }
     oob.into_iter().chain(reg).flat_map(|b| b.iter().cloned().collect::<Vec<_>>()).map(|m| (sender.clone(), m)).collect()
+}
+
+/// `TP.passMessageUp` with `rtt.enabled`: takes the messages of a round-trip-time measurement in `cluster` out of
+/// `messages`, and returns the answer to each request with where to send it (`RTT.handleRequest`). The answer has no
+/// source yet: the transport knows no logical address.
+pub(crate) fn take_round_trips(
+    messages: &mut Vec<(Address, Message)>,
+    cluster: Option<&str>,
+    oob: bool,
+) -> Vec<(Address, Message)> {
+    let mut answers = Vec::new();
+    messages.retain(|(from, msg)| {
+        let Some(HeaderValue::Tp(header)) = msg.get_header(PROT_ID_TP) else { return true };
+        if header.flag <= 0 || header.cluster_name.as_deref() != cluster.map(str::as_bytes) {
+            return true;
+        }
+        if header.flag == TP_RTT_REQ {
+            let mut answer = Message::empty(msg.src.clone());
+            answer.flags = if oob { FLAG_OOB } else { 0 };
+            let header = TpHeader { flag: TP_RTT_RSP, ..header.clone() };
+            answer.put_header(PROT_ID_TP, HeaderValue::Tp(header));
+            answers.push((from.clone(), answer));
+        }
+        false
+    });
+    answers
 }
 
 #[cfg(test)]
