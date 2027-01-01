@@ -1,26 +1,31 @@
 //! What a node does, against what `jgroups-5.3.16.Final` does: the flags of the control messages three nodes send
-//! each other, times given with a unit, and TCPPING's host list. The expectations are
+//! each other, which of them carry `DONT_BLOCK`, times given with a unit, and TCPPING's host list. The expectations are
 //! `tests/vectors/behaviour.vectors`, recorded from the jar by `upstream-tools/behaviour-probe`.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use jgroups::protocols::discovery::tcpping::parse_comma_delimited_hosts;
+use jgroups::protocols::discovery::{Discovery, PingData, Responses};
 use jgroups::protocols::fd_all3::FdAll3Config;
-use jgroups::protocols::gms::GmsConfig;
-use jgroups::protocols::merge3::Merge3Config;
+use jgroups::protocols::fd_all3::SuspectTarget;
+use jgroups::protocols::gms::{Gms, GmsConfig, ViewListener};
+use jgroups::protocols::merge3::{Merge3, Merge3Config};
 use jgroups::protocols::nakack2::Nakack2Config;
 use jgroups::protocols::stable::StableConfig;
-use jgroups::protocols::unicast3::Unicast3Config;
-use jgroups::protocols::verify_suspect2::VerifySuspect2Config;
+use jgroups::protocols::unicast3::{Unicast3, Unicast3Config};
+use jgroups::protocols::verify_suspect2::{VerifySuspect2, VerifySuspect2Config};
 use jgroups::channel::JChannel;
 use jgroups::conf::ProtocolConfig;
 use jgroups::stack::{BoxFuture, Protocol, ProtocolClass, ProtocolStack, StackProtocol};
+use jgroups::transport::Transport;
+use jgroups::util::seqno_list::SeqnoList;
 use jgroups::wire::address::Address;
-use jgroups::wire::header::HeaderValue;
-use jgroups::wire::message::Message;
+use jgroups::wire::header::{HeaderValue, MergeHeader, UnicastHeader3, VerifyHeader, VERIFY_ARE_YOU_DEAD};
+use jgroups::wire::ids::{PROT_ID_MERGE3, PROT_ID_UNICAST3, PROT_ID_VERIFY_SUSPECT2};
+use jgroups::wire::message::{Message, ObjectPayload, TRANSIENT_FLAG_DONT_BLOCK};
 
 fn vectors(prefix: &str) -> Vec<(String, String)> {
     let path = format!("{}/tests/vectors/behaviour.vectors", env!("CARGO_MANIFEST_DIR"));
@@ -189,6 +194,123 @@ async fn control_messages_carry_the_flags_jgroups_gives_them() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A transport that keeps what it is given to send: a transient flag never reaches a receiver.
+#[derive(Default)]
+struct Recording {
+    sent: Mutex<BTreeMap<String, BTreeSet<bool>>>,
+    physical: Mutex<HashMap<Address, Address>>,
+    local: Option<Address>,
+}
+
+impl Transport for Recording {
+    fn local_address(&self) -> &Address {
+        self.local.as_ref().unwrap()
+    }
+    fn remember_physical<'a>(&'a self, logical: Address, physical: Address) -> BoxFuture<'a, ()> {
+        self.physical.lock().unwrap().insert(logical, physical);
+        Box::pin(std::future::ready(()))
+    }
+    fn physical_for<'a>(&'a self, logical: &'a Address) -> BoxFuture<'a, Option<Address>> {
+        Box::pin(std::future::ready(self.physical.lock().unwrap().get(logical).cloned()))
+    }
+    fn send_wire<'a>(&'a self, _dest: Option<&'a Address>, msg: &'a Message) -> BoxFuture<'a, std::io::Result<()>> {
+        for (_, header) in &msg.headers {
+            let Some(name) = name(header) else { continue };
+            let flag = msg.is_transient_flag_set(TRANSIENT_FLAG_DONT_BLOCK);
+            self.sent.lock().unwrap().entry(name).or_default().insert(flag);
+        }
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn decode_received(&self, _sender: Address, _bytes: &[u8]) -> Option<(Address, Message)> {
+        None
+    }
+    fn stop<'a>(&'a self) -> BoxFuture<'a, ()> {
+        Box::pin(std::future::ready(()))
+    }
+}
+
+/// A discovery that finds one member.
+struct Found(PingData);
+
+impl Discovery for Found {
+    fn find_members<'a>(&'a self, _cluster: &'a str, break_on_coord_rsp: bool, _timeout: Duration) -> BoxFuture<'a, Responses> {
+        let mut responses = Responses::new(0, break_on_coord_rsp);
+        responses.add_response(self.0.clone(), false);
+        Box::pin(std::future::ready(responses))
+    }
+}
+
+/// A discovery that finds nobody.
+struct Alone;
+
+impl Discovery for Alone {
+    fn find_members<'a>(&'a self, _cluster: &'a str, break_on_coord_rsp: bool, _timeout: Duration) -> BoxFuture<'a, Responses> {
+        Box::pin(std::future::ready(Responses::new(0, break_on_coord_rsp)))
+    }
+}
+
+/// `UNICAST3`, `VERIFY_SUSPECT2` and `MERGE3` mark what they send with `DONT_BLOCK` as the jar does, so that `RED` or a
+/// transport with a full queue does not drop it.
+#[tokio::test]
+async fn control_messages_are_marked_dont_block_as_jgroups_marks_them() {
+    let (us, peer) = (Address::uuid(1, 1), Address::uuid(2, 2));
+    let from = Address::ip4(127, 0, 0, 1, 7801);
+    let transport = Arc::new(Recording { local: Some(Address::ip4(127, 0, 0, 1, 7800)), ..Recording::default() });
+    let dynamic: Arc<dyn Transport> = transport.clone();
+    let received = |protocol: i16, header: HeaderValue| {
+        let mut msg = Message::empty(Some(us.clone()));
+        msg.src = Some(peer.clone());
+        msg.put_header(protocol, header);
+        msg
+    };
+
+    let unicast = Arc::new(Unicast3::new(us.clone(), dynamic.clone(), Unicast3Config::default()));
+    let data = |seqno, conn_id, first| HeaderValue::Unicast(UnicastHeader3::create_data_header(seqno, conn_id, first));
+    // unknown connection: asks for its first message; then the first one, which is acknowledged
+    unicast.up_message(from.clone(), received(PROT_ID_UNICAST3, data(5, 1, false))).await;
+    unicast.up_message(from.clone(), received(PROT_ID_UNICAST3, data(1, 2, true))).await;
+    // one message of ours, which the peer asks for again: as its first, and by seqno
+    unicast.down_message(Message::bytes(Some(peer.clone()), b"1".to_vec())).await.unwrap();
+    let ask_first = HeaderValue::Unicast(UnicastHeader3::create_send_first_seqno_header(0));
+    unicast.up_message(from.clone(), received(PROT_ID_UNICAST3, ask_first)).await;
+    let mut missing = SeqnoList::new(1, 1);
+    missing.add(1);
+    let mut request = received(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_xmit_req_header()));
+    request.payload = Message::object(None, ObjectPayload::SeqnoList(missing)).payload;
+    unicast.up_message(from.clone(), request).await;
+
+    let verify = VerifySuspect2::new(us.clone(), dynamic.clone(), VerifySuspect2Config::default());
+    let ask = HeaderValue::Verify(VerifyHeader { kind: VERIFY_ARE_YOU_DEAD, from: Some(peer.clone()) });
+    verify.up_message(from.clone(), received(PROT_ID_VERIFY_SUSPECT2, ask)).await;
+    verify.suspect(vec![peer.clone()]).await;
+
+    let mut found = PingData::new(Some(peer.clone()), true);
+    found.physical_addr = Some(from.clone());
+    let merge = Merge3::new(us.clone(), dynamic.clone(), Arc::new(Found(found)), Merge3Config::default());
+    let gms = Arc::new(Gms::new(
+        us.clone(), dynamic.clone(), Arc::new(Alone), GmsConfig::default(), Arc::new(AtomicBool::new(false)), Vec::new(),
+        Arc::new(Unicast3::new(us.clone(), dynamic.clone(), Unicast3Config::default())),
+    ));
+    let view = gms.join("dont-block").await.unwrap();
+    merge.set_gms(gms);
+    merge.on_view_change(&view.members).await;
+    merge.send_info().await;
+    merge.up_message(from.clone(), received(PROT_ID_MERGE3, HeaderValue::Merge(MergeHeader::create_view_request()))).await;
+    merge.stop().await;
+
+    let mut java: BTreeMap<String, BTreeSet<bool>> = BTreeMap::new();
+    for (k, v) in vectors("dont_block.") {
+        java.entry(k).or_default().insert(v.parse().unwrap());
+    }
+    // the jar's `DATA` is marked when it is sent again on request, not when first sent; only requests are answered here
+    java.insert("UNICAST3.0".to_string(), BTreeSet::from([true]));
+    let sent = transport.sent.lock().unwrap();
+    let keys = ["MERGE3.INFO", "MERGE3.VIEW_RSP", "UNICAST3.0", "UNICAST3.1", "UNICAST3.2", "VERIFY_SUSPECT2.1", "VERIFY_SUSPECT2.2"];
+    for key in keys {
+        assert_eq!(sent.get(key), java.get(key), "{key}");
+    }
 }
 
 /// JGroups 5.3 reads every time attribute with a unit suffix: each value of the jar's table lands in the field its

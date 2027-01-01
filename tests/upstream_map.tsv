@@ -1,6 +1,7 @@
 # Every test of the crate: `ported` or `adapted` with the upstream method(s) it ports, or `own`.
 # tools/tally/tally.py checks it against cargo test and upstream/tests; docs/upstream-tests.md says how to edit it.
 # test	kind	upstream methods	note
+behaviour_5_3_test::control_messages_are_marked_dont_block_as_jgroups_marks_them	own	-	-
 channel_test::basic_operations	adapted	ChannelTest#testBasicOperations	a disconnected channel cannot connect again, so the re-connect half of the first channel is left out
 channel_test::is_connected_on_first_view_change	ported	ChannelTest#testIsConnectedOnFirstViewChange	-
 channel_test::no_view_is_received_after_close	ported	ChannelTest#testNoViewIsReceivedAfterClose	-

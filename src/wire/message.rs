@@ -104,6 +104,8 @@ pub const FLAG_SERIALIZED: i16 = 1 << 11;
 pub const TRANSIENT_FLAG_OOB_DELIVERED: u8 = 1;
 /// `Message.TransientFlag.DONT_LOOPBACK`: a multicast the sender does not deliver to itself.
 pub const TRANSIENT_FLAG_DONT_LOOPBACK: u8 = 1 << 1;
+/// `Message.TransientFlag.DONT_BLOCK`: dropped rather than waited for; `RED` lets it pass.
+pub const TRANSIENT_FLAG_DONT_BLOCK: u8 = 1 << 2;
 
 const DEST_SET: u8 = 1;
 const SRC_SET: u8 = 1 << 1;

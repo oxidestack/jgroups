@@ -335,7 +335,8 @@ impl Unicast3 {
             missing.to_vec().into_iter().filter_map(|sq| entry.sent.get(sq).cloned()).collect()
         };
         let Some(physical) = self.tcp.physical_for(&requester).await else { return };
-        for copy in copies {
+        for mut copy in copies {
+            copy.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
             let _ = self.tcp.send_wire(Some(&physical), &copy).await;
         }
     }
@@ -356,6 +357,7 @@ impl Unicast3 {
             msg.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(nh));
         }
         let Some(physical) = self.tcp.physical_for(&requester).await else { return };
+        msg.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
         let _ = self.tcp.send_wire(Some(&physical), &msg).await;
     }
 
@@ -365,6 +367,7 @@ impl Unicast3 {
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
         msg.set_flag(message::FLAG_NO_FC);
+        msg.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
         msg.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_send_first_seqno_header(0)));
         let _ = self.tcp.send_wire(Some(&physical), &msg).await;
     }
@@ -374,6 +377,7 @@ impl Unicast3 {
         let mut msg = Message::empty(Some(dest.clone()));
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_NO_FC);
+        msg.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
         msg.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_ack_header(seqno, conn_id, 0)));
         let _ = self.tcp.send_wire(Some(&physical), &msg).await;
     }

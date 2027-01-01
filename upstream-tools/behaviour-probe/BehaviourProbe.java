@@ -27,6 +27,10 @@ import java.util.stream.Stream;
 public class BehaviourProbe {
     static final Set<String> SEEN = new ConcurrentSkipListSet<>();
 
+    static final Set<String> DONT_BLOCK = new ConcurrentSkipListSet<>();
+    /** Off for the sends the scenario provokes at its end, whose headers the flags lines do not cover. */
+    static volatile boolean record_flags = true;
+
     static final Class<?>[] PROTOCOLS = {GMS.class, NAKACK2.class, UNICAST3.class, STABLE.class, MERGE3.class,
         VERIFY_SUSPECT2.class, FD_ALL3.class, TCPPING.class};
 
@@ -44,7 +48,8 @@ public class BehaviourProbe {
                 if (hdr == null)
                     continue;
                 String type = type(hdr);
-                SEEN.add("flags." + cl.getSimpleName() + "." + type + "." + (msg.dest() == null ? "mcast" : "ucast")
+                if (record_flags)
+                    SEEN.add("flags." + cl.getSimpleName() + "." + type + "." + (msg.dest() == null ? "mcast" : "ucast")
                     + "=" + msg.getFlags(false));
                 if (cl == NAKACK2.class && type.equals("1") && drop_mcast.compareAndSet(true, false))
                     return false;
@@ -68,6 +73,18 @@ public class BehaviourProbe {
                     throw new IllegalStateException(e);
                 }
             return "0";
+        }
+
+        /** what is sent: a transient flag never reaches the receiver */
+        @Override
+        public Object down(Message msg) {
+            for (Class<?> cl : new Class<?>[]{UNICAST3.class, VERIFY_SUSPECT2.class, MERGE3.class}) {
+                Header hdr = msg.getHeader(ClassConfigurator.getProtocolId((Class<? extends Protocol>) cl));
+                if (hdr != null)
+                    DONT_BLOCK.add("dont_block." + cl.getSimpleName() + "." + type(hdr) + "="
+                        + msg.isFlagSet(Message.TransientFlag.DONT_BLOCK));
+            }
+            return down_prot.down(msg);
         }
 
         @Override
@@ -133,6 +150,16 @@ public class BehaviourProbe {
         Stream.of(pa, pb, pc).forEach(p -> p.blocked.clear());
         Util.waitUntilAllChannelsHaveSameView(30000, 200, a, b, c);
         messages(a, b, c);
+        record_flags = false;
+        // what the run above may not send: a verification, a request for the first seqno and its answer, a close
+        VERIFY_SUSPECT2 verify = a.getProtocolStack().findProtocol(VERIFY_SUSPECT2.class);
+        verify.up(new Event(Event.SUSPECT, List.of(b.getAddress())));
+        UNICAST3 receiver = b.getProtocolStack().findProtocol(UNICAST3.class);
+        receiver.removeReceiveConnection(a.getAddress());
+        a.send(b.getAddress(), new byte[10]);
+        Thread.sleep(1000);
+        ((UNICAST3)a.getProtocolStack().findProtocol(UNICAST3.class)).sendClose(b.getAddress(), (short)999);
+        Thread.sleep(500);
         c.close();
         Util.waitUntilAllChannelsHaveSameView(10000, 100, a, b);
         Thread.sleep(1000);
@@ -163,6 +190,7 @@ public class BehaviourProbe {
     public static void main(String[] args) throws Exception {
         scenario();
         SEEN.forEach(System.out::println);
+        DONT_BLOCK.forEach(System.out::println);
 
         String[] values = {"1500", "250ms", "2s", "1.5s", "2m", "1h", "3S"};
         for (String v : values) {
