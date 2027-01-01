@@ -51,7 +51,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/ENCRYPTKeystoreTestCbc` | out | - | ENCRYPT protocols: in no cache-stack value (a custom stack file can name them) |
 | `junit-functional/protocols/EncryptTest` | out | - | ENCRYPT protocols: in no cache-stack value (a custom stack file can name them) |
 | `junit-functional/protocols/FD_SOCK2_Test` | in | not yet | FD_SOCK2 |
-| `junit-functional/protocols/FILE_PING_Test` | in | not yet | FILE_PING, the base of JDBC_PING2 |
+| `junit-functional/protocols/FILE_PING_Test` | in | adapted | FILE_PING, the base of JDBC_PING2 |
 | `junit-functional/protocols/FlowControlUnitTest` | in | partial 1/8 | flow control: UFC, MFC |
 | `junit-functional/protocols/GMS_MergeTest` | in | partial 3/6 | merge: MERGE3 and GMS |
 | `junit-functional/protocols/INJECT_VIEWTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
@@ -103,7 +103,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/ByteArrayDataInputOutputStreamTest` | in | not yet | wire: marshalled types and headers |
 | `junit-functional/tests/ByteArrayTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/ByteBufferOutputStreamTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
-| `junit-functional/tests/ClassConfiguratorTest` | in | not yet | application protocols and headers, programmatic stacks |
+| `junit-functional/tests/ClassConfiguratorTest` | in | adapted | application protocols and headers, programmatic stacks |
 | `junit-functional/tests/ClusterSplitLockTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/CompositeMessageTest` | out | - | message types no ported protocol creates (BatchMessage, CompositeMessage, NioMessage, ObjectWrapperSerializable) |
 | `junit-functional/tests/ConcurrentConnectTest` | in | adapted | TCP transport and its connections (BaseServer, TcpServer) |
@@ -113,7 +113,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/ConnectStressTest` | in | not yet | GMS: join, leave, view change |
 | `junit-functional/tests/CreditMapTest` | in | partial 8/10 | flow control: UFC, MFC |
 | `junit-functional/tests/CreditTest` | in | not yet | flow control: UFC, MFC |
-| `junit-functional/tests/CustomProtocolTest` | in | not yet | application protocols and headers, programmatic stacks |
+| `junit-functional/tests/CustomProtocolTest` | in | adapted | application protocols and headers, programmatic stacks |
 | `junit-functional/tests/DelayerTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/DeltaViewTest` | in | adapted | GMS: join, leave, view change |
 | `junit-functional/tests/DigestTest` | in | ported | type of the membership protocols (view, view id, membership, digest) |
@@ -157,7 +157,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/MessageDispatcherRSVPTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/tests/MessageFactoryTest` | out | - | application message factory: the ports register headers and protocols, not message types |
 | `junit-functional/tests/MessageSizeTest` | in | not yet | wire: marshalled types and headers |
-| `junit-functional/tests/MessageTest` | in | partial 11/33 | wire: marshalled types and headers |
+| `junit-functional/tests/MessageTest` | in | partial 29/33 | wire: marshalled types and headers |
 | `junit-functional/tests/MessageTestBase` | out | - | shared base or helper of other classes, no test method of its own |
 | `junit-functional/tests/MethodCallTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/MsgStatsTest` | out | - | JMX and statistics only read through it |
@@ -173,7 +173,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/OrderingTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
 | `junit-functional/tests/OwnerTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/PartialOutputStreamTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
-| `junit-functional/tests/ProgrammaticApiTest` | in | not yet | application protocols and headers, programmatic stacks |
+| `junit-functional/tests/ProgrammaticApiTest` | in | adapted | application protocols and headers, programmatic stacks |
 | `junit-functional/tests/PromiseTest` | in | not yet | type the transport reaches (timer, physical address cache) |
 | `junit-functional/tests/PropertyConvertersTest` | in | not yet | XML configuration and property conversion |
 | `junit-functional/tests/ProtocolConfigurationTest` | in | not yet | XML configuration and property conversion |
@@ -187,7 +187,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/RequestTableTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/ResponseCollectorTaskTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/ResponseCollectorTest` | in | not yet | type of the membership protocols (view, view id, membership, digest) |
-| `junit-functional/tests/ResponsesTest` | in | not yet | discovery responses and their cache |
+| `junit-functional/tests/ResponsesTest` | in | partial 9/13 | discovery responses and their cache |
 | `junit-functional/tests/RingBufferSeqnoTest` | out | - | RingBuffer and the ring bundlers: no cache stack configures them |
 | `junit-functional/tests/RingBufferTest` | out | - | RingBuffer and the ring bundlers: no cache stack configures them |
 | `junit-functional/tests/RingBundlerTest` | out | - | RingBuffer and the ring bundlers: no cache stack configures them |
@@ -204,8 +204,8 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/SiteStatusTest` | out | - | RELAY: cross-site replication, in no cache-stack value |
 | `junit-functional/tests/SiteUUIDTest` | out | - | RELAY: cross-site replication, in no cache-stack value |
 | `junit-functional/tests/SizeBoundedQueueTest` | out | - | JVM threads and thread pools |
-| `junit-functional/tests/SizeTest` | in | not yet | wire: marshalled types and headers |
-| `junit-functional/tests/StreamableTest` | in | not yet | wire: marshalled types and headers |
+| `junit-functional/tests/SizeTest` | in | partial 32/37 | wire: marshalled types and headers |
+| `junit-functional/tests/StreamableTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/SuppressCacheTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/TableTest` | in | partial 84/86 | window and seqno types of NAKACK2 and UNICAST3 |
 | `junit-functional/tests/TcpServerTest` | in | adapted | TCP transport and its connections (BaseServer, TcpServer) |
