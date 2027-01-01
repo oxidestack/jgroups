@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](README.md) · [Русский](README.ru.md) · **中文** · [Español](README.es.md)
 <!-- languages:end -->
-<!-- translation of README.md: 6e486bef40db -->
+<!-- translation of README.md: 0686274de525 -->
 
 [JGroups](https://github.com/belaban/JGroups) 5.2.28.Final 的非官方 Rust 移植。JGroups 是用于可靠集群通信的 Java
 工具包：通道、组成员管理（GMS）、故障检测、消息可靠性以及 TCP 传输。本项目与 JGroups 项目没有关联，也未获得其认可；JGroups
@@ -12,7 +12,7 @@
 它在线路协议层面与 JGroups 互通：同一版本的 Rust 节点和 Java 节点可以加入同一个集群。
 [mock-server](https://github.com/oxidestack/mock-server) 用它实现集群功能。
 
-状态：尚未发布。该 crate 还没有在 crates.io 上发布；首个版本将是 `0.1.0`。
+状态：早期阶段，尚未到 1.0：新的次版本可能更改 API。已发布到 [crates.io](https://crates.io/crates/jgroups)。
 
 ## 涵盖范围
 
@@ -28,7 +28,7 @@ JGroups 并未全部移植：范围是本 crate 所针对的协议栈中的协�
 
 ## 安装
 
-尚未发布。`0.1.0` 发布到 crates.io 之后，依赖将是：
+依赖：
 
 ```toml
 [dependencies]
@@ -36,7 +36,7 @@ jgroups = "0.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-在此之前，请直接依赖仓库：`jgroups = { git = "https://github.com/oxidestack/jgroups" }`。该 crate 需要 Rust 1.88
+该 crate 需要 Rust 1.88
 或更高版本，运行在 [Tokio](https://tokio.rs) 之上。
 
 ## 示例
@@ -75,7 +75,7 @@ async fn main() -> Result<(), jgroups::channel::ChannelError> {
 
 - 指南（英文、俄文、中文和西班牙文）：<https://oxidestack.github.io/jgroups/>，包括版本之间的
   [升级](docs/i18n/zh/guide/upgrading.md)。
-- API 文档：crate 发布后位于 docs.rs；在此之前请使用 `cargo doc --open`。
+- API 文档：<https://docs.rs/jgroups>。
 - 每个版本的变更：[CHANGELOG.md](CHANGELOG.md)。
 
 ## 构建与测试

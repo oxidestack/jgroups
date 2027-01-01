@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](README.md) · **Русский** · [中文](README.zh-CN.md) · [Español](README.es.md)
 <!-- languages:end -->
-<!-- translation of README.md: 6e486bef40db -->
+<!-- translation of README.md: 0686274de525 -->
 
 Неофициальный порт на Rust библиотеки [JGroups](https://github.com/belaban/JGroups) 5.2.28.Final — Java-инструментария
 для надёжного группового взаимодействия в кластере: каналы, членство в группе (GMS), обнаружение сбоев, надёжная
@@ -13,7 +13,8 @@
 Порт совместим с JGroups на уровне протокола: узел на Rust и узел на Java одной версии входят в один кластер.
 [mock-server](https://github.com/oxidestack/mock-server) использует его для кластеризации.
 
-Статус: до первого выпуска. Крейт ещё не опубликован на crates.io; первым выпуском станет `0.1.0`.
+Статус: ранний, до 1.0: новая минорная версия может менять API. Опубликован на
+[crates.io](https://crates.io/crates/jgroups).
 
 ## Что входит
 
@@ -30,7 +31,7 @@
 
 ## Установка
 
-Ещё не опубликован. Когда `0.1.0` появится на crates.io, зависимость будет такой:
+Зависимость:
 
 ```toml
 [dependencies]
@@ -38,7 +39,7 @@ jgroups = "0.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-До тех пор зависьте от репозитория: `jgroups = { git = "https://github.com/oxidestack/jgroups" }`. Крейту нужен
+Крейту нужен
 Rust 1.88 или новее, он работает на [Tokio](https://tokio.rs).
 
 ## Пример
@@ -77,7 +78,7 @@ async fn main() -> Result<(), jgroups::channel::ChannelError> {
 
 - Руководства на английском, русском, китайском и испанском: <https://oxidestack.github.io/jgroups/>, включая
   [обновление](docs/i18n/ru/guide/upgrading.md) между выпусками.
-- Документация API: на docs.rs, когда крейт будет опубликован; до тех пор — `cargo doc --open`.
+- Документация API: <https://docs.rs/jgroups>.
 - Что изменилось в каждом выпуске: [CHANGELOG.md](CHANGELOG.md).
 
 ## Сборка и тесты

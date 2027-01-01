@@ -12,7 +12,8 @@ License 2.0 and is pinned under `upstream/` for reference.
 It is built to interoperate with JGroups on the wire: a Rust node and a Java node of the same version join one
 cluster. [mock-server](https://github.com/oxidestack/mock-server) uses it for clustering.
 
-Status: pre-release. The crate is not published on crates.io yet; its first release will be `0.1.0`.
+Status: early, before 1.0: a new minor version may change the API. Published on
+[crates.io](https://crates.io/crates/jgroups).
 
 ## What it covers
 
@@ -29,7 +30,7 @@ A configuration that names a protocol outside this list is refused with a messag
 
 ## Install
 
-Not published yet. Once `0.1.0` is on crates.io, the dependency will be:
+The dependency:
 
 ```toml
 [dependencies]
@@ -37,7 +38,7 @@ jgroups = "0.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-Until then, depend on the repository: `jgroups = { git = "https://github.com/oxidestack/jgroups" }`. The crate needs
+The crate needs
 Rust 1.88 or later and runs on [Tokio](https://tokio.rs).
 
 ## Example
@@ -76,7 +77,7 @@ Over the network the stack names `TCP` and a discovery protocol instead, as any 
 
 - The guides, in English, Russian, Chinese and Spanish: <https://oxidestack.github.io/jgroups/>, with
   [upgrading](docs/guide/upgrading.md) between releases.
-- The API documentation: on docs.rs once the crate is published; until then, `cargo doc --open`.
+- The API documentation: <https://docs.rs/jgroups>.
 - What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 
 ## Build and test
