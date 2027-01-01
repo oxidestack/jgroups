@@ -56,13 +56,13 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/GMS_MergeTest` | in | partial 3/6 | merge: MERGE3 and GMS |
 | `junit-functional/protocols/INJECT_VIEWTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/protocols/MFC_Test` | in | partial 1/3 | flow control: UFC, MFC |
-| `junit-functional/protocols/NAKACK2_NoRetransmissionTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
+| `junit-functional/protocols/NAKACK2_NoRetransmissionTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
 | `junit-functional/protocols/NAKACK2_RetransmissionTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
-| `junit-functional/protocols/NAKACK_Delivery_Test` | in | not yet | NAKACK2 delivery, retransmission and digests |
-| `junit-functional/protocols/NAKACK_REBROADCAST_Test` | in | not yet | NAKACK2 delivery, retransmission and digests |
-| `junit-functional/protocols/NAKACK_RetransmitTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
-| `junit-functional/protocols/NAKACK_SET_DIGEST_Test` | in | not yet | NAKACK2 delivery, retransmission and digests |
-| `junit-functional/protocols/NAKACK_StressTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
+| `junit-functional/protocols/NAKACK_Delivery_Test` | in | adapted | NAKACK2 delivery, retransmission and digests |
+| `junit-functional/protocols/NAKACK_REBROADCAST_Test` | out | - | `Event.REBROADCAST` is sent by `FLUSH` alone, in no cache-stack value |
+| `junit-functional/protocols/NAKACK_RetransmitTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
+| `junit-functional/protocols/NAKACK_SET_DIGEST_Test` | in | adapted | NAKACK2 delivery, retransmission and digests |
+| `junit-functional/protocols/NAKACK_StressTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
 | `junit-functional/protocols/RATE_LIMITER_Test` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/protocols/RED_Test` | in | adapted | RED |
 | `junit-functional/protocols/SSL_KEY_EXCHANGE_ReloadTest` | out | - | ENCRYPT protocols: in no cache-stack value (a custom stack file can name them) |
@@ -161,8 +161,8 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/MessageTestBase` | out | - | shared base or helper of other classes, no test method of its own |
 | `junit-functional/tests/MethodCallTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/MsgStatsTest` | out | - | JMX and statistics only read through it |
-| `junit-functional/tests/NakackTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
-| `junit-functional/tests/NakackUnitTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
+| `junit-functional/tests/NakackTest` | in | ported | NAKACK2 delivery, retransmission and digests |
+| `junit-functional/tests/NakackUnitTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
 | `junit-functional/tests/NioMessageTest` | out | - | message types no ported protocol creates (BatchMessage, CompositeMessage, NioMessage, ObjectWrapperSerializable) |
 | `junit-functional/tests/NioServerTest` | out | - | TCP_NIO2: the cache-stack values run TCP or UDP |
 | `junit-functional/tests/NioServerTest2` | out | - | TCP_NIO2: the cache-stack values run TCP or UDP |
@@ -170,7 +170,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/NonBlockingCreditTest` | out | - | NonBlockingCredit: only UFC_NB and MFC_NB use it, in no cache-stack value |
 | `junit-functional/tests/ObjectMessageTest` | in | not yet | wire: marshalled types and headers |
 | `junit-functional/tests/ObjectWrapperTest` | out | - | message types no ported protocol creates (BatchMessage, CompositeMessage, NioMessage, ObjectWrapperSerializable) |
-| `junit-functional/tests/OrderingTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
+| `junit-functional/tests/OrderingTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
 | `junit-functional/tests/OwnerTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/PartialOutputStreamTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/ProgrammaticApiTest` | in | adapted | application protocols and headers, programmatic stacks |
@@ -243,20 +243,20 @@ needs the sources: `git submodule update --init upstream`.
 | `junit/tests/ConcurrentStartupTestWithState` | out | - | FLUSH and state transfer: in no cache-stack value |
 | `junit/tests/ConnectTest` | in | not yet | channel life cycle (JChannel), every stack |
 | `junit/tests/Deadlock2Test` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
-| `junit/tests/DiscardTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
+| `junit/tests/DiscardTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
 | `junit/tests/DiscoveryTest2` | in | adapted | discovery responses and their cache |
-| `junit/tests/DuplicateTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
+| `junit/tests/DuplicateTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
 | `junit/tests/FifoOrderTest` | in | not yet | channel life cycle (JChannel), every stack |
 | `junit/tests/FlushTest` | out | - | FLUSH and state transfer: in no cache-stack value |
 | `junit/tests/GossipRouterTest` | out | - | GossipRouter, TUNNEL, TCPGOSSIP: in no cache-stack value |
 | `junit/tests/JoinTest` | in | partial 6/7 | channel life cycle (JChannel), every stack |
 | `junit/tests/LargeStateTransferTest` | out | - | FLUSH and state transfer: in no cache-stack value |
-| `junit/tests/LastMessageDroppedTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
+| `junit/tests/LastMessageDroppedTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
 | `junit/tests/LoopbackTest` | in | not yet | channel life cycle (JChannel), every stack |
 | `junit/tests/MergeTest` | in | adapted | merge: MERGE3 and GMS |
 | `junit/tests/MessageBundlingTest` | out | - | logical name and message bundling measurement |
 | `junit/tests/MessageDispatcherUnitTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
-| `junit/tests/NAKACK_Test` | in | not yet | NAKACK2 delivery, retransmission and digests |
+| `junit/tests/NAKACK_Test` | in | adapted | NAKACK2 delivery, retransmission and digests |
 | `junit/tests/OOBTest` | in | adapted | NAKACK2 delivery, retransmission and digests |
 | `junit/tests/OverlappingMergeTest` | in | partial 5/6 | merge: MERGE3 and GMS |
 | `junit/tests/OverlappingUnicastMergeTest` | in | adapted | UNICAST3 delivery, connections and retransmission |
@@ -490,3 +490,4 @@ needs the sources: `git submodule update --init upstream`.
 | `ProtocolConfigurationTest#testResolutionOfDependencies` | `@Property(dependsUpon)`: the order Java setters are called in by reflection |
 | `ProtocolConfigurationTest#testConfigurableObject` | `@Component` on an object a Java class name makes by reflection |
 | `InetAddressChecksTest#testWhichIPStacksAvailable` | asserts nothing; it prints `Util.isStackAvailable` |
+| `NAKACK2_NoRetransmissionTest#testThreadPoolDiscardingMessages` | fills the Java transport's thread pool until it rejects; the port has no pool that rejects a message |

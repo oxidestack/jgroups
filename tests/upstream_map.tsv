@@ -1106,3 +1106,33 @@ protocol_configuration_test::assignment_inet_addresses	adapted	ProtocolConfigura
 inet_address_checks_test::ip_version_checking_no_consistent_version	adapted	InetAddressChecksTest#testIPVersionCheckingNoConsistentVersion	the addresses of TCP and FD_SOCK2 attributes; the test's own check refuses the mix, as upstream's does
 inet_address_checks_test::ip_version_checking_consistent_version	adapted	InetAddressChecksTest#testIPVersionCheckingConsistentVersion	the addresses of TCP and FD_SOCK2 attributes
 property_converters_test::primitive_types	adapted	PropertyConvertersTest#testPrimitiveTypes	the attributes of TCP as the channel reads them instead of the converter's values
+duplicate_test::regular_unicasts_to_self	adapted	DuplicateTest#testRegularUnicastsToSelf	SHARED_LOOPBACK instead of udp.xml; DUPL as an application protocol; a member's message to itself passes no protocol, so DUPL copies none of it
+duplicate_test::oob_unicasts_to_self	adapted	DuplicateTest#testOOBUnicastsToSelf	SHARED_LOOPBACK instead of udp.xml; DUPL as an application protocol; a member's message to itself passes no protocol, so DUPL copies none of it
+duplicate_test::regular_unicasts_to_others	adapted	DuplicateTest#testRegularUnicastsToOthers	SHARED_LOOPBACK instead of udp.xml; DUPL as an application protocol
+duplicate_test::oob_unicasts_to_others	adapted	DuplicateTest#testOOBUnicastsToOthers	SHARED_LOOPBACK instead of udp.xml; DUPL as an application protocol
+duplicate_test::regular_multicast_to_all	adapted	DuplicateTest#testRegularMulticastToAll	SHARED_LOOPBACK instead of udp.xml; DUPL as an application protocol
+duplicate_test::regular_multicast_loopback	adapted	DuplicateTest#testRegularMulticastLoopback	SHARED_LOOPBACK instead of udp.xml; DUPL as an application protocol; a member's message to itself passes no protocol, so DUPL copies none of it, and MAKE_BATCH has nothing to batch
+duplicate_test::oob_multicast_to_all	adapted	DuplicateTest#testOOBMulticastToAll	SHARED_LOOPBACK instead of udp.xml; DUPL as an application protocol
+duplicate_test::oob_multicast_loopback	adapted	DuplicateTest#testOOBMulticastLoopback	SHARED_LOOPBACK instead of udp.xml; DUPL as an application protocol; a member's message to itself passes no protocol, so DUPL copies none of it, and MAKE_BATCH has nothing to batch
+duplicate_test::regular_multicast_to_all_3_senders	adapted	DuplicateTest#testRegularMulticastToAll3Senders	SHARED_LOOPBACK instead of udp.xml; DUPL as an application protocol
+duplicate_test::oob_multicast_to_all_3_senders	adapted	DuplicateTest#testOOBMulticastToAll3Senders	SHARED_LOOPBACK instead of udp.xml; DUPL as an application protocol
+duplicate_test::mixed_multicasts_to_all_3_members	adapted	DuplicateTest#testMixedMulticastsToAll3Members	SHARED_LOOPBACK instead of udp.xml; DUPL as an application protocol
+nakack_test::out_of_band_messages	adapted	NAKACK_Test#testOutOfBandMessages	SHARED_LOOPBACK instead of udp.xml; DISCARD_PAYLOAD as an application protocol
+nakack_test::oob_batch	adapted	NAKACK_Test#testOobBatch	SHARED_LOOPBACK instead of udp.xml; MAKE_BATCH passes what it held up one by one
+nakack_test::reconnect	adapted	NAKACK_Test#testReconnect	SHARED_LOOPBACK instead of udp.xml; A comes back as a new channel: a channel is not connected a second time
+nakack_test::reception_of_all_messages	ported	NakackTest#testReceptionOfAllMessages	-
+nakack_test::messages_to_all_with_dont_loopback_unbatched	ported	NakackUnitTest#testMessagesToAllWithDontLoopback	-
+nakack_test::messages_to_other_batching	adapted	NakackUnitTest#testMessagesToOtherBatching	MAKE_BATCH passes what it held up one by one
+nakack_protocol_test::sending_of_random_messages	adapted	NAKACK_Delivery_Test#testSendingOfRandomMessages	NAKACK2 alone; its own multicasts pass no NAKACK2, so the two senders are two other members
+nakack_protocol_test::a_batch_with_a_message_without_a_header_is_delivered	adapted	NAKACK_Delivery_Test#testBatchDeliveredWithTrace,NAKACK_Delivery_Test#testBatchDeliveredWithoutTrace	the batch's messages reach NAKACK2 one by one; the trace flag only changes what upstream logs
+nakack_protocol_test::stress_regular	adapted	NAKACK_StressTest#testStress	NAKACK2 alone, tasks instead of threads
+nakack_protocol_test::stress_oob	adapted	NAKACK_StressTest#testStressOOB	NAKACK2 alone, tasks instead of threads
+nakack_protocol_test::set_digest	adapted	NAKACK_SET_DIGEST_Test#testSetDigest	the protocol's own member is the digest's A; upstream's has no address
+nakack_protocol_test::joiner_getting_correct_digest	adapted	NAKACK2_NoRetransmissionTest#testJoinerGettingCorrectDigest	SHARED_LOOPBACK; the join response is held instead of the VIEW_CHANGE event, and there is no become_server_queue whose size to wait for
+reliable_delivery_test::discard_properties	adapted	DiscardTest#testDiscardProperties	SHARED_LOOPBACK instead of udp.xml; the transport's DISCARD
+reliable_delivery_test::fast_properties	adapted	DiscardTest#testFastProperties	SHARED_LOOPBACK instead of udp.xml
+reliable_delivery_test::a_dropped_last_message_is_retransmitted	adapted	LastMessageDroppedTest#testLastMessageDropped	SHARED_LOOPBACK instead of udp.xml; the transport's DISCARD
+reliable_delivery_test::a_dropped_last_message_and_last_seqno_are_recovered	adapted	LastMessageDroppedTest#testLastMessageAndLastSeqnoDropped	SHARED_LOOPBACK instead of udp.xml; the transport's DISCARD; LastSeqnoDropper as an application protocol
+reliable_delivery_test::multicast_fifo_ordering	adapted	OrderingTest#testMulticastFIFOOrdering	SHUFFLE as an application protocol
+reliable_delivery_test::unicast_fifo_ordering	adapted	OrderingTest#testUnicastFIFOOrdering	SHUFFLE as an application protocol; a sender stays within 2,000 messages of its receiver
+reliable_delivery_test::large_retransmission	adapted	NAKACK_RetransmitTest#testLargeRetransmission	SHARED_LOOPBACK; A's retransmit task is not stopped, its last-seqno announcement is off instead; that every message arrives is asserted too
