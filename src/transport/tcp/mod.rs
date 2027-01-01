@@ -16,6 +16,7 @@ pub mod server;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::{mpsc, Mutex};
 
@@ -73,6 +74,15 @@ impl TcpConfig {
     }
 }
 
+/// `TCP`'s `sock_conn_timeout` attribute in milliseconds, for [`Tcp::set_sock_conn_timeout`]: 2 s when left out
+/// (`BasicTCP.java:39`), zero for no limit.
+pub fn sock_conn_timeout(cfg: &ProtocolConfig) -> Result<Duration, TcpConfigError> {
+    match cfg.get("sock_conn_timeout") {
+        Some(v) => v.parse().map(Duration::from_millis).map_err(|_| TcpConfigError(format!("invalid sock_conn_timeout: {v:?}"))),
+        None => Ok(server::SOCK_CONN_TIMEOUT),
+    }
+}
+
 /// A `Message` delivered up the stack, with the physical sender address the transport received it
 /// from (`TP.receive(Address sender, ...)`).
 pub type UpMessage = (Address, Message);
@@ -117,6 +127,11 @@ impl Tcp {
             },
             up_rx,
         ))
+    }
+
+    /// `BasicTCP.setSockConnTimeout`: how long a connect to a peer may take, 2 s unless set; zero for no limit.
+    pub fn set_sock_conn_timeout(&self, timeout: Duration) {
+        self.server.set_sock_conn_timeout(timeout)
     }
 
     /// `TP.getBindPort()`: the *configured* `bind_port`, not necessarily the port actually bound
@@ -298,6 +313,14 @@ mod tests {
         assert_eq!(tcp_cfg.port_range, 10);
         assert!(tcp_cfg.tcp_nodelay);
         assert!(!tcp_cfg.use_acks);
+    }
+
+    #[test]
+    fn sock_conn_timeout_is_in_milliseconds_with_the_upstream_default() {
+        let timeout = |xml| super::sock_conn_timeout(&crate::conf::parse(xml).unwrap()[0]);
+        assert_eq!(timeout(r#"<config><TCP/></config>"#), Ok(Duration::from_secs(2)));
+        assert_eq!(timeout(r#"<config><TCP sock_conn_timeout="300"/></config>"#), Ok(Duration::from_millis(300)));
+        assert!(timeout(r#"<config><TCP sock_conn_timeout="300ms"/></config>"#).is_err());
     }
 
     #[tokio::test]
