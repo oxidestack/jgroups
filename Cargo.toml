@@ -21,16 +21,30 @@ upstream = "JGroups"
 upstream-version = "5.3.16.Final"
 upstream-licence = "Apache-2.0"
 
+[package.metadata.docs.rs]
+all-features = true
+
 [lib]
 name = "jgroups"
+
+[features]
+default = []
+# TLS 1.3 with client authentication on `TCP`'s sockets (`transport::tcp::tls`).
+tls = ["dep:tokio-rustls"]
 
 [dependencies]
 quick-xml = "0.42.0"
 libc = "0.2"
 regex = "1"
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "net", "sync", "macros", "time", "io-util"] }
+# rustls on `ring`, TLS 1.3 only (no `tls12`)
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"], optional = true }
 
 [dev-dependencies]
+# the TLS tests' certificates, made when they run
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+# a TLS 1.2 client, for the test that it is refused
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 # `test-util` (paused/advanceable virtual time) so `stack::timer`'s unit tests exercise real
 # millisecond-scale upstream defaults deterministically instead of sleeping in wall-clock time.
 tokio = { version = "1.53.1", features = ["test-util"] }

@@ -22,9 +22,9 @@ sources under `upstream/` or recorded from a real JGroups (`upstream-tools/`), n
 ## Build and test
 
 ```sh
-cargo test          # unit, fixture-driven and doc tests
+cargo test --all-features   # unit, fixture-driven and doc tests, the TLS ones too
 make tally          # cargo test tallied per upstream test class (docs/upstream-tests.md)
-make lint           # cargo clippy --all-targets -- -D warnings
+make lint           # cargo clippy --all-targets --all-features -- -D warnings
 make deny           # licences, advisories, sources against deny.toml (cargo install cargo-deny --locked)
 make public-check   # no private name, local path or internal host in a tracked file
 ```

@@ -4,13 +4,13 @@ HOOKS_DIR ?= $(shell git rev-parse --git-path hooks)
 .PHONY: test lint doc msrv deny public-check commits-check release-notes release-check publish-dry-run tools-test tally hooks site site-versions
 
 test: ## unit and integration tests
-	cargo test
+	cargo test --all-features
 
 lint: ## clippy, warnings are errors
-	cargo clippy --all-targets -- -D warnings
+	cargo clippy --all-targets --all-features -- -D warnings
 
 doc: ## the API documentation, rustdoc's warnings are errors
-	RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+	RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
 
 # Cargo.toml's rust-version, checked on exactly that toolchain: the toolchain is asserted first, so a bumped image
 # cannot pass for it. The CI job runs it in that version's image; locally, with that toolchain first on PATH.
@@ -18,7 +18,7 @@ msrv: ## every target checked on Cargo.toml's rust-version
 	@want=$$(sed -n 's/^rust-version = "\(.*\)"$$/\1/p' Cargo.toml); have=$$(rustc --version); \
 	case "$$have" in "rustc $$want "* | "rustc $$want.0 "*) echo "msrv: $$have, rust-version $$want" ;; \
 	*) echo "msrv: rustc is '$$have', Cargo.toml's rust-version is '$$want'" >&2; exit 1 ;; esac
-	cargo check --locked --all-targets
+	cargo check --locked --all-targets --all-features
 
 deny: ## licences, advisories and sources against deny.toml (cargo install cargo-deny --locked)
 	cargo deny check

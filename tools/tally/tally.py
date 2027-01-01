@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The port's tally: how much of JGroups's own tests run here, and with what result.
 
-It runs `cargo test`, takes each test's result and prints, per upstream class, the methods in scope, how many are
+It runs `cargo test --all-features`, takes each test's result and prints, per upstream class, the methods in scope, how many are
 ported, adapted or not yet, and how many of the run ones passed, failed or were skipped.
 
 Two files are its input and it checks both against the pinned sources in `upstream/`:
@@ -226,7 +226,7 @@ def parse(log):
 
 def cargo_test():
     """(exit code, output) of the whole suite, echoed as it runs."""
-    process = subprocess.Popen(["cargo", "test", "--locked", "--no-fail-fast", "--color", "never"], cwd=ROOT,
+    process = subprocess.Popen(["cargo", "test", "--locked", "--all-features", "--no-fail-fast", "--color", "never"], cwd=ROOT,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     lines = []
     for line in process.stdout:
