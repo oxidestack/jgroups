@@ -18,16 +18,16 @@ use crate::wire::message::{self, Message};
 pub struct FlowControlConfig {
     /// `max_credits`, default 5,000,000 bytes.
     pub max_credits: i64,
-    /// `max_block_time`, default 500ms.
+    /// `max_block_time`, default 5000ms.
     pub max_block_time: Duration,
-    /// `min_credits`: computed as `max_credits * min_threshold` (default `min_threshold=0.40`)
+    /// `min_credits`: computed as `max_credits * min_threshold` (default `min_threshold=0.20`)
     /// unless explicitly set (`FlowControl.init()`, `FlowControl.java:166-170`).
     pub min_credits: i64,
 }
 
 impl Default for FlowControlConfig {
     fn default() -> FlowControlConfig {
-        FlowControlConfig { max_credits: 5_000_000, max_block_time: Duration::from_millis(500), min_credits: (5_000_000f64 * 0.40) as i64 }
+        FlowControlConfig { max_credits: 5_000_000, max_block_time: Duration::from_millis(5_000), min_credits: (5_000_000f64 * 0.20) as i64 }
     }
 }
 
@@ -50,11 +50,11 @@ impl FlowControlConfig {
         };
         let max_block_time = match cfg.get("max_block_time") {
             Some(v) => Duration::from_millis(v.parse().map_err(|_| FlowControlConfigError(format!("invalid max_block_time: {v:?}")))?),
-            None => Duration::from_millis(500),
+            None => Duration::from_millis(5_000),
         };
         let min_threshold: f64 = match cfg.get("min_threshold") {
             Some(v) => v.parse().map_err(|_| FlowControlConfigError(format!("invalid min_threshold: {v:?}")))?,
-            None => 0.40,
+            None => 0.20,
         };
         let min_credits = match cfg.get("min_credits") {
             Some(v) => read_bytes_i64(v).map_err(|e| FlowControlConfigError(e.to_string()))?,
