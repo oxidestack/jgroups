@@ -10,12 +10,14 @@ use tokio_rustls::rustls::server::danger::{ClientCertVerified, ClientCertVerifie
 use tokio_rustls::rustls::sign::{CertifiedKey, SingleCertAndKey};
 use tokio_rustls::rustls::{CertificateError, DigitallySignedStruct, DistinguishedName, Error, InconsistentKeys, PeerIncompatible, SignatureScheme};
 use x509_cert::Certificate;
-use x509_cert::der::{Decode, Encode};
+use x509_cert::der::{AnyRef, Decode, Encode};
 
 /// What is read of a certificate.
 #[derive(Debug)]
 struct Parsed {
     public_key: Vec<u8>,
+    /// What is inside the key's `AlgorithmIdentifier`, the form rustls names key types in.
+    key_type: Vec<u8>,
     /// Seconds since 1970, as the certificate states them; both ends are inside the validity, as in the JDK.
     not_before: u64,
     not_after: u64,
@@ -25,8 +27,10 @@ struct Parsed {
 fn parse(der: &CertificateDer<'_>) -> Result<Parsed, Error> {
     let bad = |_| Error::InvalidCertificate(CertificateError::BadEncoding);
     let certificate = Certificate::from_der(der).map_err(bad)?.tbs_certificate;
+    let algorithm = certificate.subject_public_key_info.algorithm.to_der().map_err(bad)?;
     Ok(Parsed {
         public_key: certificate.subject_public_key_info.to_der().map_err(bad)?,
+        key_type: AnyRef::from_der(&algorithm).map_err(bad)?.value().to_vec(),
         not_before: certificate.validity.not_before.to_unix_duration().as_secs(),
         not_after: certificate.validity.not_after.to_unix_duration().as_secs(),
     })
@@ -60,12 +64,21 @@ pub(super) struct Pins {
 
 impl Pins {
     /// Every certificate is read now, not at the first handshake: this is when the application can be told that one
-    /// cannot be.
+    /// cannot be, or that its key is of a type no handshake could be verified with.
     pub(super) fn new(trusted: Vec<CertificateDer<'static>>, algorithms: WebPkiSupportedAlgorithms) -> Result<Pins, Error> {
         if trusted.is_empty() {
             return Err(Error::General("no trusted certificate".into()));
         }
-        let trusted = trusted.into_iter().map(|der| parse(&der).map(|parsed| Pin { der, parsed })).collect::<Result<_, _>>()?;
+        let read = |(at, der): (usize, CertificateDer<'static>)| {
+            let parsed = parse(&der)?;
+            if !algorithms.all.iter().any(|algorithm| algorithm.public_key_alg_id().as_ref() == parsed.key_type.as_slice()) {
+                return Err(Error::General(format!(
+                    "trusted certificate {at} has a key no handshake can be verified with: it must be ECDSA P-256 or P-384, Ed25519 or RSA"
+                )));
+            }
+            Ok(Pin { der, parsed })
+        };
+        let trusted = trusted.into_iter().enumerate().map(read).collect::<Result<_, _>>()?;
         Ok(Pins { trusted, algorithms })
     }
 
@@ -192,6 +205,20 @@ impl ClientCertVerifier for Pins {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What follows the peer's own certificate is not looked at, a trusted certificate among it included.
+    #[test]
+    fn a_trusted_certificate_behind_another_is_no_help() {
+        let trusted = CertificateDer::from(vec![1]);
+        let parsed = Parsed { public_key: Vec::new(), key_type: Vec::new(), not_before: 0, not_after: u64::MAX };
+        let algorithms = super::super::provider().signature_verification_algorithms;
+        let pins = Pins { trusted: Box::new([Pin { der: trusted.clone(), parsed }]), algorithms };
+        let now = UnixTime::since_unix_epoch(std::time::Duration::from_secs(1));
+        let (stranger, behind) = (CertificateDer::from(vec![2]), [trusted.clone()]);
+        assert!(pins.verify_client_cert(&stranger, &behind, now).is_err());
+        assert!(pins.verify_server_cert(&stranger, &behind, &ServerName::try_from("any").unwrap(), &[], now).is_err());
+        assert!(pins.verify_client_cert(&trusted, &[], now).is_ok());
+    }
 
     #[test]
     fn both_ends_of_the_validity_are_inside_it() {
