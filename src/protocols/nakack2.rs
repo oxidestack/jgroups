@@ -198,7 +198,7 @@ impl Nakack2 {
         }
         let table = st.received.entry(sender.clone()).or_insert_with(|| Table::new(0));
         let oob = msg.is_flag_set(message::FLAG_OOB);
-        let added = table.accepts(seqno) && table.add(seqno, if oob { Message::dummy_oob() } else { msg.clone() });
+        let added = table.admit(seqno) && table.add(seqno, if oob { Message::dummy_oob() } else { msg.clone() });
         let drained = table.remove_many(true, 0, Some(&Message::is_deliverable_on_removal));
         if added && oob {
             st.ready.push_back((sender_physical.clone(), msg));
@@ -247,14 +247,16 @@ impl Nakack2 {
     /// that one seqno right away rather than waiting for the periodic scan to notice.
     async fn handle_highest_seqno(&self, sender: Option<Address>, seqno: i64) {
         let Some(sender) = sender else { return };
-        let my_highest = {
+        let wanted = {
             let mut st = self.state.lock().await;
             if st.is_server && !st.received.contains_key(&sender) {
                 return;
             }
-            st.received.entry(sender.clone()).or_insert_with(|| Table::new(0)).highest_received()
+            let table = st.received.entry(sender.clone()).or_insert_with(|| Table::new(0));
+            // One past the window would be dropped on arrival: it is noted, and asked for once the window is there.
+            table.highest_received() < seqno && table.admit(seqno)
         };
-        if my_highest < seqno {
+        if wanted {
             let mut list = SeqnoList::new(1, seqno);
             list.add(seqno);
             self.send_xmit_req(&sender, list).await;
@@ -273,50 +275,59 @@ impl Nakack2 {
 
     /// `NAKACK2.triggerXmit`, `NAKACK2.java:1547-1574`, minus `resend_last_seqno` (see the module
     /// doc comment).
-    async fn trigger_xmit(&self) {
-        let requests: Vec<(Address, SeqnoList)> = {
-            let mut st = self.state.lock().await;
-            let mut out = Vec::new();
-            let senders: Vec<Address> = st.received.keys().cloned().collect();
-            for sender in senders {
-                let (num_missing, missing, highest_deliverable) = {
-                    let table = st.received.get(&sender).unwrap();
-                    (table.num_missing(), table.missing(self.config.max_xmit_req_size), table.highest_deliverable())
-                };
-                if num_missing <= 0 {
-                    st.xmit_task_map.remove(&sender);
-                    continue;
-                }
-                let Some(mut missing) = missing else { continue };
-                let highest = missing.last();
-                match st.xmit_task_map.get(&sender).copied() {
-                    None => {
-                        if let Some(h) = highest {
-                            st.xmit_task_map.insert(sender.clone(), h);
-                        }
+    /// One round of the retransmit task on the receiving side: what to ask each sender for.
+    async fn xmit_requests(&self) -> Vec<(Address, SeqnoList)> {
+        let mut st = self.state.lock().await;
+        let mut out = Vec::new();
+        let senders: Vec<Address> = st.received.keys().cloned().collect();
+        for sender in senders {
+            let (num_missing, missing, highest_deliverable) = {
+                let table = st.received.get(&sender).unwrap();
+                (table.num_missing(), table.missing(self.config.max_xmit_req_size), table.highest_deliverable())
+            };
+            // What was dropped as too far ahead is no gap yet, so it is asked for apart from the gaps.
+            if let Some((from, to)) = st.received.get_mut(&sender).unwrap().request_beyond(self.config.max_xmit_req_size) {
+                let mut list = SeqnoList::new(to.wrapping_sub(from) as usize + 1, from);
+                list.add_range(from, to);
+                out.push((sender.clone(), list));
+            }
+            if num_missing <= 0 {
+                st.xmit_task_map.remove(&sender);
+                continue;
+            }
+            let Some(mut missing) = missing else { continue };
+            let highest = missing.last();
+            match st.xmit_task_map.get(&sender).copied() {
+                None => {
+                    if let Some(h) = highest {
+                        st.xmit_task_map.insert(sender.clone(), h);
                     }
-                    Some(prev_seqno) => {
-                        missing.remove_higher_than(prev_seqno);
-                        if let Some(h) = highest
-                            && h > prev_seqno
+                }
+                Some(prev_seqno) => {
+                    missing.remove_higher_than(prev_seqno);
+                    if let Some(h) = highest
+                        && h > prev_seqno
+                    {
+                        st.xmit_task_map.insert(sender.clone(), h);
+                    }
+                    if !missing.is_empty() {
+                        if let Some(first) = missing.first()
+                            && first < highest_deliverable + 1
                         {
-                            st.xmit_task_map.insert(sender.clone(), h);
+                            missing.remove_lower_than(highest_deliverable + 1);
                         }
                         if !missing.is_empty() {
-                            if let Some(first) = missing.first()
-                                && first < highest_deliverable + 1
-                            {
-                                missing.remove_lower_than(highest_deliverable + 1);
-                            }
-                            if !missing.is_empty() {
-                                out.push((sender.clone(), missing));
-                            }
+                            out.push((sender.clone(), missing));
                         }
                     }
                 }
             }
-            out
-        };
+        }
+        out
+    }
+
+    async fn trigger_xmit(&self) {
+        let requests = self.xmit_requests().await;
         for (sender, missing) in requests {
             self.send_xmit_req(&sender, missing).await;
         }
@@ -425,6 +436,7 @@ impl Nakack2 {
             let start = st.received.get(member).map_or(*hd, |old| old.highest_delivered().max(*hd));
             let mut table = Table::new(start);
             if let Some(old) = st.received.get(member) {
+                table.inherit_beyond(old);
                 let (low, high) = (start.saturating_add(1), old.highest_received());
                 for seqno in low..=high {
                     if let Some(m) = old.get(seqno) {
@@ -472,6 +484,7 @@ impl Nakack2 {
                         let my_hr = table.highest_received();
                         if let Some(prev_hr) = st.stable_xmit_map.get(member).copied()
                             && prev_hr > my_hr
+                            && table.admit(prev_hr)
                         {
                             requests.push((member.clone(), prev_hr));
                         }
@@ -1023,5 +1036,112 @@ mod tests {
         a.nakack2.set_digest(&digest).await;
         a.nakack2.set_digest(&digest).await;
         assert_eq!(a.nakack2.window(&peer).await, Some((i64::MAX, i64::MAX, i64::MAX)));
+    }
+
+    /// Runs `rounds` of `b`'s retransmit task, answering each request from what `a` has sent, as the network would.
+    async fn run_rounds(a: &Node, b: &Node, rounds: usize) -> Vec<SeqnoList> {
+        let mut requests = Vec::new();
+        for _ in 0..rounds {
+            for (_, list) in b.nakack2.xmit_requests().await {
+                for seqno in list.to_vec() {
+                    let stored = a.nakack2.state.lock().await.sent.get(seqno).cloned();
+                    if let Some(msg) = stored {
+                        b.nakack2.up_message(a.tcp.local_address().clone(), msg).await;
+                    }
+                }
+                requests.push(list);
+            }
+        }
+        requests
+    }
+
+    fn seqnos(delivered: &[(Address, Message)]) -> Vec<i64> {
+        delivered
+            .iter()
+            .map(|(_, m)| match m.get_header(PROT_ID_NAKACK2) {
+                Some(HeaderValue::NakAck(h)) => h.seqno,
+                _ => panic!("no NAKACK2 header"),
+            })
+            .collect()
+    }
+
+    /// `b`'s table for `a`, with a window of `window` messages.
+    async fn narrow_window(a: &Node, b: &Node, window: i64) {
+        let mut table = Table::new(0);
+        table.set_window(window);
+        b.nakack2.state.lock().await.received.insert(a.nakack2.local_logical.clone(), table);
+    }
+
+    #[tokio::test]
+    async fn a_loss_with_more_than_a_window_behind_it_is_recovered() {
+        let (a, b) = new_pair().await;
+        narrow_window(&a, &b, 8).await;
+        let mut sent = Vec::new();
+        for _ in 0..100 {
+            sent.push(a.nakack2.handle_down(Message::bytes(None, Vec::new())).await.unwrap());
+        }
+        for msg in sent.iter().skip(1) {
+            b.nakack2.up_message(a.tcp.local_address().clone(), msg.clone()).await;
+        }
+        assert_eq!(b.nakack2.drain_ready().await.len(), 0);
+
+        b.nakack2.up_message(a.tcp.local_address().clone(), sent[0].clone()).await;
+        run_rounds(&a, &b, 200).await;
+
+        assert_eq!(seqnos(&b.nakack2.drain_ready().await), (1..=100).collect::<Vec<_>>());
+        assert!(run_rounds(&a, &b, 50).await.is_empty());
+    }
+
+    // The sender's last messages were all lost, and there are more of them than the window holds.
+    #[tokio::test]
+    async fn a_highest_seqno_past_the_window_has_everything_asked_for() {
+        let (a, b) = new_pair().await;
+        narrow_window(&a, &b, 8).await;
+        for _ in 0..100 {
+            a.nakack2.handle_down(Message::bytes(None, Vec::new())).await.unwrap();
+        }
+        b.nakack2.handle_highest_seqno(Some(a.nakack2.local_logical.clone()), 100).await;
+
+        run_rounds(&a, &b, 200).await;
+
+        assert_eq!(seqnos(&b.nakack2.drain_ready().await), (1..=100).collect::<Vec<_>>());
+    }
+
+    // No message exists at the forged seqno, so the sender has nothing to answer with.
+    #[tokio::test]
+    async fn a_forged_far_seqno_is_asked_for_a_few_times_at_most() {
+        let (a, b) = new_pair().await;
+        narrow_window(&a, &b, 8).await;
+        for _ in 0..3 {
+            let msg = a.nakack2.handle_down(Message::bytes(None, Vec::new())).await.unwrap();
+            b.nakack2.up_message(a.tcp.local_address().clone(), msg).await;
+        }
+        let mut forged = Message::empty(None);
+        forged.src = Some(a.nakack2.local_logical.clone());
+        forged.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_message_header(i64::MAX)));
+        b.nakack2.up_message(a.tcp.local_address().clone(), forged).await;
+
+        let requests = run_rounds(&a, &b, 2000).await;
+
+        assert!(requests.len() <= 10, "{} requests", requests.len());
+        assert!(requests.iter().all(|list| list.to_vec().len() <= 8));
+        assert!(run_rounds(&a, &b, 2000).await.is_empty());
+    }
+
+    // The sender goes on sending after the forged seqno: nothing is asked for that has not been sent yet.
+    #[tokio::test]
+    async fn a_forged_far_seqno_costs_no_request_while_the_sender_is_sending() {
+        let (a, b) = new_pair().await;
+        narrow_window(&a, &b, 8).await;
+        let mut forged = Message::empty(None);
+        forged.src = Some(a.nakack2.local_logical.clone());
+        forged.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_message_header(1 << 60)));
+        b.nakack2.up_message(a.tcp.local_address().clone(), forged).await;
+
+        for _ in 0..100 {
+            let msg = a.nakack2.handle_down(Message::bytes(None, Vec::new())).await.unwrap();
+            b.nakack2.up_message(a.tcp.local_address().clone(), msg).await;
+            assert!(run_rounds(&a, &b, 1).await.is_empty());
+        }
     }
 }
