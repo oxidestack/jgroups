@@ -8,24 +8,19 @@
 //! Only UUID-like addresses are keyed (`UUID.equals` compares the two 64-bit halves, so an `ExtendedUuid` and a `Uuid`
 //! with the same bits are one key); an `IpAddress` is never named.
 
-use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{LazyLock, Mutex, RwLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::protocols::discovery::ping_text::ip_to_string;
+use crate::util::lazy_removal_cache::LazyRemovalCache;
 use crate::wire::address::Address;
 
 const MAX_ELEMENTS: usize = 500;
 const MAX_AGE: Duration = Duration::from_millis(120_000);
 
-struct Entry {
-    name: String,
-    /// `LazyRemovalCache.Entry.removable` and the moment it was set (`timestamp`).
-    removable_since: Option<Instant>,
-}
-
-static CACHE: LazyLock<Mutex<HashMap<(i64, i64), Entry>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static CACHE: LazyLock<Mutex<LazyRemovalCache<(i64, i64), String>>> =
+    LazyLock::new(|| Mutex::new(LazyRemovalCache::new(MAX_ELEMENTS, MAX_AGE)));
 
 fn key(a: &Address) -> Option<(i64, i64)> {
     match a {
@@ -34,28 +29,20 @@ fn key(a: &Address) -> Option<(i64, i64)> {
     }
 }
 
-fn cache() -> std::sync::MutexGuard<'static, HashMap<(i64, i64), Entry>> {
+fn cache() -> std::sync::MutexGuard<'static, LazyRemovalCache<(i64, i64), String>> {
     CACHE.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// `LazyRemovalCache.checkMaxSizeExceeded`: over the element limit, entries removed longer than the max age go.
-fn check_max_size_exceeded(map: &mut HashMap<(i64, i64), Entry>) {
-    if map.len() > MAX_ELEMENTS {
-        let now = Instant::now();
-        map.retain(|_, e| e.removable_since.is_none_or(|t| now.duration_since(t) < MAX_AGE));
-    }
 }
 
 /// `NameCache.add(Address, String)`: overwrites, and makes the entry live again.
 pub fn add(addr: &Address, logical_name: &str) {
     if let Some(k) = key(addr) {
-        cache().insert(k, Entry { name: logical_name.to_string(), removable_since: None });
+        cache().add(k, logical_name.to_string());
     }
 }
 
 /// `NameCache.get(Address)`: also returns the name of an entry marked removed and not yet reaped.
 pub fn get(addr: &Address) -> Option<String> {
-    cache().get(&key(addr)?).map(|e| e.name.clone())
+    cache().get(&key(addr)?).cloned()
 }
 
 /// `NameCache.remove(Address)`: marks the entry removable (lazy removal); it keeps answering `get`.
@@ -65,14 +52,8 @@ pub fn remove(addr: &Address) {
 
 /// `NameCache.removeAll(Collection)`.
 pub fn remove_all(addrs: &[Address]) {
-    let mut map = cache();
-    let now = Instant::now();
-    for k in addrs.iter().filter_map(key) {
-        if let Some(e) = map.get_mut(&k) {
-            e.removable_since.get_or_insert(now);
-        }
-    }
-    check_max_size_exceeded(&mut map);
+    let keys: Vec<(i64, i64)> = addrs.iter().filter_map(key).collect();
+    cache().remove_all(&keys);
 }
 
 /// `UUID.toStringLong`: `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`.
