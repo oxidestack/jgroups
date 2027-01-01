@@ -119,7 +119,8 @@ The `jgroups-rs` node (`rs-node/`) is also an example of an application's `PingT
 
 A run, not a fixture, and CI's `interop` job: a `jgroups-rs` node and two `jgroups-5.3.16.Final` nodes on TCP/TCPPING
 reach one view, exchange multicasts and unicasts between every pair, and reflect in every view a clean leave and a kill
-of each implementation, as member and as coordinator.
+of each implementation, as member and as coordinator. A node restarts at the address it had, which answers meanwhile;
+`run.sh` says why.
 
 ```sh
 upstream-tools/tcp-join/run.sh       # requires Docker only

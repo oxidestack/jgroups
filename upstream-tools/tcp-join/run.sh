@@ -3,6 +3,13 @@
 # between every pair, a clean leave and a kill of each implementation reflected in every remaining view, the Java
 # coordinator's kill included. Fails on the first thing that does not happen.
 #
+# A node's address outlives the node: it runs in the network of a container of its own (PREFIX-<node>-host), so a dial
+# to a dead node is refused at once. Were the address gone too, a dial to it would hang for up to sock_conn_timeout, and
+# JGroups (TcpServer.handleAccept) turns away a connection from an address it is dialling itself when its own address is
+# the higher one. A node restarted meanwhile loses its discovery request that way: it may found a cluster of its own, or
+# join while the others know its UUID alone. Java members do that to each other as well, so it says nothing about
+# jgroups-rs.
+#
 # Requires Docker. Works under WORK (a directory Docker can mount); containers and the network are named PREFIX-* and
 # removed at the end.
 set -euo pipefail
@@ -18,6 +25,7 @@ mkdir -p "$WORK/java" "$WORK/bin" "$WORK/target" "$WORK/logs"
 
 cleanup() {
     docker rm -f -v "$P-java1" "$P-java2" "$P-rs" "$P-build" >/dev/null 2>&1 || true
+    docker rm -f -v "$P-java1-host" "$P-rs-host" "$P-java2-host" >/dev/null 2>&1 || true
     docker network rm "$P" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -34,6 +42,9 @@ docker run --rm --name "$P-build" -v "$repo:/repo:ro" -v "$WORK/target:/target" 
     cp /target/release/rs-node /out/'
 
 docker network create "$P" >/dev/null
+for node in $NODES; do
+    docker run -d --init --name "$P-$node-host" --network "$P" --network-alias "$node" "$RUST" sleep infinity >/dev/null
+done
 
 fail() {
     echo "FAIL: $*" >&2
@@ -53,7 +64,7 @@ wait_for() {
 
 start() { # <node>
     docker rm -f -v "$P-$1" >/dev/null 2>&1 || true
-    local args=(-d --name "$P-$1" --network "$P" --network-alias "$1" -v "$here/stack.xml:/stack.xml:ro")
+    local args=(-d --name "$P-$1" --network "container:$P-$1-host" -v "$here/stack.xml:/stack.xml:ro")
     if [ "$1" = rs ]; then
         docker run "${args[@]}" -v "$WORK/bin:/h:ro" "$RUST" /h/rs-node /stack.xml join rs >/dev/null
     else
@@ -64,18 +75,8 @@ start() { # <node>
 # not grep -q: it stops at the first match, docker logs dies of the closed pipe, and pipefail calls that "not logged"
 logged() { docker logs "$P-$1" 2>&1 | grep -- "$2" >/dev/null; }
 last_view() { docker logs "$P-$1" 2>&1 | grep '^view ' | tail -1; }
-# A Java member may not have another Java member's name, only its UUID: after a restart at the same address its request
-# arrives on a connection the observer still holds for the killed one. Every other name must match.
-view_is() {
-    local want="view $2" uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
-    want=${want//\[/\\[}
-    want=${want//\]/\\]}
-    if [ "$1" != rs ]; then
-        want=${want//java1/(java1|$uuid)}
-        want=${want//java2/(java2|$uuid)}
-    fi
-    [[ "$(last_view "$1")" =~ ^$want$ ]]
-}
+# every member by its name, which a node may print a moment after the view (see Node.java)
+view_is() { [ "$(last_view "$1")" = "view $2" ]; }
 
 # views <size> <coordinator> <[members]> <node...>: each node's last view is exactly that one
 views() {
@@ -84,6 +85,14 @@ views() {
     for node in "$@"; do
         wait_for 90 view_is "$node" "$want" || fail "$node: last view is '$(last_view "$node")', not 'view $want'"
     done
+}
+
+# joined <node>: its first view had the others in it. One that founds a cluster of its own is merged in later, and the
+# view after the merge can be the expected one. (awk reads to the end, see logged)
+joined() {
+    local first
+    first=$(docker logs "$P-$1" 2>&1 | awk '/^view / && !n++')
+    [[ "$first" != "view 1 "* ]] || fail "$1 founded a cluster of its own: its first view is '$first'"
 }
 
 # got <node> <sender...>: a multicast and a unicast of every sender
@@ -106,8 +115,10 @@ start java1
 views 1 java1 '[java1]' java1
 start rs
 views 2 java1 '[java1, rs]' java1 rs
+joined rs
 start java2
 views 3 java1 '[java1, rs, java2]' java1 rs java2
+joined java2
 got java1 rs java2
 got rs java1 java2
 got java2 java1 rs
@@ -118,6 +129,7 @@ views 2 java1 '[java1, rs]' java1 rs
 echo "a Java member left"
 start java2
 views 3 java1 '[java1, rs, java2]' java1 rs java2
+joined java2
 got java2 java1 rs
 
 leave rs
@@ -125,6 +137,7 @@ views 2 java1 '[java1, java2]' java1 java2
 echo "the jgroups-rs member left"
 start rs
 views 3 java1 '[java1, java2, rs]' java1 java2 rs
+joined rs
 got rs java1 java2
 
 docker kill "$P-rs" >/dev/null
@@ -132,6 +145,7 @@ views 2 java1 '[java1, java2]' java1 java2
 echo "the jgroups-rs member was killed"
 start rs
 views 3 java1 '[java1, java2, rs]' java1 java2 rs
+joined rs
 got rs java1 java2
 
 docker kill "$P-java2" >/dev/null
@@ -139,6 +153,7 @@ views 2 java1 '[java1, rs]' java1 rs
 echo "a Java member was killed"
 start java2
 views 3 java1 '[java1, rs, java2]' java1 rs java2
+joined java2
 got java2 java1 rs
 
 docker kill "$P-java1" >/dev/null
@@ -146,6 +161,7 @@ views 2 rs '[rs, java2]' rs java2
 echo "the Java coordinator was killed; the jgroups-rs member took over"
 start java1
 views 3 rs '[rs, java2, java1]' rs java2 java1
+joined java1
 got java1 rs java2
 
 docker kill "$P-rs" >/dev/null

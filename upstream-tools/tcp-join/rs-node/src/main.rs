@@ -1,5 +1,6 @@
 //! One jgroups-rs member: `rs-node <config> <cluster> <name>`. At each view of three it multicasts a line and sends one
-//! to each other member; it leaves once /tmp/leave exists.
+//! to each other member; it leaves once /tmp/leave exists. A member's name can reach this node after the view that adds
+//! it, so a view is printed again once it reads differently.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -25,14 +26,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let own = name.clone();
     tokio::spawn(async move {
         let mut last = None;
+        let mut shown = String::new();
         loop {
-            if let Some(view) = watcher.view().await
-                && last.as_ref() != Some(&view.view_id)
-            {
+            if let Some(view) = watcher.view().await {
                 let members: Vec<String> = view.members.iter().map(|m| m.print_name()).collect();
-                println!("view {} {} [{}]", view.size(), members[0], members.join(", "));
+                let line = format!("view {} {} [{}]", view.size(), members[0], members.join(", "));
+                if line != shown {
+                    println!("{line}");
+                    shown = line;
+                }
+                let new = last.as_ref() != Some(&view.view_id);
                 last = Some(view.view_id.clone());
-                if view.size() == 3 {
+                if new && view.size() == 3 {
                     tokio::time::sleep(Duration::from_millis(500)).await;
                     if let Err(e) = watcher.send(None, format!("multicast from {own}").into_bytes()).await {
                         println!("send failed: {e}");
