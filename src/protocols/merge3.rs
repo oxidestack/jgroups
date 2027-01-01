@@ -314,7 +314,7 @@ impl Merge3 {
             self.tcp.remember_physical(target.clone(), physical.clone()).await;
             let mut msg = Message::empty(Some(target));
             msg.src = Some(self.local_logical.clone());
-            msg.transient_flags |= message::TRANSIENT_FLAG_DONT_LOOPBACK;
+            msg.transient_flags |= message::TRANSIENT_FLAG_DONT_LOOPBACK | message::TRANSIENT_FLAG_DONT_BLOCK;
             msg.put_header(PROT_ID_MERGE3, HeaderValue::Merge(hdr.clone()));
             let _ = self.tcp.send_wire(Some(&physical), &msg).await;
         }
@@ -520,6 +520,7 @@ impl Protocol for Merge3 {
                     let view = self.view.lock().await.clone();
                     let mut reply = Message::bytes(Some(sender.clone()), marshal_view(view.as_ref()));
                     reply.src = Some(self.local_logical.clone());
+                    reply.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
                     reply.put_header(PROT_ID_MERGE3, HeaderValue::Merge(MergeHeader::create_view_response()));
                     if let Some(physical) = self.tcp.physical_for(&sender).await {
                         let _ = self.tcp.send_wire(Some(&physical), &reply).await;

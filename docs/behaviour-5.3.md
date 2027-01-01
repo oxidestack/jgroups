@@ -17,14 +17,16 @@ changes are in the [upgrade guide](guide/upgrading.md). Java sources are named b
 | `NAKACK2.max_xmit_req_size` defaults to 1024 | `NAKACK2` | `protocols/nakack2.rs` |
 | `TCPPING`: hosts without a port, separated by white space too, and `initial_hosts_file` | `TCPPING`, `Util.parseCommaDelimitedHostsInto` | `protocols/discovery/tcpping.rs` |
 | A message batch has no `MIXED` mode; its mode is set once | `MessageBatch` | `wire/batch.rs` |
+| `DONT_BLOCK` on acks, retransmissions and requests for the first seqno; on the verification messages; on `INFO` and `VIEW_RSP` | `UNICAST3`, `VERIFY_SUSPECT2`, `MERGE3` | `protocols/` |
 
-`tests/behaviour_5_3_test.rs` holds the first, the time attributes and the hosts to tables recorded from the jar.
+`tests/behaviour_5_3_test.rs` holds the first, the last, the time attributes and the hosts to tables recorded from the
+jar.
 
 ## Not ported
 
 | Change in JGroups | Java | Why |
 |---|---|---|
-| The transient flag `DONT_BLOCK`, set on most control messages, and honoured by the bundler | `Message`, `TransferQueueBundler`, `GMS`, `MERGE3`, `VERIFY_SUSPECT2`, `NAKACK2`, `UNICAST3`, `STABLE` | Never on the wire, and the crate has no bundler queue to block on |
+| The transient flag `DONT_BLOCK` honoured by the bundler, and set on the control messages of the other protocols | `Message`, `TransferQueueBundler`, `GMS`, `NAKACK2`, `STABLE` | Never on the wire, and the crate has no bundler queue to block on |
 | A round-trip-time request is answered when `rtt.enabled` is set (default off) | `TP`, `RTT` | The measuring is not ported; by default both ignore it |
 | `UNICAST3` also treats any multicast destination, not only none, as not its own | `UNICAST3` | Differs only for site addresses, which are `RELAY`'s |
 | `UNICAST3` keeps connections of the local site's members and closes others apart | `UNICAST3` | `RELAY` only |

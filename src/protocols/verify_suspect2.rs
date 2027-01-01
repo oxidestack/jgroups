@@ -208,6 +208,7 @@ impl VerifySuspect2 {
         let mut msg = Message::empty(Some(dest.clone()));
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
+        msg.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
         msg.put_header(PROT_ID_VERIFY_SUSPECT2, HeaderValue::Verify(VerifyHeader { kind, from: Some(self.local_logical.clone()) }));
         let _ = self.tcp.send_wire(Some(&physical), &msg).await;
     }
