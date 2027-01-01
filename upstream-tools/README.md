@@ -166,6 +166,16 @@ A run, not a fixture: a `jgroups-rs` node and a `jgroups-5.3.16.Final` node in o
 upstream-tools/frag4-join/run.sh              # requires Docker
 ```
 
+## kill-survivors
+
+A run, not a fixture: three nodes of `jgroups-rs` and `jgroups-5.3.16.Final` over `TCP` with JGroups' own
+`sock_conn_timeout` of 2 s; the third is killed again and again, and the longest silence between the two others is
+measured. `CASES`, `KILLS`, `SOCK_CONN_TIMEOUT` and `MAX_GAP` change the run.
+
+```sh
+upstream-tools/kill-survivors/run.sh          # requires Docker and python3
+```
+
 ## stack-probe
 
 Records what JGroups makes of a stack configuration: every attribute of the protocols this crate runs
