@@ -408,6 +408,24 @@ public class Main {
             out.println("ids.magic." + cl.getName().substring(cl.getName().lastIndexOf('.') + 1).replace('$', '.') + "=" + org.jgroups.conf.ClassConfigurator.getMagicNumber(cl));
         }
 
+        // ---------------- writeUTF of strings beyond ASCII, and an IpAddress with no host ----------------
+        char nul = (char) 0;
+        writeUtfVector("two_byte", "Bela" + (char) 0x9c + (char) 0xfc + (char) 0x7ff);
+        writeUtfVector("three_byte", "" + (char) 0x800 + (char) 0x20ac + (char) 0xffff);
+        writeUtfVector("surrogate_pair", new String(Character.toChars(0x1f600)));
+        writeUtfVector("nul", "a" + nul + "b");
+        writeUtfVector("empty", "");
+        writeUtfVector("null", null);
+
+        writeNoHostVectors("default", new IpAddress());
+        writeNoHostVectors("port", new IpAddress(5555, false));
+        // `readFrom` takes the length as a signed byte
+        IpAddress negative = Util.streamableFromByteBuffer(IpAddress::new, new byte[]{(byte) 0xff, 0x15, (byte) 0xb3});
+        out.println("ip.nohost.negative_length.read=" + negative);
+        IpAddress host = new IpAddress("0.0.0.0", 1);
+        out.println("ip.nohost.compare.to_host=" + Integer.signum(new IpAddress(5555, false).compareTo(host)));
+        out.println("ip.nohost.compare.to_port=" + Integer.signum(new IpAddress().compareTo(new IpAddress(5555, false))));
+
         out.flush();
         out.close();
         System.out.println("wrote vectors to " + args[0]);
@@ -418,6 +436,36 @@ public class Main {
                 VERIFY_SUSPECT2.VerifyHeader.class.getDeclaredConstructor(short.class, Address.class);
         ctor.setAccessible(true);
         return ctor.newInstance(type, from);
+    }
+
+    // `Bits.sizeUTF` and what the stream of a message writes; the read-back has to give the string again
+    static void writeUtfVector(String label, String s) throws Exception {
+        ByteArrayDataOutputStream stream = new ByteArrayDataOutputStream();
+        stream.writeUTF(s);
+        byte[] bytes = java.util.Arrays.copyOf(stream.buffer(), stream.position());
+        String back = new ByteArrayDataInputStream(bytes).readUTF();
+        if (!java.util.Objects.equals(back, s))
+            throw new IllegalStateException("readUTF of " + label);
+        line("utf." + label, Bits.sizeUTF(s), bytes);
+    }
+
+    // its bytes alone and behind the flags byte, its text forms, and what comes back from each
+    static void writeNoHostVectors(String label, IpAddress addr) throws Exception {
+        writeVector("ip.nohost." + label + ".body", addr);
+        writeAddrDispatch("ip.nohost." + label + ".write", addr);
+        IpAddress back = Util.streamableFromByteBuffer(IpAddress::new, Util.streamableToByteBuffer(addr));
+        if (back.getIpAddress() != null || !back.equals(addr) || back.hashCode() != addr.hashCode())
+            throw new IllegalStateException("read-back of " + label);
+        out.println("ip.nohost." + label + ".text=" + addr);
+        String text = Util.addressToString(addr);
+        out.println("ip.nohost." + label + ".address_to_string=" + text);
+        String parsed;
+        try {
+            parsed = String.valueOf(Util.addressFromString(text));
+        } catch (Exception e) {
+            parsed = "throws";
+        }
+        out.println("ip.nohost." + label + ".address_from_string=" + parsed);
     }
 
     static void writeStringVector(String label, String s) throws Exception {

@@ -736,4 +736,42 @@ mod tests {
         let mut r = WireReader::new(&out);
         assert_eq!(read_addresses(&mut r).unwrap(), addrs);
     }
+
+    // `new IpAddress()` and `new IpAddress(5555, false)` as the jar writes, prints and reads them.
+    #[test]
+    fn ip_address_without_a_host_matches_upstream_vectors() {
+        use crate::protocols::discovery::ping_text::{address_from_string, address_to_string};
+        let v = vectors::load();
+        let host = Address::ip4(0, 0, 0, 0, 1);
+        for (label, port) in [("default", 0u16), ("port", 5555)] {
+            let name = |what: &str| format!("ip.nohost.{label}.{what}");
+            let body = vectors::get(&v, &name("body"));
+            let written = vectors::get(&v, &name("write"));
+            let mut inp = WireReader::new(&body.bytes);
+            let read = read_ip_address_body(&mut inp).unwrap();
+            assert!(inp.is_empty());
+            assert_eq!(read, Address::IpAddressNoHost { port });
+            let mut out = Vec::new();
+            read.write_to(&mut out);
+            assert_eq!(out, body.bytes, "{label}");
+            assert_eq!(read.serialized_size() as i64, body.size, "{label}");
+            let mut out = Vec::new();
+            write_address(Some(&read), &mut out);
+            assert_eq!(out, written.bytes, "{label}");
+            assert_eq!(size(Some(&read)) as i64, written.size, "{label}");
+            assert_eq!(try_read_address(&mut WireReader::new(&written.bytes)).unwrap(), Some(read.clone()));
+
+            assert_eq!(read.print_name(), vectors::get_raw(&v, &name("text")));
+            let text = address_to_string(&read).unwrap();
+            assert_eq!(text, vectors::get_raw(&v, &name("address_to_string")));
+            assert_eq!(vectors::get_raw(&v, &name("address_from_string")), "throws");
+            assert_eq!(address_from_string(&text), None);
+        }
+        let port = Address::IpAddressNoHost { port: 5555 };
+        let read = read_ip_address_body(&mut WireReader::new(&[0xff, 0x15, 0xb3])).unwrap();
+        assert_eq!(read.print_name(), vectors::get_raw(&v, "ip.nohost.negative_length.read"));
+        assert_eq!(port.compare_to(&host) as i8, vectors::get_raw(&v, "ip.nohost.compare.to_host").parse().unwrap());
+        let zero = Address::IpAddressNoHost { port: 0 };
+        assert_eq!(zero.compare_to(&port) as i8, vectors::get_raw(&v, "ip.nohost.compare.to_port").parse().unwrap());
+    }
 }

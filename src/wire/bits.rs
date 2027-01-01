@@ -353,7 +353,7 @@ pub fn utf16_len(s: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wire::stream::WireReader;
+    use crate::wire::stream::{WireReader, WireWrite};
     use crate::wire::vectors;
 
     fn roundtrip_long(v: i64) {
@@ -501,6 +501,28 @@ mod tests {
             let mut out = Vec::new();
             write_string(s, &mut out);
             assert_eq!(out, vec.bytes, "{name}");
+        }
+    }
+
+    // `Bits.sizeUTF` and the stream's `writeUTF` from the jar, for characters of two and three bytes, a surrogate
+    // pair and U+0000.
+    #[test]
+    fn utf_matches_upstream_vectors() {
+        let v = vectors::load();
+        for (label, s) in [
+            ("two_byte", Some("Bela\u{9c}\u{fc}\u{7ff}")),
+            ("three_byte", Some("\u{800}\u{20ac}\u{ffff}")),
+            ("surrogate_pair", Some("\u{1f600}")),
+            ("nul", Some("a\0b")),
+            ("empty", Some("")),
+            ("null", None),
+        ] {
+            let vec = vectors::get(&v, &format!("utf.{label}"));
+            let mut out = Vec::new();
+            out.write_utf(s);
+            assert_eq!(out, vec.bytes, "{label}");
+            assert_eq!(size_utf(s.unwrap_or("")) as i64, vec.size, "{label} size");
+            assert_eq!(WireReader::new(&vec.bytes).try_read_utf().unwrap().as_deref(), s, "{label}");
         }
     }
 }

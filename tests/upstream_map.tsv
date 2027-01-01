@@ -581,6 +581,7 @@ lib::wire::address::tests::compare_to_orders_by_msb_then_lsb	own	-	-
 lib::wire::address::tests::empty_address_list_roundtrips	own	-	-
 lib::wire::address::tests::inet_address_hash_code_is_the_jdk_one	own	-	-
 lib::wire::address::tests::ip4_roundtrip	own	-	-
+lib::wire::address::tests::ip_address_without_a_host_matches_upstream_vectors	own	-	-
 lib::wire::address::tests::matches_upstream_vectors	own	-	-
 lib::wire::address::tests::random_uuid_is_a_uuid_and_differs_between_calls	own	-	-
 lib::wire::address::tests::uuid_body_roundtrip	own	-	-
@@ -592,6 +593,7 @@ lib::wire::batch::tests::write_then_read_batch_roundtrip	own	-	-
 lib::wire::bits::tests::matches_upstream_vectors	own	-	-
 lib::wire::bits::tests::size_int_boundaries	ported	BitsTest#testSizeInt	-
 lib::wire::bits::tests::size_long_boundaries	ported	BitsTest#testSizeLong	-
+lib::wire::bits::tests::utf_matches_upstream_vectors	own	-	-
 lib::wire::bits::tests::write_and_read_int	ported	BitsTest#testWriteAndReadInt	-
 lib::wire::bits::tests::write_and_read_long	ported	BitsTest#testWriteAndReadLong	-
 lib::wire::bits::tests::write_and_read_long_sequence	ported	BitsTest#testWriteAndReadLongSequence	-

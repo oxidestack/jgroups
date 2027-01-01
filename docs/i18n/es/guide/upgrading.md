@@ -66,6 +66,8 @@ El código que usa el módulo `wire` o los tipos de descubrimiento cambia con é
 - Un mensaje de descubrimiento lleva una lista: `PingData::write_streamable` y `read_streamable` dejan paso a
   `discovery::marshal` y `discovery::unmarshal`, y las variantes de `DiscoveryEvent` contienen un `Vec<PingData>`.
 - `HeaderValue` tiene dos variantes nuevas: `Application`, para las cabeceras que registra una aplicación, y `FdSock2`.
+- `Address` tiene una variante nueva, `IpAddressNoHost`, una `IpAddress` con puerto y sin host: un `match` exhaustivo
+  sobre `Address` necesita una rama para ella.
 
 Cambios de comportamiento con JGroups 5.3 ([la lista](https://github.com/oxidestack/jgroups/blob/v5.3/docs/behaviour-5.3.md)):
 
