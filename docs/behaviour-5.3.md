@@ -1,0 +1,41 @@
+# Behaviour of JGroups 5.3 in the ported classes
+
+Every change of behaviour between `jgroups-5.2.28.Final` and `jgroups-5.3.16.Final` in a class the crate ports, from
+`git diff -w jgroups-5.2.28.Final jgroups-5.3.16.Final -- src/org/jgroups` in `upstream/`, and where the crate stands.
+Flow control, `FILE_PING` and `JDBC_PING2` are not covered here. `RELAY` and JMX are outside the port. The wire format's
+changes are in the [upgrade guide](guide/upgrading.md). Java sources are named by class; paths in the crate are under
+`src/`.
+
+## Ported
+
+| Change in JGroups | Java | In the crate |
+|---|---|---|
+| Control messages carry `NO_FC`; views and stability messages also `NO_RELAY`; a join answer sent with a view change is not `OOB` | `GMS`, `GmsImpl`, `NAKACK2`, `STABLE`, `UNICAST3` | `protocols/` |
+| `return_entire_cache`: one discovery response listing every known member of the view | `Discovery.handle` | `protocols/discovery/mod.rs` |
+| `max_rank_to_reply` | `Discovery.handle` | `protocols/discovery/mod.rs` |
+| Time attributes take `ms`, `s`, `m`, `h`, `d` | `PropertyConverters`, `Util.readDurationLong` | `conf/convert.rs` |
+| `NAKACK2.max_xmit_req_size` defaults to 1024 | `NAKACK2` | `protocols/nakack2.rs` |
+| `TCPPING`: hosts without a port, separated by white space too, and `initial_hosts_file` | `TCPPING`, `Util.parseCommaDelimitedHostsInto` | `protocols/discovery/tcpping.rs` |
+| A message batch has no `MIXED` mode; its mode is set once | `MessageBatch` | `wire/batch.rs` |
+
+`tests/behaviour_5_3_test.rs` holds the first, the time attributes and the hosts to tables recorded from the jar.
+
+## Not ported
+
+| Change in JGroups | Java | Why |
+|---|---|---|
+| The transient flag `DONT_BLOCK`, set on most control messages, and honoured by the bundler | `Message`, `TransferQueueBundler`, `GMS`, `MERGE3`, `VERIFY_SUSPECT2`, `NAKACK2`, `UNICAST3`, `STABLE` | Never on the wire, and the crate has no bundler queue to block on |
+| A round-trip-time request is answered when `rtt.enabled` is set (default off) | `TP`, `RTT` | The measuring is not ported; by default both ignore it |
+| `UNICAST3` also treats any multicast destination, not only none, as not its own | `UNICAST3` | Differs only for site addresses, which are `RELAY`'s |
+| `UNICAST3` keeps connections of the local site's members and closes others apart | `UNICAST3` | `RELAY` only |
+| `MBR_UNREACHABLE`, `IS_LOCAL`, `IS_LOCAL_SITEMASTER` events | `Event`, `RequestCorrelator` | Raised by `RELAY` only |
+| `tcp_nodelay` defaults to false; a rejected connection is closed without a `FAIL` answer; no retry after a connect timeout | `BasicTCP`, `BaseServer`, `TcpConnection`, `TcpServer` | Not yet: the crate's TCP transport keeps 5.2's |
+| `JChannel.setName` on a connected channel is ignored | `JChannel` | Not yet |
+| `send_cache_on_join` through an accessor; `Responses` gains `add(Responses)`, `clear`, `done` | `Discovery`, `Responses` | API of the Java classes; the cache is not sent to a joiner |
+| `putHeaderIfAbsent`, `clearHeaders`, `writeList` helpers, `printHostAddress`, `nextCoord` | `Message`, `Membership`, `IpAddress` | Java API, no behaviour of a member |
+| Lock and concurrency refactoring, `LongAdder` counters, `toString`, `findProtocol` | `GMS`, `STABLE`, `Table`, `SeqnoList`, `Protocol`, `ProtocolStack` | Internal or monitoring |
+
+## Differences found on the way, present before 5.3
+
+- `TCPPING` resolves a host to every address of it; Java keeps the family of the bind address.
+- A heartbeat of `FD_ALL3` goes to each member as a unicast message; Java multicasts it.

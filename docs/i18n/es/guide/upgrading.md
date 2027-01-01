@@ -55,6 +55,15 @@ El código que usa el módulo `wire` o los tipos de descubrimiento cambia con é
   `discovery::marshal` y `discovery::unmarshal`, y las variantes de `DiscoveryEvent` contienen un `Vec<PingData>`.
 - `HeaderValue` tiene una variante nueva, `Application`, para las cabeceras que registra una aplicación.
 
+Cambios de comportamiento con JGroups 5.3 ([la lista](https://github.com/oxidestack/jgroups/blob/v5.3/docs/behaviour-5.3.md)):
+
+- `MessageBatch::mode` es un `Option<Mode>` que se fija una sola vez, y `Mode::Mixed` desaparece.
+- `TcpPingConfig` y `DnsPingConfig` tienen campos nuevos; constrúyalos con `..Default::default()`.
+  `parse_comma_delimited_hosts` recibe el puerto por defecto como segundo argumento.
+- Los atributos de tiempo con sufijo de unidad (`2s`, `1m`) ahora surten efecto; antes se ignoraban y quedaba el valor
+  por defecto. Igual `max_bytes` de `STABLE` con `k`, `m` o `g`. Revise los valores de sus configuraciones.
+- `NAKACK2.max_xmit_req_size` vale 1024 por defecto.
+
 La pila de protocolos está abierta a los protocolos de una aplicación, y sus tipos han cambiado para ello:
 
 - `stack::Protocol` sustituye a `AsyncProtocol` y al trait síncrono, que no se usaba. No tiene `name`: el nombre se da a
