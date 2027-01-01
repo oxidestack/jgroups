@@ -2,11 +2,13 @@
 //! and lengths, copies, and `size()` against the written length.
 
 use jgroups::wire::address::Address;
-use jgroups::wire::header::{HeaderValue, NakAckHeader2, PING_GET_MBRS_REQ, PingHeader, TpHeader};
+use jgroups::wire::ids::BLOCKS_START_ID;
+use jgroups::wire::header::{ApplicationHeader, HeaderValue, NakAckHeader2, PING_GET_MBRS_REQ, PingHeader, TpHeader};
 use jgroups::wire::message::{
     FLAG_DONT_BUNDLE, FLAG_NO_FC, FLAG_NO_RELIABILITY, FLAG_OOB, Message, Payload, TRANSIENT_FLAG_DONT_LOOPBACK,
     TRANSIENT_FLAG_OOB_DELIVERED,
 };
+use jgroups::wire::stream::{WireReader, WireResult};
 
 /// `new BytesMessage(null, buf, offset, length)`.
 fn slice_of(buf: &[u8], offset: usize, length: usize) -> Message {
@@ -220,4 +222,57 @@ fn make_reply() {
     reply.src = msg.dest.clone();
     assert_eq!(reply.src, msg.dest);
     assert_eq!(reply.dest, msg.src);
+}
+
+#[test]
+fn set_buffer_with_null_buffer() {
+    let mut m1 = null_message();
+    m1.set_array(Some(b"bela".to_vec()), 1, 2); // dummy data with a non-0 offset and length
+    assert_eq!((parts(&m1).1, m1.length()), (1, 2));
+
+    m1.set_array(None, 1, 2); // the offset and length are ignored
+    assert_eq!(m1.payload, Payload::Bytes { array: None, offset: 0, length: 0 });
+    assert_eq!(m1.length(), 0);
+}
+
+#[test]
+#[should_panic(expected = "out of bounds")]
+fn invalid_offset() {
+    // Java's offset -1
+    null_message().set_array(Some(b"belaban".to_vec()), usize::MAX, 4);
+}
+
+#[test]
+#[should_panic(expected = "out of bounds")]
+fn invalid_length() {
+    null_message().set_array(Some(b"belaban".to_vec()), 3, 6);
+}
+
+/// `HeadersTest.DummyHeader`: a header with no body.
+#[derive(Debug)]
+struct Dummy;
+
+impl ApplicationHeader for Dummy {
+    const MAGIC_ID: i16 = 1600;
+    fn serialized_size(&self) -> usize {
+        0
+    }
+    fn write_to(&self, _out: &mut Vec<u8>) {}
+    fn try_read_from(_inp: &mut WireReader<'_>) -> WireResult<Dummy> {
+        Ok(Dummy)
+    }
+}
+
+#[test]
+fn copy_headers() {
+    let mut m1 = Message::bytes(None, b"hello".to_vec());
+    for id in [1, 2, 10, BLOCKS_START_ID, BLOCKS_START_ID + 10] {
+        m1.put_header(id, HeaderValue::application(Dummy));
+    }
+    let m2 = m1.copy_headers_from(BLOCKS_START_ID, &[]);
+    assert_eq!(m2.headers.len(), 2);
+    assert!(m2.get_header(BLOCKS_START_ID).is_some());
+    assert!(m2.get_header(BLOCKS_START_ID + 10).is_some());
+    assert_eq!(m2.payload, m1.payload);
+    assert_eq!(m1.headers.len(), 5);
 }
