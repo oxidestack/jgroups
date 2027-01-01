@@ -542,10 +542,7 @@ impl JChannel {
     /// takes `up_prot.up(msg)`'s ordinary path on the receiving end, `GMS.java:845-847`).
     /// `dest: None` is a cluster-wide multicast. A channel that is still connecting sends, as in JGroups.
     pub async fn send(&self, dest: Option<Address>, payload: Vec<u8>) -> Result<(), ChannelError> {
-        // `JChannel.checkClosedOrNotConnected`
-        if !matches!(self.state.load(std::sync::atomic::Ordering::SeqCst), 1 | 3) {
-            return Err(ChannelError("IllegalStateException: channel is not connected".into()));
-        }
+        self.check_closed_or_not_connected()?;
         let live = self.live();
         let local = live.gms.local_address();
         let decision = crate::transport::tp::decide_send(dest.as_ref(), Some(local), false, Some(live.shared.tcp.local_address()));
@@ -561,6 +558,15 @@ impl JChannel {
             live.shared.loop_back(msg, own).await;
         }
         Ok(())
+    }
+
+    /// `JChannel.checkClosedOrNotConnected`: a channel that is still connecting passes.
+    fn check_closed_or_not_connected(&self) -> Result<(), ChannelError> {
+        match self.state.load(std::sync::atomic::Ordering::SeqCst) {
+            1 | 3 => Ok(()),
+            2 => Err(ChannelError("IllegalStateException: channel is closed".into())),
+            _ => Err(ChannelError("IllegalStateException: channel is disconnected".into())),
+        }
     }
 
     /// Pulls the next delivered application message (a message with no GMS/discovery header),
@@ -603,6 +609,7 @@ impl JChannel {
     /// `crate::transport::tp::decide_send` and the stack already interpret
     /// them for [`send`](Self::send)'s own plain sends.
     pub async fn send_message(&self, mut msg: Message) -> Result<(), ChannelError> {
+        self.check_closed_or_not_connected()?;
         let live = self.live();
         if msg.src.is_none() {
             msg.src = Some(live.gms.local_address().clone());

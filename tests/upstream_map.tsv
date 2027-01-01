@@ -1461,4 +1461,5 @@ lib::transport::discard::tests::what_was_set_goes_to_the_protocol_of_the_next_co
 lib::transport::tcp::tests::the_address_of_a_departed_member_is_dropped_after_the_expiration	own	-	-
 channel_life_cycle_test::connecting_channel::send_is_accepted_while_connecting	own	-	-
 dropped_channel_test::a_dropped_channel_leaves_nothing_and_the_others_see_a_crash	own	-	-
+channel_test::send_message_needs_an_open_and_connected_channel	own	-	-
 lib::protocols::gms::protocol::tests::a_coordinator_ignores_a_late_join_response	own	-	-

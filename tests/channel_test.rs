@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jgroups::channel::JChannel;
+use jgroups::wire::message::Message;
 use jgroups::protocols::gms::MembershipListener;
 use jgroups::stack::BoxFuture;
 use jgroups::wire::view::View;
@@ -107,6 +108,20 @@ async fn send_on_a_closed_channel_fails() {
     ch.close().await;
     let err = ch.send(None, b"hello world".to_vec()).await.expect_err("closed");
     assert!(err.0.contains("IllegalStateException"), "{err}");
+}
+
+/// `JChannel.send(Message)` runs `checkClosedOrNotConnected`, whoever built the message.
+#[tokio::test(flavor = "multi_thread")]
+async fn send_message_needs_an_open_and_connected_channel() {
+    let ch = channel().await;
+    let send = || ch.send_message(Message::bytes(None, b"hello world".to_vec()));
+    assert_eq!(send().await.expect_err("never connected").0, "IllegalStateException: channel is disconnected");
+    ch.connect("ChannelTest::send_message").await.unwrap();
+    send().await.unwrap();
+    ch.disconnect().await;
+    assert_eq!(send().await.expect_err("disconnected").0, "IllegalStateException: channel is disconnected");
+    ch.close().await;
+    assert_eq!(send().await.expect_err("closed").0, "IllegalStateException: channel is closed");
 }
 
 /// `ViewChecker`: the channel's view equals the view it is told about.
