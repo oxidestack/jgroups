@@ -1,10 +1,9 @@
 //! `Unicast3`: the `stack::Protocol` face of UNICAST3 (`upstream/src/org/jgroups/protocols/UNICAST3.java`,
 //! 1488 lines) — per-peer reliable, in-order unicast delivery. Same narrowing rationale as
-//! `protocols::nakack2` (see its module doc comment): no JMX/stats, no
-//! `msg_cache`/queued-messages
-//! replay on a conn-id mismatch (a message that arrives before its connection is established is
-//! simply dropped after triggering `SEND_FIRST_SEQNO`; the periodic retransmit scan recovers it
-//! once the connection exists — an extra round trip, not an extra failure mode).
+//! `protocols::nakack2` (see its module doc comment): no JMX/stats.
+//!
+//! **Before the connection** (`msg_cache`): `DATA` that arrives before the first message of its connection asks for that
+//! message with `SEND_FIRST_SEQNO` and waits; when the connection is made, what waited goes into its window.
 //!
 //! **Batches and acks** (`addMessage`, `handleBatchReceived`, `triggerXmit`): what comes up in one pass
 //! ([`Protocol::up_all`]) is taken as the batches `TP` makes of a frame, the `OOB` messages of a peer and its regular
@@ -220,6 +219,9 @@ struct State {
     /// `xmit_task_map`: same one-round debounce as `protocols::nakack2::State::xmit_task_map`.
     xmit_task_map: HashMap<Address, i64>,
     ready: VecDeque<(Address, Message)>,
+    /// `UNICAST3.msg_cache`: `DATA` that came before the first message of its connection, per sender, in the order it
+    /// came. It goes into the window when the connection is made.
+    msg_cache: HashMap<Address, Vec<Message>>,
     /// `UNICAST3.last_sync_sent`: when each peer was last asked for its first message.
     last_sync_sent: HashMap<Address, Instant>,
     /// `UNICAST3.members`, `UNICAST3.java`'s own field, set from every `Event.VIEW_CHANGE` —
@@ -258,6 +260,7 @@ impl Unicast3 {
                 recv_conns: HashMap::new(),
                 xmit_task_map: HashMap::new(),
                 ready: VecDeque::new(),
+                msg_cache: HashMap::new(),
                 last_sync_sent: HashMap::new(),
                 members: Vec::new(),
             }),
@@ -799,6 +802,7 @@ fn add_data(
             if !touched.unknown.contains(sender) {
                 touched.unknown.push(sender.clone());
             }
+            st.msg_cache.entry(sender.clone()).or_default().push(msg);
             return;
         }
         // a fresh (or freshly restarted) connection always wins, even over an existing different conn_id
@@ -816,21 +820,40 @@ fn add_data(
     if touched.peers.last().is_none_or(|(peer, physical)| peer != sender || *physical != from) {
         touched.peers.push((sender.clone(), from.clone()));
     }
-    // An OOB message is stored as `DUMMY_OOB_MSG` and, when added, passed up at once, ahead of any gap before it
-    // (JGRP-377); `removeAndDeliver`'s filter drops the dummy later.
+    // `addQueuedMessages`: what waited for this connection goes in before the message that found it
+    if !st.msg_cache.is_empty()
+        && let Some(queued) = st.msg_cache.remove(sender)
+    {
+        for queued in queued {
+            if let Some(HeaderValue::Unicast(h)) = queued.get_header(PROT_ID_UNICAST3)
+                && h.conn_id == conn_id
+            {
+                let seqno = h.seqno;
+                add_message(conn, &mut st.ready, from.clone(), seqno, queued);
+            }
+        }
+    }
     if msg.is_flag_set(message::FLAG_OOB) {
         conn.pass.oob += 1;
-        if conn.table.admit(seqno) && conn.table.add(seqno, Message::dummy_oob()) {
-            st.ready.push_back((from, msg));
+    } else {
+        if conn.pass.oob > 0 && conn.pass.after_oob.is_none() {
+            conn.pass.after_oob = Some(conn.table.highest_deliverable());
         }
+        conn.pass.regular += 1;
+    }
+    add_message(conn, &mut st.ready, from, seqno, msg);
+}
+
+/// `UNICAST3.addMessage`. An OOB message is stored as `DUMMY_OOB_MSG` and, when added, passed up at once, ahead of any
+/// gap before it (JGRP-377); `removeAndDeliver`'s filter drops the dummy later.
+fn add_message(conn: &mut RecvConn, ready: &mut VecDeque<(Address, Message)>, from: Address, seqno: i64, msg: Message) {
+    if !conn.table.admit(seqno) {
         return;
     }
-    if conn.pass.oob > 0 && conn.pass.after_oob.is_none() {
-        conn.pass.after_oob = Some(conn.table.highest_deliverable());
-    }
-    conn.pass.regular += 1;
-    if conn.table.admit(seqno) {
+    if !msg.is_flag_set(message::FLAG_OOB) {
         conn.table.add(seqno, msg);
+    } else if conn.table.add(seqno, Message::dummy_oob()) {
+        ready.push_back((from, msg));
     }
 }
 
@@ -895,6 +918,8 @@ impl ViewListener for Unicast3 {
                 }
             }
             st.xmit_task_map.retain(|k, _| members.contains(k));
+            // JGroups keeps these until it stops; those of a member that left would never be used
+            st.msg_cache.retain(|k, _| members.contains(k));
             let interval = self.config.sync_min_interval;
             st.last_sync_sent.retain(|_, sent| sent.elapsed() < interval);
         })
@@ -916,7 +941,10 @@ impl Protocol for Unicast3 {
 
     /// `UNICAST3.stop`: what was received and not yet acknowledged is acknowledged while the transport still sends.
     fn stop<'a>(&'a self) -> BoxFuture<'a, ()> {
-        Box::pin(self.send_pending_acks())
+        Box::pin(async move {
+            self.send_pending_acks().await;
+            self.state.lock().await.msg_cache.clear();
+        })
     }
 
     fn drain_ready<'a>(&'a self) -> BoxFuture<'a, Vec<(Address, Message)>> {
@@ -1117,13 +1145,11 @@ mod tests {
         assert!(b.unicast3.drain_ready().await.is_empty()); // nothing accepted yet: no known connection
 
         a.recv_one().await; // A receives SEND_FIRST_SEQNO, resends #1 with first=true
-        b.recv_one().await; // B accepts #1, which was already buffering #2 behind it... no: #2 was dropped, not buffered
+        b.recv_one().await; // B accepts #1
 
-        // #1 alone is now deliverable; #2 was never buffered (see the module doc comment on
-        // msg_cache not being ported), so it's recovered by the ordinary retransmit-scan path, not
-        // asserted here — this test only proves the SEND_FIRST_SEQNO handshake itself.
+        // #2 waited for the connection, so both are deliverable
         let delivered = b.unicast3.drain_ready().await;
-        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered.len(), 2);
         match &delivered[0].1.payload {
             Payload::Bytes { array: Some(body), .. } => assert_eq!(body, b"1"),
             other => panic!("unexpected payload: {other:?}"),
