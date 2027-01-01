@@ -121,6 +121,7 @@ pub struct Nakack2 {
     tcp: Arc<dyn Transport>,
     config: Nakack2Config,
     state: Mutex<State>,
+    timer: std::sync::OnceLock<tokio::task::AbortHandle>,
 }
 
 impl Nakack2 {
@@ -142,6 +143,14 @@ impl Nakack2 {
                 skip_next_resend: false,
                 is_server: false,
             }),
+            timer: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Ends the periodic task, for a stack that stops.
+    pub(crate) fn stop_timer(&self) {
+        if let Some(timer) = self.timer.get() {
+            timer.abort();
         }
     }
 
@@ -155,7 +164,7 @@ impl Nakack2 {
         if interval.is_zero() {
             return; // xmit_interval=0 disables the task, matching upstream
         }
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             let mut ticker = tokio::time::interval(interval);
             ticker.tick().await; // first tick fires immediately; skip it, nothing to scan yet
             loop {
@@ -164,6 +173,7 @@ impl Nakack2 {
                 this.trigger_xmit().await;
             }
         });
+        let _ = self.timer.set(task.abort_handle());
     }
 
     /// `NAKACK2.send`, `NAKACK2.java`'s send path, this protocol's `down_message`.

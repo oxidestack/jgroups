@@ -52,6 +52,7 @@ use crate::transport::Transport;
 use crate::util::message_cache::MessageCache;
 use crate::util::seqno_list::SeqnoList;
 use crate::util::table::{Table, request_size};
+use crate::util::expiry_cache::ExpiryCache;
 use crate::wire::address::Address;
 use crate::wire::header::{HeaderValue, UnicastHeader3, UNICAST_ACK, UNICAST_CLOSE, UNICAST_DATA, UNICAST_SEND_FIRST_SEQNO, UNICAST_XMIT_REQ};
 use crate::wire::ids::PROT_ID_UNICAST3;
@@ -224,7 +225,7 @@ struct State {
     /// came. It goes into the window when the connection is made.
     msg_cache: MessageCache,
     /// `UNICAST3.last_sync_sent`: when each peer was last asked for its first message.
-    last_sync_sent: HashMap<Address, Instant>,
+    last_sync_sent: ExpiryCache<Address>,
     /// `UNICAST3.members`, `UNICAST3.java`'s own field, set from every `Event.VIEW_CHANGE` —
     /// `remove_send_connection` needs it to decide whether a removed peer is still worth sending
     /// `CLOSE` to (`UNICAST3.java:728-734`'s `if(members.contains(mbr))`).
@@ -243,6 +244,7 @@ pub struct Unicast3 {
     xmit_stopped: AtomicBool,
     /// `UNICAST3.startRetransmitTask`: the task runs at once.
     xmit_started: Arc<Notify>,
+    timer: std::sync::OnceLock<tokio::task::AbortHandle>,
 }
 
 impl Unicast3 {
@@ -251,6 +253,7 @@ impl Unicast3 {
         if config.xmit_interval.is_zero() {
             config.xmit_interval = Unicast3Config::default().xmit_interval;
         }
+        let sync_min_interval = config.sync_min_interval;
         Unicast3 {
             local_logical,
             tcp,
@@ -262,11 +265,19 @@ impl Unicast3 {
                 xmit_task_map: HashMap::new(),
                 ready: VecDeque::new(),
                 msg_cache: MessageCache::new(),
-                last_sync_sent: HashMap::new(),
+                last_sync_sent: ExpiryCache::new(sync_min_interval),
                 members: Vec::new(),
             }),
             xmit_stopped: AtomicBool::new(false),
             xmit_started: Arc::default(),
+            timer: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Ends the periodic task, for a stack that stops.
+    pub(crate) fn stop_timer(&self) {
+        if let Some(timer) = self.timer.get() {
+            timer.abort();
         }
     }
 
@@ -278,7 +289,7 @@ impl Unicast3 {
         let weak = Arc::downgrade(self);
         let interval = self.config.xmit_interval;
         let started = self.xmit_started.clone();
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             let mut ticker = tokio::time::interval(interval);
             ticker.tick().await;
             loop {
@@ -292,6 +303,7 @@ impl Unicast3 {
                 }
             }
         });
+        let _ = self.timer.set(task.abort_handle());
     }
 
     /// `UNICAST3.triggerXmit`, one run of the retransmit task.
@@ -423,13 +435,10 @@ impl Unicast3 {
             }
             deliver(&mut st, &peer, &from);
         }
-        let interval = self.config.sync_min_interval;
         let mut requests = std::mem::take(&mut touched.unknown);
         if !requests.is_empty() {
-            let now = Instant::now();
-            st.last_sync_sent.retain(|_, sent| now.duration_since(*sent) < interval);
-            requests.retain(|peer| !st.last_sync_sent.contains_key(peer));
-            st.last_sync_sent.extend(requests.iter().map(|peer| (peer.clone(), now)));
+            st.last_sync_sent.remove_expired_elements();
+            requests.retain(|peer| st.last_sync_sent.add_if_absent_or_expired(peer.clone()));
         }
         drop(st);
         for (peer, seqno, conn_id) in acks {
@@ -921,8 +930,7 @@ impl ViewListener for Unicast3 {
             st.xmit_task_map.retain(|k, _| members.contains(k));
             // JGroups keeps these until it stops; those of a member that left would never be used
             st.msg_cache.retain(|sender| members.contains(sender));
-            let interval = self.config.sync_min_interval;
-            st.last_sync_sent.retain(|_, sent| sent.elapsed() < interval);
+            st.last_sync_sent.remove_expired_elements();
         })
     }
 }

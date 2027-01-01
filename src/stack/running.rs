@@ -16,6 +16,7 @@ use super::registry::{self, ProtocolClass};
 use super::{BoxFuture, BuildError, Event, Protocol};
 use crate::conf::ProtocolConfig;
 use crate::protocols::fc::receipt::{is_flow_control, Owed, Receipt, Tally};
+use crate::protocols::discovery::Discovery;
 use crate::protocols::gms::MembershipListener;
 use crate::transport::tcp::server::Received;
 use crate::transport::{AddressFinder, Transport};
@@ -39,6 +40,16 @@ pub(super) struct Entry {
     /// `UFC` or `MFC`, or an application's protocol extending one: it counts the messages passing it.
     flow: bool,
     protocol: Arc<dyn Protocol>,
+    /// How an application's protocol was made.
+    origin: Option<Box<Origin>>,
+}
+
+/// What an application's protocol was made from.
+pub(super) struct Origin {
+    pub(super) class: ProtocolClass,
+    pub(super) config: ProtocolConfig,
+    pub(super) id: i16,
+    pub(super) discovery: Option<Arc<dyn Discovery>>,
 }
 
 impl Entry {
@@ -46,25 +57,59 @@ impl Entry {
         let silent = !application && name == "SHARED_LOOPBACK_PING";
         let flow = is_flow_control(&*protocol);
         let lifecycle = application || matches!(name, "FD_SOCK2" | "UNICAST3");
-        Entry { key, name: name.into(), application, lifecycle, fans_out: protocol.fans_out(), silent, flow, protocol }
+        Entry { key, name: name.into(), application, lifecycle, fans_out: protocol.fans_out(), silent, flow, protocol, origin: None }
+    }
+
+    /// An application's protocol, made by `origin`'s class.
+    pub(super) fn made(key: u64, name: &str, protocol: Arc<dyn Protocol>, origin: Origin) -> Entry {
+        Entry { origin: Some(Box::new(origin)), ..Entry::new(key, name, true, protocol) }
+    }
+
+    pub(super) fn key(&self) -> u64 {
+        self.key
+    }
+
+    pub(super) fn discovery(&self) -> Option<Arc<dyn Discovery>> {
+        self.origin.as_ref().and_then(|o| o.discovery.clone())
+    }
+
+    /// The application's protocol as a renewed stack has it: `None` when it is the same one, as a rule. One that
+    /// extends a ported protocol, or took its address as it was made, is made anew: the ported protocol inside has no
+    /// way to learn the new address.
+    pub(super) fn remade(&self, stack: &Arc<RunningStack>) -> Result<Option<Arc<Entry>>, BuildError> {
+        let Some(origin) = &self.origin else { return Ok(None) };
+        if self.protocol.base().is_none() && !origin.class.keeps_address() {
+            return Ok(None);
+        }
+        let created = origin.class.create(&origin.config, &stack.context(self.key, origin.id))?;
+        let origin = Origin { class: origin.class.clone(), config: origin.config.clone(), id: origin.id, discovery: created.discovery };
+        Ok(Some(Arc::new(Entry::made(self.key, &self.name, created.protocol, origin))))
     }
 }
 
 /// The protocols above the transport, bottom first: a stack configuration's own order.
 type Chain = Vec<Arc<Entry>>;
 
-/// A channel's stack: its protocols, and the transport below them.
+/// A channel's stack: its protocols, and the transport below them. It is the channel's for good, as JGroups's
+/// `ProtocolStack` is: a `connect` after a `disconnect` gives it a new transport, address and ported protocols, and the
+/// application's protocols stay in it.
 pub struct RunningStack {
-    chain: RwLock<Arc<Chain>>,
+    links: RwLock<Arc<Links>>,
     transport_name: &'static str,
-    transport: Arc<dyn Transport>,
-    local_address: Address,
     is_coord: Arc<AtomicBool>,
     /// Whether the chain has a protocol of the application's. Read by every message a ported protocol sends of its own
     /// accord, which without one goes straight to the transport.
     open: Arc<AtomicBool>,
     started: AtomicBool,
     next_key: AtomicU64,
+}
+
+/// What a pass takes at once: the protocols and what they stand on.
+#[derive(Clone)]
+struct Links {
+    chain: Arc<Chain>,
+    transport: Arc<dyn Transport>,
+    local_address: Address,
     /// Messages a protocol passes up of its own accord, for the receive task.
     raised: mpsc::UnboundedSender<Raised>,
 }
@@ -76,6 +121,8 @@ type Raised = (u64, Message);
 pub(crate) struct Incoming {
     pub(crate) frames: mpsc::UnboundedReceiver<Received>,
     raised: mpsc::UnboundedReceiver<Raised>,
+    transport: Arc<dyn Transport>,
+    local_address: Address,
 }
 
 impl RunningStack {
@@ -84,39 +131,87 @@ impl RunningStack {
         is_coord: Arc<AtomicBool>, first_free_key: u64,
     ) -> (Arc<RunningStack>, Incoming) {
         let (raised, raised_rx) = mpsc::unbounded_channel();
+        let links = Links { chain: Arc::default(), transport: transport.clone(), local_address: local_address.clone(), raised };
         let stack = RunningStack {
-            chain: RwLock::default(),
+            links: RwLock::new(Arc::new(links)),
             transport_name,
-            transport,
-            local_address,
             is_coord,
             open: Arc::default(),
             started: AtomicBool::new(false),
             next_key: AtomicU64::new(first_free_key),
-            raised,
         };
-        (Arc::new(stack), Incoming { frames, raised: raised_rx })
+        (Arc::new(stack), Incoming { frames, raised: raised_rx, transport, local_address })
+    }
+
+    /// Puts a new transport and address under the stopped stack; the protocols follow with [`set_chain`] or
+    /// [`renew_chain`](Self::renew_chain). Returns what the next receive task takes messages from.
+    pub(super) fn relink(
+        &self, transport: Arc<dyn Transport>, frames: mpsc::UnboundedReceiver<Received>, local_address: Address,
+    ) -> Incoming {
+        let (raised, raised_rx) = mpsc::unbounded_channel();
+        let mut current = self.links.write().unwrap_or_else(|e| e.into_inner());
+        let links = Links { chain: current.chain.clone(), transport: transport.clone(), local_address: local_address.clone(), raised };
+        *current = Arc::new(links);
+        self.is_coord.store(false, Ordering::SeqCst);
+        Incoming { frames, raised: raised_rx, transport, local_address }
     }
 
     pub(super) fn set_chain(&self, chain: Chain) {
-        let mut current = self.chain.write().unwrap_or_else(|e| e.into_inner());
-        self.open.store(chain.iter().any(|e| e.application), Ordering::Release);
-        *current = Arc::new(chain);
+        // only the build and the renewal call this, and neither fails here
+        let _ = self.edit(|current| {
+            *current = chain;
+            Ok(())
+        });
     }
 
-    fn chain(&self) -> Arc<Chain> {
-        self.chain.read().unwrap_or_else(|e| e.into_inner()).clone()
+    /// The chain with each ported protocol replaced by the one of its key in `ported`, and each application's by the
+    /// one in `remade`, if any. What was put in or taken out stays so.
+    pub(super) fn renew_chain(&self, ported: &[Arc<Entry>], remade: &[Arc<Entry>]) {
+        let _ = self.edit(|current| {
+            for entry in current.iter_mut() {
+                let from = if entry.application { remade } else { ported };
+                if let Some(new) = from.iter().find(|new| new.key == entry.key) {
+                    *entry = new.clone();
+                }
+            }
+            Ok(())
+        });
+    }
+
+    fn links(&self) -> Arc<Links> {
+        self.links.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(super) fn chain(&self) -> Arc<Chain> {
+        self.links().chain.clone()
+    }
+
+    pub(super) fn coordinator_flag(&self) -> &Arc<AtomicBool> {
+        &self.is_coord
     }
 
     pub(super) fn context(self: &Arc<Self>, key: u64, id: i16) -> ProtocolContext {
-        let transport = self.transport_below(key);
-        ProtocolContext { stack: Arc::downgrade(self), key, id, local_address: self.local_address.clone(), transport, is_coord: self.is_coord.clone() }
+        let links = self.links();
+        let transport = Arc::new(TransportBelow {
+            stack: Arc::downgrade(self), key, open: self.open.clone(), transport: links.transport.clone(), follow: true,
+        });
+        ProtocolContext {
+            stack: Arc::downgrade(self), key, id, born: links.local_address.clone(), transport, is_coord: self.is_coord.clone(),
+        }
     }
 
-    /// The transport for the protocol with this key: what the protocol sends to it passes the application's protocols
-    /// in between, as the messages the stack sends down do.
+    /// The transport for the ported protocol with this key: what the protocol sends to it passes the application's
+    /// protocols in between, as the messages the stack sends down do.
     pub(super) fn transport_below(self: &Arc<Self>, key: u64) -> Arc<dyn Transport> {
-        Arc::new(TransportBelow { stack: Arc::downgrade(self), key, open: self.open.clone(), transport: self.transport.clone() })
+        let transport = self.links().transport.clone();
+        Arc::new(TransportBelow { stack: Arc::downgrade(self), key, open: self.open.clone(), transport, follow: false })
+    }
+
+    /// `TP.clearLogicalAddressCache`: the transport forgets where the members are and asks discovery again. JGroups
+    /// names it for tests only.
+    pub async fn clear_logical_address_cache(&self) {
+        let links = self.links();
+        links.transport.clear_logical_address_cache().await
     }
 
     // ------------------------------- what the stack is made of -------------------------------
@@ -188,15 +283,16 @@ impl RunningStack {
         let config = ProtocolConfig::new(class.name());
         let context = self.context(key, registry::protocol_id(class.name()));
         let created = class.create(&config, &context)?;
-        Ok(Arc::new(Entry::new(key, registry::short_name(class.name()), true, created.protocol)))
+        let origin = Origin { class: class.clone(), config, id: context.id, discovery: created.discovery };
+        Ok(Arc::new(Entry::made(key, registry::short_name(class.name()), created.protocol, origin)))
     }
 
     fn edit<T>(&self, change: impl FnOnce(&mut Chain) -> Result<T, BuildError>) -> Result<T, BuildError> {
-        let mut current = self.chain.write().unwrap_or_else(|e| e.into_inner());
-        let mut chain = Chain::clone(&current);
+        let mut current = self.links.write().unwrap_or_else(|e| e.into_inner());
+        let mut chain = Chain::clone(&current.chain);
         let result = change(&mut chain)?;
         self.open.store(chain.iter().any(|e| e.application), Ordering::Release);
-        *current = Arc::new(chain);
+        *current = Arc::new(Links { chain: Arc::new(chain), ..Links::clone(&current) });
         Ok(result)
     }
 
@@ -266,12 +362,12 @@ impl RunningStack {
                 Some((key, msg)) = incoming.raised.recv() => {
                     let chain = self.chain();
                     let Some(at) = chain.iter().position(|e| e.key == key) else { continue };
-                    let sender = msg.src.clone().unwrap_or_else(|| self.local_address.clone());
+                    let sender = msg.src.clone().unwrap_or_else(|| incoming.local_address.clone());
                     (at + 1, vec![(sender, msg)])
                 }
                 // one frame can carry several messages (JGroups' bundler sends `LIST` frames)
                 frame = incoming.frames.recv() => match frame {
-                    Some(frame) => (0, self.decode(frame).await),
+                    Some(frame) => (0, decode(&*incoming.transport, &incoming.local_address, frame).await),
                     None => return,
                 },
             };
@@ -281,7 +377,7 @@ impl RunningStack {
                 while messages.len() < MAX_MERGED
                     && let Ok(frame) = incoming.frames.try_recv()
                 {
-                    let more = self.decode(frame).await;
+                    let more = decode(&*incoming.transport, &incoming.local_address, frame).await;
                     if more.iter().all(|m| mergeable(m) && m.0 == messages[0].0 && m.1.src == messages[0].1.src) {
                         messages.extend(more);
                     } else {
@@ -311,22 +407,11 @@ impl RunningStack {
         }
     }
 
-    /// The messages of a frame, without those of a round-trip-time measurement.
-    async fn decode(&self, (sender, bytes): Received) -> Vec<(Address, Message)> {
-        let mut messages = self.transport.decode_received_all(sender, &bytes);
-        for (to, mut answer) in self.transport.take_round_trips(&mut messages) {
-            answer.src = Some(self.local_address.clone());
-            // a lost answer is a lost sample, no more
-            let _ = self.transport.send_wire(Some(&to), &answer).await;
-        }
-        messages
-    }
-
     /// Takes a message of the application's down the whole stack and sends what comes out. Returns what this member is
     /// owed for its own copy: the caller loops that back with it, or drops it.
     pub(crate) async fn send(&self, msg: Message) -> std::io::Result<Tally> {
-        let chain = self.chain();
-        self.send_below(&chain, chain.len(), msg).await
+        let links = self.links();
+        self.send_below(&links, links.chain.len(), msg).await
     }
 
     /// A unicast to this member never goes down the stack; flow control counts it all the same. `FRAG2` cuts it as it
@@ -340,47 +425,56 @@ impl RunningStack {
         tally
     }
 
-    async fn physical(&self, dest: Address) -> Option<Address> {
-        // discovery addresses a peer it knows no member of yet
-        if let Address::IpAddress { .. } = dest { Some(dest) } else { self.transport.physical_for(&dest).await }
-    }
-
-    async fn send_below(&self, chain: &Chain, below: usize, msg: Message) -> std::io::Result<Tally> {
+    async fn send_below(&self, links: &Links, below: usize, msg: Message) -> std::io::Result<Tally> {
         // every fragment `FRAG2` makes keeps the destination
         let dest = msg.dest.clone();
         let mut tally = Tally::default();
-        let below = &chain[..below];
+        let below = &links.chain[..below];
         // With flow control under a protocol that fans out, each fragment goes to the wire before the next one asks
         // for credits: the receiver returns none for what it has not been sent.
         let split = below.iter().rposition(|e| e.fans_out).filter(|at| below[..*at].iter().any(|e| e.flow));
         let Some(at) = split else {
             let messages = down(below.iter().rev(), msg, &mut tally).await;
-            self.send_all(dest, &messages).await?;
+            send_all(&*links.transport, dest, &messages).await?;
             return Ok(tally);
         };
         for fragment in down(below[at..].iter().rev(), msg, &mut tally).await {
             let messages = down(below[..at].iter().rev(), fragment, &mut tally).await;
-            self.send_all(dest.clone(), &messages).await?;
+            send_all(&*links.transport, dest.clone(), &messages).await?;
         }
         Ok(tally)
     }
+}
 
-    async fn send_all(&self, dest: Option<Address>, messages: &[Message]) -> std::io::Result<()> {
-        let Some(dest) = dest else {
-            for msg in messages {
-                self.transport.send_wire(None, msg).await?;
-            }
-            return Ok(());
-        };
-        if !messages.is_empty()
-            && let Some(physical) = self.physical(dest).await
-        {
-            for msg in messages {
-                self.transport.send_wire(Some(&physical), msg).await?;
-            }
+async fn send_all(transport: &dyn Transport, dest: Option<Address>, messages: &[Message]) -> std::io::Result<()> {
+    let Some(dest) = dest else {
+        for msg in messages {
+            transport.send_wire(None, msg).await?;
         }
-        Ok(())
+        return Ok(());
+    };
+    if messages.is_empty() {
+        return Ok(());
     }
+    // discovery addresses a peer it knows no member of yet
+    let physical = if let Address::IpAddress { .. } = dest { Some(dest) } else { transport.physical_for(&dest).await };
+    if let Some(physical) = physical {
+        for msg in messages {
+            transport.send_wire(Some(&physical), msg).await?;
+        }
+    }
+    Ok(())
+}
+
+/// The messages of a frame, without those of a round-trip-time measurement.
+async fn decode(transport: &dyn Transport, local_address: &Address, (sender, bytes): Received) -> Vec<(Address, Message)> {
+    let mut messages = transport.decode_received_all(sender, &bytes);
+    for (to, mut answer) in transport.take_round_trips(&mut messages) {
+        answer.src = Some(local_address.clone());
+        // a lost answer is a lost sample, no more
+        let _ = transport.send_wire(Some(&to), &answer).await;
+    }
+    messages
 }
 
 /// How many messages the receive task takes up the stack at a time, unless one frame has more.
@@ -538,6 +632,9 @@ struct TransportBelow {
     key: u64,
     open: Arc<AtomicBool>,
     transport: Arc<dyn Transport>,
+    /// For a [`ProtocolContext`], which an application's protocol keeps across a reconnect: what it asks goes to the
+    /// stack's transport of the moment. `local_address` stays that of `transport`.
+    follow: bool,
 }
 
 impl TransportBelow {
@@ -550,6 +647,38 @@ impl TransportBelow {
         let at = chain.iter().position(|e| e.key == self.key)?;
         chain[..at].iter().any(|e| e.application).then_some((chain, at))
     }
+
+    /// The stack's transport, for one that follows it.
+    fn current(&self) -> Option<Arc<dyn Transport>> {
+        if !self.follow {
+            return None;
+        }
+        Some(self.stack.upgrade()?.links().transport.clone())
+    }
+
+    fn send_through<'a>(
+        &'a self, transport: &'a Arc<dyn Transport>, physical_dest: Option<&'a Address>, msg: &'a Message,
+    ) -> BoxFuture<'a, std::io::Result<()>> {
+        let Some((chain, at)) = self.chain_below() else { return transport.send_wire(physical_dest, msg) };
+        Box::pin(async move {
+            // what a ported protocol sends of its own accord has no looped back copy: it is paid for at once
+            let mut tally = Tally::default();
+            for msg in down(chain[..at].iter().rev().filter(|e| e.application), msg.clone(), &mut tally).await {
+                transport.send_wire(physical_dest, &msg).await?;
+            }
+            Ok(())
+        })
+    }
+}
+
+/// One method of the transport of the moment, boxed again only for a [`TransportBelow`] that follows the stack.
+macro_rules! follow {
+    ($self:ident, $method:ident($($arg:expr),*)) => {
+        match $self.current() {
+            Some(transport) => Box::pin(async move { transport.$method($($arg),*).await }),
+            None => $self.transport.$method($($arg),*),
+        }
+    };
 }
 
 impl Transport for TransportBelow {
@@ -557,45 +686,43 @@ impl Transport for TransportBelow {
         self.transport.local_address()
     }
     fn connect(&self, cluster_name: &str) {
-        self.transport.connect(cluster_name)
+        self.current().as_ref().unwrap_or(&self.transport).connect(cluster_name)
     }
     fn remember_physical<'a>(&'a self, logical: Address, physical: Address) -> BoxFuture<'a, ()> {
-        self.transport.remember_physical(logical, physical)
+        follow!(self, remember_physical(logical, physical))
     }
     fn physical_for<'a>(&'a self, logical: &'a Address) -> BoxFuture<'a, Option<Address>> {
-        self.transport.physical_for(logical)
+        follow!(self, physical_for(logical))
     }
     fn cached_physical<'a>(&'a self, logical: &'a Address) -> BoxFuture<'a, Option<Address>> {
-        self.transport.cached_physical(logical)
+        follow!(self, cached_physical(logical))
+    }
+    fn clear_logical_address_cache<'a>(&'a self) -> BoxFuture<'a, ()> {
+        follow!(self, clear_logical_address_cache())
     }
     fn set_address_finder(&self, finder: AddressFinder) {
-        self.transport.set_address_finder(finder)
+        self.current().as_ref().unwrap_or(&self.transport).set_address_finder(finder)
     }
     fn set_view_members<'a>(&'a self, members: &'a [Address]) -> BoxFuture<'a, ()> {
-        self.transport.set_view_members(members)
+        follow!(self, set_view_members(members))
     }
     fn send_wire<'a>(&'a self, physical_dest: Option<&'a Address>, msg: &'a Message) -> BoxFuture<'a, std::io::Result<()>> {
-        let Some((chain, at)) = self.chain_below() else { return self.transport.send_wire(physical_dest, msg) };
-        Box::pin(async move {
-            // what a ported protocol sends of its own accord has no looped back copy: it is paid for at once
-            let mut tally = Tally::default();
-            for msg in down(chain[..at].iter().rev().filter(|e| e.application), msg.clone(), &mut tally).await {
-                self.transport.send_wire(physical_dest, &msg).await?;
-            }
-            Ok(())
-        })
+        match self.current() {
+            Some(transport) => Box::pin(async move { self.send_through(&transport, physical_dest, msg).await }),
+            None => self.send_through(&self.transport, physical_dest, msg),
+        }
     }
     fn send_queue(&self) -> Option<(usize, usize)> {
-        self.transport.send_queue()
+        self.current().as_ref().unwrap_or(&self.transport).send_queue()
     }
     fn decode_received(&self, sender: Address, bytes: &[u8]) -> Option<(Address, Message)> {
-        self.transport.decode_received(sender, bytes)
+        self.current().as_ref().unwrap_or(&self.transport).decode_received(sender, bytes)
     }
     fn decode_received_all(&self, sender: Address, bytes: &[u8]) -> Vec<(Address, Message)> {
-        self.transport.decode_received_all(sender, bytes)
+        self.current().as_ref().unwrap_or(&self.transport).decode_received_all(sender, bytes)
     }
     fn stop<'a>(&'a self) -> BoxFuture<'a, ()> {
-        self.transport.stop()
+        follow!(self, stop())
     }
 }
 
@@ -607,7 +734,8 @@ pub struct ProtocolContext {
     stack: Weak<RunningStack>,
     key: u64,
     id: i16,
-    local_address: Address,
+    /// The address the stack had when the protocol was made.
+    born: Address,
     transport: Arc<dyn Transport>,
     is_coord: Arc<AtomicBool>,
 }
@@ -619,22 +747,23 @@ impl ProtocolContext {
         self.id
     }
 
-    /// `Protocol.getAddress()`: this member.
-    pub fn local_address(&self) -> &Address {
-        &self.local_address
+    /// `Protocol.getAddress()`: this member. A `connect` after a `disconnect` gives it a new address, so ask each time
+    /// it is needed.
+    pub fn local_address(&self) -> Address {
+        self.stack.upgrade().map_or_else(|| self.born.clone(), |stack| stack.links().local_address.clone())
     }
 
     /// `down_prot.down(msg)`: sends a message through the protocols below this one. Its destination is a member, or
     /// `None` for every other member. Once the channel is gone it goes nowhere.
     pub async fn down(&self, mut msg: Message) -> std::io::Result<()> {
         let Some(stack) = self.stack.upgrade() else { return Ok(()) };
-        let chain = stack.chain();
-        let Some(at) = chain.iter().position(|e| e.key == self.key) else { return Ok(()) };
+        let links = stack.links();
+        let Some(at) = links.chain.iter().position(|e| e.key == self.key) else { return Ok(()) };
         if msg.src.is_none() {
-            msg.src = Some(self.local_address.clone());
+            msg.src = Some(links.local_address.clone());
         }
         // nothing is looped back from here: what this member owes itself is paid as the receipts drop
-        stack.send_below(&chain, at, msg).await.map(drop)
+        stack.send_below(&links, at, msg).await.map(drop)
     }
 
     /// `up_prot.up(msg)`: passes a message up from this protocol, to the application if no protocol above takes it. It
@@ -642,12 +771,13 @@ impl ProtocolContext {
     /// [`up_message`](Protocol::up_message).
     pub fn up(&self, msg: Message) {
         if let Some(stack) = self.stack.upgrade() {
-            let _ = stack.raised.send((self.key, msg));
+            let _ = stack.links().raised.send((self.key, msg));
         }
     }
 
     /// The transport as this protocol reaches it: for a ported protocol to extend, whose constructor asks for one, and
-    /// for the members' physical addresses.
+    /// for the members' physical addresses. It is the stack's transport of the moment, but for its `local_address`,
+    /// which is the one of the time the protocol was made.
     pub fn transport(&self) -> &Arc<dyn Transport> {
         &self.transport
     }

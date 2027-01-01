@@ -101,7 +101,7 @@ async fn discard(flag: bool, channels: &[&JChannel]) {
 }
 
 fn find_channel<'a>(mbr: &Address, channels: &[&'a JChannel]) -> &'a JChannel {
-    channels.iter().find(|ch| ch.local_address() == mbr).copied().expect("channel for address")
+    channels.iter().find(|ch| ch.local_address() == *mbr).copied().expect("channel for address")
 }
 
 /// `Membership.add(...).sort().elementAt(0)`
@@ -172,8 +172,8 @@ async fn split_in_the_middle() {
     inject_view(&v2, &[c, d]).await;
     wait_until_same_view(Duration::from_secs(10), &[a, b]).await;
     wait_until_same_view(Duration::from_secs(10), &[c, d]).await;
-    let leader_one = smallest(&[a.local_address(), b.local_address()]);
-    let leader_two = smallest(&[c.local_address(), d.local_address()]);
+    let leader_one = smallest(&[&a.local_address(), &b.local_address()]);
+    let leader_two = smallest(&[&c.local_address(), &d.local_address()]);
 
     for _ in 0..20 {
         let mut all_four = true;
@@ -253,7 +253,7 @@ async fn merge_with_asymmetric_views_coord_isolated() {
     assert_eq!(subgroups.len(), 2, "{subgroups:?}");
     for view in &subgroups {
         let has = |m: &Address| view.contains_member(m);
-        assert!(has(a.local_address()) || (has(b.local_address()) && has(c.local_address()) && has(d.local_address())), "{view:?}");
+        assert!(has(&a.local_address()) || (has(&b.local_address()) && has(&c.local_address()) && has(&d.local_address())), "{view:?}");
     }
     close_all(&all).await;
 }
@@ -283,22 +283,22 @@ async fn views_by_same_coord() {
     let (a, b, c, d) = (&chs[0], &chs[1], &chs[2], &chs[3]);
     let am = |n: &[&Address]| n.iter().map(|x| (*x).clone()).collect::<Vec<_>>();
     let (aa, ba, ca, da) = (a.local_address(), b.local_address(), c.local_address(), d.local_address());
-    let v1 = View::create(aa.clone(), 6, am(&[aa, ba, ca, da]));
-    let v2 = View::create(aa.clone(), 7, am(&[aa, ba, ca]));
-    let v3 = View::create(aa.clone(), 8, am(&[aa, ba]));
-    let v4 = View::create(aa.clone(), 9, am(&[aa]));
+    let v1 = View::create(aa.clone(), 6, am(&[&aa, &ba, &ca, &da]));
+    let v2 = View::create(aa.clone(), 7, am(&[&aa, &ba, &ca]));
+    let v3 = View::create(aa.clone(), 8, am(&[&aa, &ba]));
+    let v4 = View::create(aa.clone(), 9, am(&[&aa]));
 
     close_all(&[b, c, d]).await; // not interested in those...
 
     for view in [&v1, &v2, &v4, &v3] {
-        inject_info(a, &info_msg(aa, view)).await;
+        inject_info(a, &info_msg(&aa, view)).await;
     }
     a.merge3().unwrap().check_inconsistencies().await; // no merge will happen
 
     wait_until_same_view(Duration::from_secs(10), &[a]).await;
     let v = a.view().await.unwrap();
     assert_eq!(v.size(), 1, "{v:?}");
-    assert!(v.contains_member(aa));
+    assert!(v.contains_member(&aa));
     close_all(&[a]).await;
 }
 
@@ -432,7 +432,7 @@ async fn merge_with_incomplete_infos() {
     wait_until_same_view(Duration::from_secs(10), &[c]).await;
 
     // B sends the INFO message to C
-    inject_info(c, &info_msg(b.local_address(), &one)).await;
+    inject_info(c, &info_msg(&b.local_address(), &one)).await;
     enable_info_sender(true, &[a, b, c]).await;
 
     wait_until_same_view(Duration::from_secs(30), &[a, b, c]).await;

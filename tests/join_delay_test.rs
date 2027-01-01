@@ -96,7 +96,7 @@ async fn delayed_join_response(join_timeout: Duration, delay_join_req: Duration,
     // below.
     let a = JChannel::new(&stack_xml(0, "", 2000)).await.unwrap();
     a.connect("DelayJoin").await.unwrap();
-    let a_port = physical_port(a.physical_address());
+    let a_port = physical_port(&a.physical_address());
 
     a.stack().insert(ProtocolClass::instance("DELAY_JOIN_REQ", Arc::new(DelayJoinReq { delay: delay_join_req, gms: a.gms() })), Position::Below, "GMS").await.unwrap();
 
@@ -112,8 +112,8 @@ async fn delayed_join_response(join_timeout: Duration, delay_join_req: Duration,
     let tolerated = join_timeout + delay_join_req + tolerance;
     assert!(elapsed <= tolerated, "join took {elapsed:?}, tolerated {tolerated:?}");
     assert_eq!(view.size(), 2, "B's view: {view:?}");
-    assert!(view.contains_member(a.local_address()));
-    assert!(view.contains_member(b.local_address()));
+    assert!(view.contains_member(&a.local_address()));
+    assert!(view.contains_member(&b.local_address()));
     assert_eq!(b.view().await.unwrap(), view);
 
     a.disconnect().await;
@@ -155,7 +155,7 @@ async fn delayed_join_response_within_the_first_wait_needs_no_retry() {
 async fn literal_delayed_join_response(join_timeout_ms: u64, delay_ms: u64, tolerance_ms: u64) {
     let a = JChannel::new(&stack_xml(0, "", 2000)).await.unwrap();
     a.connect("JoinTest").await.unwrap();
-    let a_port = physical_port(a.physical_address());
+    let a_port = physical_port(&a.physical_address());
     let b = JChannel::new(&stack_xml(0, &format!("127.0.0.1[{a_port}]"), join_timeout_ms)).await.unwrap();
     b.connect("JoinTest").await.unwrap();
 
@@ -198,7 +198,7 @@ async fn literal_delayed_join_response4() {
 async fn connect_to_a_second_cluster_while_connected_is_a_noop() {
     let a = JChannel::new(&stack_xml(0, "", 2000)).await.unwrap();
     a.connect("JoinTest").await.unwrap();
-    let a_port = physical_port(a.physical_address());
+    let a_port = physical_port(&a.physical_address());
     let b = JChannel::new(&stack_xml(0, &format!("127.0.0.1[{a_port}]"), 2000)).await.unwrap();
     b.connect("JoinTest").await.unwrap();
     let va = a.connect("JoinTest-2").await.unwrap();

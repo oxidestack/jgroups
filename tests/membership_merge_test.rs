@@ -31,7 +31,7 @@ async fn views_by_coordinator(channels: &[&JChannel]) -> HashMap<Address, View> 
 fn smallest<'a>(channels: &[&'a JChannel]) -> &'a JChannel {
     channels
         .iter()
-        .min_by(|a, b| a.local_address().compare_to(b.local_address()))
+        .min_by(|a, b| a.local_address().compare_to(&b.local_address()))
         .copied()
         .unwrap()
 }
@@ -85,7 +85,7 @@ mod gms_merge_test {
         assert!(gms.merge_id().is_none());
         let mut members = Vec::new();
         jgroups::wire::address::write_addresses(
-            std::slice::from_ref(c1.local_address()),
+            std::slice::from_ref(&c1.local_address()),
             &mut members,
         );
         // the leader dies after its MERGE_REQ: no MergeView and no CANCEL_MERGE follows
@@ -263,15 +263,15 @@ mod merge_test3 {
         let (first, second) = (sorted(&all[..3]), sorted(&all[3..]));
         let (first_coord, second_coord) = (first[0].clone(), second[0].clone());
         let (busy_first, busy_second) = (first[1].clone(), second[2].clone());
-        let by_address = |a: &Address| *all.iter().find(|c| c.local_address() == a).unwrap();
+        let by_address = |a: &Address| *all.iter().find(|c| c.local_address() == *a).unwrap();
         let busy = [by_address(&busy_first), by_address(&busy_second)];
 
         // `getMerger().setMergeId(null, id)`: a GET_DIGEST_REQ of a merge puts a member into it
-        let busy_id = merge_id(all[0].local_address(), 1000);
+        let busy_id = merge_id(&all[0].local_address(), 1000);
         for ch in busy {
             gms_receives(
                 ch,
-                ch.local_address(),
+                &ch.local_address(),
                 GMS_GET_DIGEST_REQ,
                 busy_id.clone(),
                 Vec::new(),
@@ -288,7 +288,7 @@ mod merge_test3 {
         let expected: Vec<usize> = all
             .iter()
             .map(|c| {
-                if *c.local_address() == busy_first || *c.local_address() == busy_second {
+                if c.local_address() == busy_first || c.local_address() == busy_second {
                     3
                 } else {
                     4
@@ -309,7 +309,7 @@ mod merge_test3 {
         for ch in busy {
             gms_receives(
                 ch,
-                ch.local_address(),
+                &ch.local_address(),
                 GMS_CANCEL_MERGE,
                 busy_id.clone(),
                 Vec::new(),

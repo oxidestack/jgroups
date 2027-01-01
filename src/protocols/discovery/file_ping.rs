@@ -244,11 +244,12 @@ pub fn class_with_hooks(name: &str, config: FilePingConfig, hooks: Arc<dyn PingH
         config.apply(attributes)?;
         Ok(FilePing::new(context.clone(), config, Store::Files, hooks.clone()))
     })
+    .made_anew()
 }
 
 impl FilePing {
     pub(super) fn new(context: ProtocolContext, config: FilePingConfig, store: Store, hooks: Arc<dyn PingHooks>) -> Arc<FilePing> {
-        let local = hooks.address(context.local_address().clone());
+        let local = hooks.address(context.local_address());
         Arc::new_cyclic(|me| FilePing {
             context,
             config,

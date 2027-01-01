@@ -43,7 +43,7 @@ async fn node(sockets: Arc<Counting>, initial_hosts: &str) -> JChannel {
 async fn the_transport_takes_its_sockets_from_the_factory() {
     let (first, second) = (Arc::new(Counting::default()), Arc::new(Counting::default()));
     let a = node(first.clone(), "").await;
-    let Address::IpAddress { port, .. } = *a.physical_address() else { panic!("TCP's address is an IpAddress") };
+    let Address::IpAddress { port, .. } = a.physical_address() else { panic!("TCP's address is an IpAddress") };
     let b = node(second.clone(), &format!("127.0.0.1[{port}]")).await;
 
     assert_eq!(b.view().await.expect("a view").members.len(), 2);

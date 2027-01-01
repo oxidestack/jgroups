@@ -114,7 +114,7 @@ async fn coordinator_leave_hands_over_to_the_next_member() {
     let remaining: Vec<&JChannel> = channels[1..].iter().collect();
     wait_until_same_view_of(&remaining, Some(NUM - 1), Duration::from_secs(5)).await;
     for ch in &remaining {
-        assert_view(ch, NUM - 1, channels[1].local_address()).await;
+        assert_view(ch, NUM - 1, &channels[1].local_address()).await;
     }
     for ch in &channels[1..] {
         ch.disconnect().await;
@@ -129,7 +129,7 @@ async fn participant_leave_keeps_the_coordinator() {
     let remaining: Vec<&JChannel> = channels.iter().enumerate().filter(|(i, _)| *i != 2).map(|(_, c)| c).collect();
     wait_until_same_view_of(&remaining, Some(NUM - 1), Duration::from_secs(5)).await;
     for ch in &remaining {
-        assert_view(ch, NUM - 1, channels[0].local_address()).await;
+        assert_view(ch, NUM - 1, &channels[0].local_address()).await;
     }
     for ch in &remaining {
         ch.disconnect().await;
@@ -263,7 +263,7 @@ async fn leave_of_second_half_with_coord_leaving() {
     let remaining: Vec<&JChannel> = [1usize, 2, 3, 4].iter().map(|&i| &channels[i]).collect();
     wait_until_same_view_of(&remaining, Some(4), Duration::from_secs(30)).await;
     for ch in &remaining {
-        assert_eq!(ch.view().await.unwrap().coord(), Some(channels[1].local_address()));
+        assert_eq!(ch.view().await.unwrap().coord(), Some(channels[1].local_address()).as_ref());
     }
     for ch in &remaining {
         ch.disconnect().await;

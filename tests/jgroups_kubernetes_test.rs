@@ -106,7 +106,7 @@ async fn two_nodes_discover_each_other_via_dns_ping_and_form_a_view() {
         };
 
         let b_port = match b.physical_address() {
-            Address::IpAddress { port, .. } => *port,
+            Address::IpAddress { port, .. } => port,
             _ => unreachable!(),
         };
         if b_port != base_port + 1 {

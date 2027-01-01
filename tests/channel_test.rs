@@ -45,7 +45,7 @@ async fn basic_operations() {
     assert!(a.is_open());
     assert!(a.is_connected());
     assert!(a.address().is_some());
-    assert!(a.view().await.unwrap().contains_member(a.local_address()));
+    assert!(a.view().await.unwrap().contains_member(&a.local_address()));
     assert_eq!(a.cluster_name().await.as_deref(), Some(cluster));
 
     a.connect(cluster).await.unwrap(); // connecting a connected channel is a no-op
@@ -76,7 +76,7 @@ async fn basic_operations() {
     for ch in [&a, &b] {
         assert!(ch.is_open() && ch.is_connected());
         let v = ch.view().await.unwrap();
-        assert!(v.contains_member(a.local_address()) && v.contains_member(b.local_address()));
+        assert!(v.contains_member(&a.local_address()) && v.contains_member(&b.local_address()));
     }
 
     b.close().await;
@@ -86,8 +86,8 @@ async fn basic_operations() {
     assert!(b.view().await.is_none());
     assert!(a.is_open() && a.is_connected());
     let v = a.view().await.unwrap();
-    assert!(v.contains_member(a.local_address()));
-    assert!(!v.contains_member(b.local_address()));
+    assert!(v.contains_member(&a.local_address()));
+    assert!(!v.contains_member(&b.local_address()));
     a.close().await;
 }
 

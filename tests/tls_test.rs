@@ -110,7 +110,7 @@ fn tls(config: TlsConfig) -> Arc<TlsSockets> {
 }
 
 fn hosts(coordinator: &JChannel) -> String {
-    let Address::IpAddress { port, .. } = *coordinator.physical_address() else { panic!("TCP's address is an IpAddress") };
+    let Address::IpAddress { port, .. } = coordinator.physical_address() else { panic!("TCP's address is an IpAddress") };
     format!("127.0.0.1[{port}]")
 }
 
@@ -124,7 +124,7 @@ async fn assert_refused(cluster: &[&JChannel], joiner: &JChannel) {
     for channel in cluster {
         let view = members(channel).await;
         assert_eq!(view.len(), cluster.len(), "the refused node must not enter the view");
-        assert!(cluster.iter().all(|c| view.contains(c.local_address())));
+        assert!(cluster.iter().all(|c| view.contains(&c.local_address())));
     }
     assert_eq!(members(joiner).await, vec![joiner.local_address().clone()]);
 }

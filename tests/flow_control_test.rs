@@ -132,7 +132,7 @@ async fn member(tcp: bool, cluster: &str, seed: Option<&Address>, block_time: u6
 
 async fn pair(tcp: bool, cluster: &str, block_time: u64, frag: bool, handler: bool) -> (Member, Member) {
     let a = member(tcp, cluster, None, block_time, frag, handler).await;
-    let b = member(tcp, cluster, Some(a.channel.physical_address()), block_time, frag, handler).await;
+    let b = member(tcp, cluster, Some(&a.channel.physical_address()), block_time, frag, handler).await;
     assert_eq!(a.channel.view().await.unwrap().members.len(), 2, "{cluster}: no cluster");
     (a, b)
 }

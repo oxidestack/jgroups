@@ -64,7 +64,7 @@ async fn run(tcp: bool, name: &str, peer: Peer, dont_loopback: bool) {
     let b = match peer {
         Peer::None => None,
         _ => {
-            let b = Arc::new(channel(tcp, peer == Peer::WithMfc, Some(a.physical_address())).await);
+            let b = Arc::new(channel(tcp, peer == Peer::WithMfc, Some(&a.physical_address())).await);
             b.connect(&cluster).await.unwrap();
             Some(b)
         }

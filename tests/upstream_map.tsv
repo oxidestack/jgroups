@@ -50,7 +50,7 @@ channel_life_cycle_test::connect_test::disconnect_connect_send_two	adapted	Conne
 channel_life_cycle_test::connect_test::disconnect_connect_two	adapted	ConnectTest#testDisconnectConnectTwo	SHARED_LOOPBACK instead of udp.xml
 channel_life_cycle_test::connect_test::disconnect_connected_message_sending	adapted	ConnectTest#testDisconnectConnectedMessageSending	SHARED_LOOPBACK instead of udp.xml
 channel_life_cycle_test::connect_test::multiple_connects_and_disconnects	adapted	ConnectTest#testMultipleConnectsAndDisconnects	SHARED_LOOPBACK instead of udp.xml
-channel_life_cycle_test::connecting_channel::a_message_delivered_to_a_joining_member_can_be_answered	adapted	BecomeServerTest#testSendingOfMsgsOnUnconnectedChannel	a membership listener holds connect instead of byteman; view listeners run on the receive task, so the messages arrive once it is released
+channel_life_cycle_test::connecting_channel::a_message_delivered_to_a_joining_member_can_be_answered	adapted	BecomeServerTest#testSendingOfMsgsOnUnconnectedChannel	a membership listener holds connect instead of byteman
 channel_life_cycle_test::connecting_channel::a_message_to_self_before_connected_can_be_answered	adapted	MessageBeforeConnectedTest#testSendingOfMsgsOnUnconnectedChannel	a membership listener holds connect instead of byteman; the messages are unicasts to self
 channel_life_cycle_test::dynamic_discard_test::leave_during_send	adapted	DynamicDiscardTest#testLeaveDuringSend	without MessageDispatcher and RSVP: the view that drops the member is asserted instead of the suspected response
 channel_life_cycle_test::fifo_order_test::fifo_delivery	adapted	FifoOrderTest#testFifoDelivery	SHARED_LOOPBACK instead of udp.xml; receivers take 1 ms a message instead of 50
@@ -1443,3 +1443,10 @@ fc_upstream_test::switch_discarding_messages	adapted	MFC_Test#testSwitchDiscardi
 message_cache_test::creation	ported	MessageCacheTest#testCreation	-
 message_cache_test::add	ported	MessageCacheTest#testAdd	-
 message_cache_test::drain	adapted	MessageCacheTest#testDrain	no drain(null): a sender is not optional
+channel_reconnect_test::a_thousand_reconnects_keep_nothing_of_the_old_stacks	own	-	-
+channel_reconnect_test::nothing_of_a_disconnected_channel_runs	own	-	-
+channel_reconnect_test::settings_and_protocols_put_in_survive_a_reconnect	own	-	-
+channel_reconnect_test::uuid_cache_clear_test::cache_clear	adapted	UUIDCacheClearTest#testCacheClear	TCP and TCPPING instead of the default stack over UDP; asserts the messages that arrive
+lib::transport::discard::tests::what_was_set_goes_to_the_protocol_of_the_next_connect	own	-	-
+lib::transport::tcp::tests::the_address_of_a_departed_member_is_dropped_after_the_expiration	own	-	-
+channel_life_cycle_test::connecting_channel::send_is_accepted_while_connecting	own	-	-

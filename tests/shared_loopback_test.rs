@@ -44,7 +44,7 @@ async fn single_node_becomes_a_singleton_coordinator() {
     let a = JChannel::new(&stack_xml()).await.unwrap();
     let view = a.connect("shared_loopback::singleton").await.unwrap();
     assert_eq!(view.size(), 1);
-    assert_eq!(view.coord(), Some(a.local_address()));
+    assert_eq!(view.coord(), Some(a.local_address()).as_ref());
     assert_eq!(view.view_id.id, 0);
     assert_eq!(a.view().await, Some(view));
     a.disconnect().await;
@@ -62,9 +62,9 @@ async fn two_nodes_form_a_view_and_exchange_a_message() {
 
     assert_eq!(view_b.size(), 2, "B's view: {view_b:?}");
     assert_eq!(view_b.view_id.id, 1);
-    assert_eq!(view_b.coord(), Some(a.local_address()), "A registered first, so A is coordinator");
-    assert!(view_b.contains_member(a.local_address()));
-    assert!(view_b.contains_member(b.local_address()));
+    assert_eq!(view_b.coord(), Some(a.local_address()).as_ref(), "A registered first, so A is coordinator");
+    assert!(view_b.contains_member(&a.local_address()));
+    assert!(view_b.contains_member(&b.local_address()));
 
     let view_a_after = a.view().await.unwrap();
     assert_eq!(view_a_after.size(), 2);
@@ -191,7 +191,7 @@ async fn a_participant_leaving_gracefully_shrinks_the_coordinators_view() {
     })
     .await
     .expect("A's view should shrink to 1 after B leaves");
-    assert!(shrunk.contains_member(a.local_address()));
+    assert!(shrunk.contains_member(&a.local_address()));
     a.disconnect().await;
 }
 
@@ -209,7 +209,7 @@ async fn disconnect_frees_the_cluster_name_for_reuse() {
     let c = JChannel::new(&stack_xml()).await.unwrap();
     let view_c = c.connect(cluster).await.unwrap();
     assert_eq!(view_c.size(), 1, "the cluster name must be free again after A disconnected");
-    assert_eq!(view_c.coord(), Some(c.local_address()));
+    assert_eq!(view_c.coord(), Some(c.local_address()).as_ref());
     c.disconnect().await;
 }
 
@@ -231,7 +231,7 @@ async fn the_real_jgroups_loopback_xml_resource_parses_and_boots() {
     let a = JChannel::new(xml).await.unwrap();
     let view = a.connect("shared_loopback::real_resource_file").await.unwrap();
     assert_eq!(view.size(), 1);
-    assert_eq!(view.coord(), Some(a.local_address()));
+    assert_eq!(view.coord(), Some(a.local_address()).as_ref());
     a.disconnect().await;
 }
 
@@ -397,7 +397,7 @@ async fn different_cluster_names_are_fully_isolated() {
     let z = JChannel::new(&stack_xml()).await.unwrap();
     let view_z = z.connect("shared_loopback::isolation_cluster_2").await.unwrap();
     assert_eq!(view_z.size(), 1);
-    assert_ne!(view_z.coord().unwrap(), a.local_address());
+    assert_ne!(view_z.coord().unwrap(), &a.local_address());
     a.disconnect().await;
     z.disconnect().await;
 }

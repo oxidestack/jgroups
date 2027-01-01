@@ -273,7 +273,7 @@ async fn header_survives_a_round_trip(stack: impl Fn(Option<u16>) -> ProtocolSta
     let a = JChannel::builder(stack(None)).build().await.unwrap();
     a.connect(cluster).await.unwrap();
     let port = match a.physical_address() {
-        Address::IpAddress { port, .. } => Some(*port),
+        Address::IpAddress { port, .. } => Some(port),
         _ => None,
     };
     let b = JChannel::builder(stack(port)).build().await.unwrap();
@@ -534,7 +534,7 @@ async fn a_subclass_of_a_ported_protocol_changes_what_it_overrides() {
     let a = JChannel::builder(stack(None)).build().await.unwrap();
     a.connect("open_stack::subclass").await.unwrap();
     let Address::IpAddress { port, .. } = a.physical_address() else { panic!("TCP has an IP address") };
-    let b = JChannel::builder(stack(Some(*port))).build().await.unwrap();
+    let b = JChannel::builder(stack(Some(port))).build().await.unwrap();
     assert_eq!(b.connect("open_stack::subclass").await.unwrap().size(), 2, "B found A through its own discovery protocol");
     assert!(b.stack().find::<OwnPing>().unwrap().asked.load(std::sync::atomic::Ordering::SeqCst) > 0);
 

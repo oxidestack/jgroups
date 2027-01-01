@@ -75,6 +75,17 @@ El código que usa el módulo `wire` o los tipos de descubrimiento cambia con é
 - `HeaderValue` tiene dos variantes nuevas: `Application`, para las cabeceras que registra una aplicación, y `FdSock2`.
 - `Address` tiene una variante nueva, `IpAddressNoHost`, una `IpAddress` con puerto y sin host: un `match` exhaustivo
   sobre `Address` necesita una rama para ella.
+- `JChannel::local_address` y `physical_address`, y `ProtocolContext::local_address`, devuelven un `Address` en lugar
+  de un `&Address`: una reconexión le da al canal una dirección nueva. Escriba `&channel.local_address()` donde se
+  necesite una referencia, y quite los `.clone()`.
+
+Un canal que vuelve a conectarse conserva lo configurado, como en JGroups:
+
+- Un protocolo propio permanece en la pila tras `disconnect` y `connect`, y se arranca de nuevo la misma instancia;
+  antes, uno configurado en la pila se creaba de nuevo y uno insertado en ejecución desaparecía. Uno que guarde estado
+  de una sola conexión lo borra en `stop`. Un protocolo que extiende uno portado sigue creándose de nuevo.
+- Los ajustes de `discard()` se conservan.
+- `send` se acepta mientras el canal se conecta.
 
 Cambios de comportamiento con JGroups 5.3 ([la lista](https://github.com/oxidestack/jgroups/blob/v5.3/docs/behaviour-5.3.md)):
 

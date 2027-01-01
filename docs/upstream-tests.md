@@ -273,7 +273,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit/tests/TUNNEL_Test` | out | - | GossipRouter, TUNNEL, TCPGOSSIP: in no cache-stack value |
 | `junit/tests/ThreadFactoryTest` | out | - | JVM threads and thread pools |
 | `junit/tests/TransportThreadPoolTest` | out | - | JVM threads and thread pools |
-| `junit/tests/UUIDCacheClearTest` | in | not yet | UNICAST3 delivery, connections and retransmission |
+| `junit/tests/UUIDCacheClearTest` | in | adapted | UNICAST3 delivery, connections and retransmission |
 
 ## byteman
 

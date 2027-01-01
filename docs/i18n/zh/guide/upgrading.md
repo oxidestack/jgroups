@@ -61,6 +61,15 @@ JGroups 5.3 的线路格式与 5.2 不兼容：`0.2.0` 使用新格式，因此�
 - `HeaderValue` 新增两个变体：用于应用注册的消息头的 `Application`，以及 `FdSock2`。
 - `Address` 新增变体 `IpAddressNoHost`，即只有端口、没有主机的 `IpAddress`：对 `Address` 做穷尽 `match` 的代码需要为它
   增加一个分支。
+- `JChannel::local_address`、`physical_address` 和 `ProtocolContext::local_address` 返回 `Address` 而不是 `&Address`：
+  重新连接会给通道一个新地址。需要引用的地方写 `&channel.local_address()`，并删去 `.clone()`。
+
+再次连接的通道会像 JGroups 一样保留已有的设置：
+
+- 应用自己的协议在 `disconnect` 和 `connect` 之后仍留在协议栈中，并重新启动同一个实例；此前，在协议栈中配置的协议会被
+  重新创建，运行时插入的协议则会消失。保存单次连接状态的协议应在 `stop` 中清除它。扩展了已移植协议的协议仍会重新创建。
+- `discard()` 的设置保留。
+- 通道连接过程中即可调用 `send`。
 
 JGroups 5.3 带来的行为变化（[清单](https://github.com/oxidestack/jgroups/blob/v5.3/docs/behaviour-5.3.md)）：
 

@@ -41,7 +41,7 @@ async fn cluster(name: &str, size: usize, between: &str) -> Vec<JChannel> {
     for _ in 0..size {
         let channel = JChannel::new(&stack(&hosts.join(","), between)).await.unwrap();
         channel.connect(name).await.unwrap();
-        hosts.push(format!("127.0.0.1[{}]", port_of(channel.physical_address())));
+        hosts.push(format!("127.0.0.1[{}]", port_of(&channel.physical_address())));
         channels.push(channel);
     }
     for c in &channels {
@@ -143,7 +143,7 @@ async fn a_member_of_unknown_address_is_not_suspected() {
         let channel = JChannel::new(&xml).await.unwrap();
         channel.connect("fd-sock2-unknown").await.unwrap();
         if channels.is_empty() {
-            first = port_of(channel.physical_address());
+            first = port_of(&channel.physical_address());
         }
         channels.push(channel);
     }
@@ -174,7 +174,7 @@ async fn merge(size: usize) {
     for c in &channels {
         views.insert(c.local_address().clone(), c.view().await.unwrap());
     }
-    let leader = channels.iter().min_by(|a, b| a.local_address().compare_to(b.local_address())).unwrap();
+    let leader = channels.iter().min_by(|a, b| a.local_address().compare_to(&b.local_address())).unwrap();
     leader.gms().merge(views).await;
     for c in &channels {
         wait_for("merged view", Duration::from_secs(40), async || c.view().await.is_some_and(|v| v.size() == size))
@@ -233,7 +233,7 @@ async fn anyone_who_reaches_the_port_is_told_the_cluster_and_the_member() {
     let HeaderValue::FdSock2(header) = try_read_header(93, &mut reader).unwrap() else { panic!("FD_SOCK2's header") };
     assert_eq!(header.kind, FD_SOCK2_CONNECT_RSP);
     assert_eq!(header.cluster.as_deref(), Some("fd-sock2-told"));
-    assert_eq!(header.server.as_ref(), Some(channels[0].local_address()));
+    assert_eq!(header.server.as_ref(), Some(channels[0].local_address()).as_ref());
     for c in &channels {
         c.disconnect().await;
     }

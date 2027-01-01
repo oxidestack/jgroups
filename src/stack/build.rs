@@ -20,8 +20,10 @@ use crate::conf::bind_addr::{stack_of, StackType};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use tokio::sync::mpsc;
+
 use super::plan::{plan_chain, Planned};
-use super::running::{Entry, Incoming, ViewEvents};
+use super::running::{Entry, Incoming, Origin, ViewEvents};
 use super::{BoxFuture, Protocol, ProtocolStack, RunningStack};
 use crate::conf::ProtocolConfig;
 use crate::protocols::discovery::dns_ping::DnsPingConfig;
@@ -40,6 +42,7 @@ use crate::protocols::unicast3::{Unicast3, Unicast3Config};
 use crate::protocols::verify_suspect2::{VerifySuspect2, VerifySuspect2Config};
 use crate::transport::bundler::BundlerConfig;
 use crate::transport::discard::Discard;
+use crate::transport::tcp::server::Received;
 use crate::transport::shared_loopback::{SharedLoopback, SharedLoopbackDiscovery};
 use crate::transport::tcp::socket::SocketFactory;
 use crate::transport::tcp::{SocketSettings, Tcp, TcpConfig, sock_conn_timeout};
@@ -90,18 +93,20 @@ pub(crate) async fn build_stack(
     stack: &ProtocolStack,
     local: Address,
     sockets: Arc<dyn SocketFactory>,
+    // the channel's stack, stopped, when this one renews it
+    previous: Option<&Arc<RunningStack>>,
 ) -> Result<(BuiltStack, Incoming), BuildError> {
     let (transport_plan, order) = plan_chain(stack)?;
-    let is_coord = Arc::new(AtomicBool::new(false));
+    let is_coord = previous.map_or_else(|| Arc::new(AtomicBool::new(false)), |p| p.coordinator_flag().clone());
 
     if transport_plan.is("SHARED_LOOPBACK") {
         let (sl, frames) = SharedLoopback::new(local.clone(), is_coord.clone());
         // DISCARD sits between the protocols and the transport, inactive until a test configures it
         let discard = Discard::new(Arc::new(sl), local.clone());
-        let (running, incoming) =
-            RunningStack::new("SHARED_LOOPBACK", discard.clone(), frames, local.clone(), is_coord.clone(), order.len() as u64);
+        let (running, incoming) = under(previous, "SHARED_LOOPBACK", discard.clone(), frames, &local, &is_coord, order.len());
         let ports = Ports { bind_port: 0, port_range: 0, bind_addr: None, bundler: BundlerConfig::default() };
-        return Ok((build_protocols(running, &order, discard.clone(), Some(discard), ports, local, is_coord)?, incoming));
+        let renews = previous.is_some();
+        return Ok((build_protocols(running, renews, &order, discard.clone(), Some(discard), ports, local, is_coord)?, incoming));
     }
 
     let default_config = ProtocolConfig::new("TCP");
@@ -119,13 +124,24 @@ pub(crate) async fn build_stack(
     check_frag_size(&order, &bundler)?;
     let ports = Ports { bind_port: tcp.bind_port(), port_range: tcp.port_range(), bind_addr: Some(config.bind_addr), bundler };
     let tcp: Arc<dyn Transport> = Arc::new(tcp);
-    let (running, incoming) = RunningStack::new("TCP", tcp.clone(), frames, local.clone(), is_coord.clone(), order.len() as u64);
-    match build_protocols(running, &order, tcp.clone(), None, ports, local, is_coord) {
+    let (running, incoming) = under(previous, "TCP", tcp.clone(), frames, &local, &is_coord, order.len());
+    match build_protocols(running, previous.is_some(), &order, tcp.clone(), None, ports, local, is_coord) {
         Ok(built) => Ok((built, incoming)),
         Err(e) => {
             tcp.stop().await;
             Err(e)
         }
+    }
+}
+
+/// The stack the protocols go into: a new one, or `previous` on the new transport.
+fn under(
+    previous: Option<&Arc<RunningStack>>, name: &'static str, transport: Arc<dyn Transport>, frames: mpsc::UnboundedReceiver<Received>,
+    local: &Address, is_coord: &Arc<AtomicBool>, protocols: usize,
+) -> (Arc<RunningStack>, Incoming) {
+    match previous {
+        Some(stack) => (stack.clone(), stack.relink(transport, frames, local.clone())),
+        None => RunningStack::new(name, transport, frames, local.clone(), is_coord.clone(), protocols as u64),
     }
 }
 
@@ -151,9 +167,10 @@ fn check_frag_size(order: &[Planned], bundler: &BundlerConfig) -> Result<(), Bui
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_protocols(
-    stack: Arc<RunningStack>, order: &[Planned], transport: Arc<dyn Transport>, discard: Option<Arc<Discard>>, ports: Ports, local: Address,
-    is_coord: Arc<AtomicBool>,
+    stack: Arc<RunningStack>, renews: bool, order: &[Planned], transport: Arc<dyn Transport>, discard: Option<Arc<Discard>>,
+    ports: Ports, local: Address, is_coord: Arc<AtomicBool>,
 ) -> Result<BuiltStack, BuildError> {
     // a protocol's key is its index in `order`
     let mut protocols: Vec<Option<Arc<dyn Protocol>>> = order.iter().map(|_| None).collect();
@@ -164,11 +181,25 @@ fn build_protocols(
     // `Event.FIND_MBRS` stops at the first discovery protocol below `GMS`, the topmost one
     let mut discovery: Option<Arc<dyn Discovery>> = None;
     let mut view_listeners: Vec<Arc<dyn ViewListener>> = Vec::new();
+    // the application's protocols of the stopped stack stay, but for those that have to be made anew
+    let previous = if renews { stack.chain() } else { Arc::default() };
+    let mut remade = Vec::new();
+    for entry in previous.iter() {
+        remade.extend(entry.remade(&stack)?);
+    }
+    let kept = |key: u64| remade.iter().find(|e| e.key() == key).or_else(|| previous.iter().find(|e| e.key() == key));
+    let mut origins: Vec<Option<Origin>> = order.iter().map(|_| None).collect();
     for (at, planned) in order.iter().enumerate() {
         if let (Some(class), Some(config)) = (&planned.class, &planned.config) {
+            if renews {
+                // one taken out, or replaced, stays so
+                discovery = kept(at as u64).and_then(|e| e.discovery()).or(discovery);
+                continue;
+            }
             let created = class.create(config, &stack.context(at as u64, planned.id))?;
             protocols[at] = Some(created.protocol);
-            discovery = created.discovery.or(discovery);
+            discovery = created.discovery.clone().or(discovery);
+            origins[at] = Some(Origin { class: class.clone(), config: config.clone(), id: planned.id, discovery: created.discovery });
         } else if planned.is("TCPPING") {
             let mut config = config(at).map(TcpPingConfig::from_protocol_config).transpose().map_err(invalid)?.unwrap_or_default();
             if ports.bind_port != 0 {
@@ -194,6 +225,9 @@ fn build_protocols(
             discovery = Some(p);
         }
     }
+    // and a discovery protocol put in at run time is asked from now on
+    let mut inserted = previous.iter().filter(|e| e.key() >= order.len() as u64).filter_map(|e| kept(e.key())?.discovery());
+    let discovery = inserted.next_back().or(discovery);
     let discovery = discovery.ok_or_else(|| BuildError("stack config has no discovery protocol".into()))?;
 
     let flow_control = |at: usize| config(at).map(FlowControlConfig::from_protocol_config).transpose().map_err(invalid);
@@ -316,9 +350,21 @@ fn build_protocols(
     stable.spawn_gossip_task();
     protocols[at] = Some(stable.clone());
 
-    let entries = order.iter().zip(protocols).enumerate();
-    let chain = entries.filter_map(|(at, (planned, p))| Some(Arc::new(Entry::new(at as u64, &planned.name, planned.class.is_some(), p?))));
-    stack.set_chain(chain.collect());
+    let entries = order.iter().zip(protocols).zip(origins).enumerate();
+    let chain: Vec<_> = entries
+        .filter_map(|(at, ((planned, p), origin))| {
+            let (at, p) = (at as u64, p?);
+            Some(Arc::new(match origin {
+                Some(origin) => Entry::made(at, &planned.name, p, origin),
+                None => Entry::new(at, &planned.name, false, p),
+            }))
+        })
+        .collect();
+    if renews {
+        stack.renew_chain(&chain, &remade);
+    } else {
+        stack.set_chain(chain);
+    }
     Ok(BuiltStack { stack, transport, nakack2, unicast3, stable, gms, ufc, mfc, frag2, fd_all3, verify_suspect2, merge3, discard })
 }
 

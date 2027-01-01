@@ -136,12 +136,20 @@ pub struct Stable {
     /// Set by `spawn_gossip_task`; lets `down_message` schedule the gossip upstream sends *after*
     /// `down_prot.down(msg)` returned (`STABLE.down`, `STABLE.java:249-254`).
     me: std::sync::OnceLock<std::sync::Weak<Stable>>,
+    timer: std::sync::OnceLock<tokio::task::AbortHandle>,
 }
 
 impl Stable {
     /// Builds the protocol over `tcp`, purging `nakack2`'s windows for the view `gms` installs.
     pub fn new(local_logical: Address, tcp: Arc<dyn Transport>, gms: Arc<Gms>, nakack2: Arc<Nakack2>, config: StableConfig) -> Stable {
-        Stable { local_logical, tcp, gms, nakack2, config, state: Mutex::new(State { round: None }), num_bytes_received: std::sync::Mutex::new(0), me: std::sync::OnceLock::new() }
+        Stable { local_logical, tcp, gms, nakack2, config, state: Mutex::new(State { round: None }), num_bytes_received: std::sync::Mutex::new(0), me: std::sync::OnceLock::new(), timer: std::sync::OnceLock::new() }
+    }
+
+    /// Ends the periodic task, for a stack that stops.
+    pub(crate) fn stop_timer(&self) {
+        if let Some(timer) = self.timer.get() {
+            timer.abort();
+        }
     }
 
     /// See `Nakack2::spawn_retransmit_task`'s doc comment — same weak-reference, self-terminating
@@ -153,7 +161,7 @@ impl Stable {
         if interval.is_zero() {
             return; // desired_avg_gossip=0: no periodic STABLE (STABLE.java:203)
         }
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             let mut ticker = tokio::time::interval(interval);
             loop {
                 ticker.tick().await;
@@ -161,6 +169,7 @@ impl Stable {
                 this.gossip_tick().await;
             }
         });
+        let _ = self.timer.set(task.abort_handle());
     }
 
     /// `STABLE.maxBytesExceeded`, `STABLE.java:299-315`: adds `len` to the byte counter and, once it

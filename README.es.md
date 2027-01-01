@@ -91,7 +91,7 @@ async fn main() -> Result<(), jgroups::channel::ChannelError> {
     a.connect("demo").await?;
     b.connect("demo").await?;
 
-    b.send(Some(a.local_address().clone()), b"hello".to_vec()).await?;
+    b.send(Some(a.local_address()), b"hello".to_vec()).await?;
     let (from, payload) = a.receive().await.expect("a message");
     println!("{from:?} sent {}", String::from_utf8_lossy(&payload));
 

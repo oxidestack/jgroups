@@ -70,6 +70,17 @@ Code that uses the wire module or the discovery types changes with it:
 - `HeaderValue` has two new variants: `Application`, for headers an application registers, and `FdSock2`.
 - `Address` has a new variant, `IpAddressNoHost`, an `IpAddress` with a port and no host: an exhaustive `match` on
   `Address` needs an arm for it.
+- `JChannel::local_address` and `physical_address`, and `ProtocolContext::local_address`, return an `Address` instead
+  of a `&Address`: a reconnect gives the channel a new one. Write `&channel.local_address()` where a reference is
+  wanted, and drop a `.clone()`.
+
+A channel that connects again keeps what was set, as in JGroups:
+
+- A protocol of your own stays in the stack over a `disconnect` and a `connect`, and the same instance is started
+  again; before, one configured in the stack was made anew and one inserted at run time was gone. One that keeps state
+  for a single connection clears it in `stop`. A protocol that extends a ported one is still made anew.
+- The settings of `discard()` stay.
+- `send` is accepted while the channel connects.
 
 Behaviour changes with JGroups 5.3 ([the list](https://github.com/oxidestack/jgroups/blob/v5.3/docs/behaviour-5.3.md)):
 

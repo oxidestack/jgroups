@@ -114,7 +114,7 @@ impl Protocol for ViewKinds {
 async fn coordinator_views(use_delta_views: bool) -> Vec<&'static str> {
     let j = JChannel::new(&stack_xml_delta("", use_delta_views)).await.unwrap();
     j.connect("DeltaViewTest").await.unwrap();
-    let hosts = format!("127.0.0.1[{}]", physical_port(j.physical_address()));
+    let hosts = format!("127.0.0.1[{}]", physical_port(&j.physical_address()));
     let kinds = Arc::new(std::sync::Mutex::new(Vec::new()));
     let k = JChannel::new(&stack_xml_delta(&hosts, use_delta_views)).await.unwrap();
     k.stack().insert(ProtocolClass::instance("VIEW_KINDS", Arc::new(ViewKinds(kinds.clone()))), Position::Below, "GMS").await.unwrap();
@@ -180,7 +180,7 @@ async fn wait_for_same_view(channels: &[&JChannel], size: usize) {
 async fn run(mode: Mode) -> (usize, [JChannel; 3]) {
     let j = JChannel::new(&stack_xml("")).await.unwrap();
     j.connect("DeltaViewTest").await.unwrap();
-    let hosts = format!("127.0.0.1[{}]", physical_port(j.physical_address()));
+    let hosts = format!("127.0.0.1[{}]", physical_port(&j.physical_address()));
     let k = JChannel::new(&stack_xml(&hosts)).await.unwrap();
     k.connect("DeltaViewTest").await.unwrap();
     wait_for_same_view(&[&j, &k], 2).await;
@@ -201,7 +201,7 @@ async fn delta_view_is_applied_to_the_current_view() {
     assert_eq!(rewritten, 1, "the VIEW K received must have been replaced by a DeltaView");
     let view = k.view().await.unwrap();
     assert_eq!(view, j.view().await.unwrap());
-    assert!(view.contains_member(l.local_address()));
+    assert!(view.contains_member(&l.local_address()));
     for ch in [l, k, j] {
         ch.disconnect().await;
     }
@@ -214,7 +214,7 @@ async fn delta_view_for_a_view_we_do_not_hold_asks_for_the_full_view() {
     // K dropped the delta view, asked J for the full view (GET_CURRENT_VIEW), and installed that one
     let view = k.view().await.unwrap();
     assert_eq!(view, j.view().await.unwrap());
-    assert!(view.contains_member(l.local_address()));
+    assert!(view.contains_member(&l.local_address()));
     for ch in [l, k, j] {
         ch.disconnect().await;
     }

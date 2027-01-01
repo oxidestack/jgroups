@@ -89,6 +89,8 @@ pub struct VerifySuspect2 {
     /// than `Arc<VerifySuspect2>`, while `verify_suspect`/`start_timeout_task` still need an owned
     /// `Arc<VerifySuspect2>` to spawn `'static` timeout tasks.
     self_weak: std::sync::Weak<VerifySuspect2>,
+    /// The task that waits out the suspicions.
+    runner: std::sync::Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 impl VerifySuspect2 {
@@ -101,6 +103,7 @@ impl VerifySuspect2 {
             state: Mutex::new(State { suspects: HashMap::new(), running: false }),
             target: OnceLock::new(),
             self_weak: weak.clone(),
+            runner: Default::default(),
         })
     }
 
@@ -121,7 +124,12 @@ impl VerifySuspect2 {
     /// `protocols::fd_all3::FdAll3::stop`'s doc comment for why a simulated crash must stop every
     /// background task, not just the receive loop.
     pub async fn stop(&self) {
-        self.state.lock().await.suspects.clear();
+        let mut st = self.state.lock().await;
+        st.suspects.clear();
+        st.running = false;
+        if let Some(runner) = self.runner.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            runner.abort();
+        }
     }
 
     #[cfg(test)]
@@ -179,7 +187,8 @@ impl VerifySuspect2 {
             st.running = true;
         }
         let this = self.clone();
-        tokio::spawn(async move { this.run().await });
+        let task = tokio::spawn(async move { this.run().await });
+        *self.runner.lock().unwrap_or_else(|e| e.into_inner()) = Some(task.abort_handle());
     }
 
     /// `VERIFY_SUSPECT2.run()`, `:126-157`.
