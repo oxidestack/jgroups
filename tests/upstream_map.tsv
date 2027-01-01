@@ -2,6 +2,16 @@
 # tools/tally/tally.py checks it against cargo test and upstream/tests; docs/upstream-tests.md says how to edit it.
 # test	kind	upstream methods	note
 behaviour_5_3_test::control_messages_are_marked_dont_block_as_jgroups_marks_them	own	-	-
+bits_test::ascii_string	ported	BitsTest#testAsciiString	-
+bits_test::char	adapted	BitsTest#testChar	through the stream traits instead of a byte[] offset and a ByteBuffer
+bits_test::double	adapted	BitsTest#testDouble	through the stream traits instead of a byte[] offset and a ByteBuffer
+bits_test::float	adapted	BitsTest#testFloat	through the stream traits instead of a byte[] offset and a ByteBuffer
+bits_test::int	adapted	BitsTest#testInt	through the stream traits instead of a byte[] offset and a ByteBuffer
+bits_test::int_compressed	adapted	BitsTest#testIntCompressed	the stream form only, without the byte[] offset and ByteBuffer overloads
+bits_test::long	adapted	BitsTest#testLong	through the stream traits instead of a byte[] offset and a ByteBuffer
+bits_test::long_compressed	adapted	BitsTest#testLongCompressed	the stream form only, without the byte[] offset and ByteBuffer overloads
+bits_test::short	adapted	BitsTest#testShort	through the stream traits instead of a byte[] offset and a ByteBuffer
+bits_test::string	ported	BitsTest#testString	-
 channel_test::basic_operations	adapted	ChannelTest#testBasicOperations	a disconnected channel cannot connect again, so the re-connect half of the first channel is left out
 channel_test::is_connected_on_first_view_change	ported	ChannelTest#testIsConnectedOnFirstViewChange	-
 channel_test::no_view_is_received_after_close	ported	ChannelTest#testNoViewIsReceivedAfterClose	-
@@ -42,6 +52,13 @@ frag2_headers_test::an_announced_fragment_count_allocates_nothing_by_itself	own	
 frag2_headers_test::every_recorded_header_is_answered_as_the_jar_answers_it	own	-	-
 gms_multicast_test::a_merging_subgroup_coordinator_multicasts_get_digest_req	own	-	-
 gms_multicast_test::the_coordinator_multicasts_view_through_nakack2	own	-	-
+headers_resize_test::resizing	adapted	HeadersResizeTest#testResizing	no bundler to hold the five messages back: each leaves as it is sent
+headers_test::copy	adapted	HeadersTest#testCopy	the message's own headers instead of the static helpers over a Header[]
+headers_test::get_header	adapted	HeadersTest#testGetHeader	the message's own headers instead of the static helpers over a Header[]
+headers_test::get_headers	adapted	HeadersTest#testGetHeaders	the message's own headers instead of the static helpers over a Header[]
+headers_test::put_header	adapted	HeadersTest#testPutHeader	the message's own headers instead of the static helpers over a Header[]
+headers_test::put_header_if_absent	adapted	HeadersTest#testPutHeaderIfAbsent	the message's own headers instead of the static helpers over a Header[]; the array lengths are not asserted and a header is removed instead of overwritten with null
+headers_test::size	adapted	HeadersTest#testSize	the message's own headers instead of the static helpers over a Header[]
 jgroups_kubernetes_test::jgroups_kubernetes_bind_addr_resolves_to_a_site_local_or_loopback_address	own	-	-
 jgroups_kubernetes_test::jgroups_kubernetes_xml_parses_with_the_expected_protocol_list	own	-	-
 jgroups_kubernetes_test::two_nodes_discover_each_other_via_dns_ping_and_form_a_view	adapted	DNS_PINGTest#test_valid_dns_response	real resolver and localhost instead of a mocked DNS answer
@@ -635,6 +652,11 @@ lib::wire::view::tests::same_members_ordered_requires_the_same_order	ported	View
 lib::wire::view::tests::same_views_compares_the_view_ids_only	ported	ViewTest#testSameViews	-
 lib::wire::view::tests::view_helpers	own	-	-
 lib::wire::view::tests::view_roundtrips	own	-	-
+long_message_test::constructor	ported	LongMessageTest#testConstructor	-
+long_message_test::get_object	adapted	LongMessageTest#testGetObject	the value of the payload, there is no getObject
+long_message_test::get_undefined_value	adapted	LongMessageTest#testGetUndefinedValue	a LongMessage here always has a value; the field default is checked
+long_message_test::set_object	adapted	LongMessageTest#testSetObject	the payload is assigned, there is no setObject
+long_message_test::size	ported	LongMessageTest#testSize	-
 malformed_input_test::an_unknown_header_magic_is_an_error	own	-	-
 malformed_input_test::huge_counts_are_errors_not_allocations	own	-	-
 malformed_input_test::no_reader_panics_on_truncated_or_mutated_vectors	own	-	-
@@ -692,6 +714,12 @@ message_batch_test::total_size	ported	MessageBatchTest#testTotalSize	-
 message_batch_test::transfer	ported	MessageBatchTest#testTransfer	-
 message_batch_test::transfer2	ported	MessageBatchTest#testTransfer2	-
 message_batch_test::transfer3	ported	MessageBatchTest#testTransfer3	-
+message_size_test::multicast	ported	MessageSizeTest#testMulticast	-
+message_size_test::unicast	ported	MessageSizeTest#testUnicast	-
+message_test::copy_headers	ported	MessageTest#testCopyHeaders	-
+message_test::invalid_length	adapted	MessageTest#testInvalidLength	a panic for ArrayIndexOutOfBoundsException
+message_test::invalid_offset	adapted	MessageTest#testInvalidOffset	an offset is unsigned: Java's -1 is usize::MAX; a panic for ArrayIndexOutOfBoundsException
+message_test::set_buffer_with_null_buffer	ported	MessageTest#testSetBufferWithNullBuffer	-
 mixed_cluster_frames::every_captured_frame_round_trips_through_the_message_codec	own	-	-
 mixed_cluster_frames::the_captured_handshakes_are_cookie_version_and_the_senders_address	own	-	-
 oob_test::non_blocking_multicast_oob_message	adapted	OOBTest#testNonBlockingMulticastOOBMessage	SHARED_LOOPBACK instead of udp.xml
@@ -744,6 +772,8 @@ shared_loopback_test::unicast_unit_messages_to_everybody_else_keep_per_sender_fi
 shared_loopback_test::unicast_unit_messages_to_other	adapted	UnicastUnitTest#testMessagesToOther	SHARED_LOOPBACK stack
 shared_loopback_test::unicast_unit_messages_to_self	adapted	UnicastUnitTest#testMessagesToSelf	SHARED_LOOPBACK stack
 shared_loopback_test::unicast_unit_messages_to_self2	adapted	UnicastUnitTest#testMessagesToSelf2	SHARED_LOOPBACK stack
+size_test::ip_address	ported	SizeTest#testIpAddress	-
+size_test::ip_address_3	ported	SizeTest#testIpAddress3	-
 stack_config_test::a_rejected_tcp_stack_binds_nothing	own	-	-
 stack_config_test::an_unsupported_protocol_fails_startup_on_both_transports	own	-	-
 stack_config_test::duplicate_gms_fails_as_jgroups_fails	own	-	-
@@ -763,6 +793,38 @@ stack_infinispan_test::the_protocols_settings_are_jgroups_effective_values	own	-
 stack_infinispan_test::two_nodes_on_the_stack_form_a_view_exchange_large_messages_and_survive_a_leave	own	-	-
 stack_infinispan_test::variables_are_substituted_as_jgroups_substitutes_them	own	-	-
 stack_infinispan_test::what_jgroups_refuses_is_refused	own	-	-
+stream_test::advance	ported	ByteArrayDataInputOutputStreamTest#testAdvance	-
+stream_test::advance_2	ported	ByteArrayDataInputOutputStreamTest#testAdvance2	-
+stream_test::boolean	ported	ByteArrayDataInputOutputStreamTest#testBoolean	-
+stream_test::byte	ported	ByteArrayDataInputOutputStreamTest#testByte	-
+stream_test::char	ported	ByteArrayDataInputOutputStreamTest#testChar	-
+stream_test::compressed_long	ported	ByteArrayDataInputOutputStreamTest#testCompressedLong	-
+stream_test::compressed_long_sequence	ported	ByteArrayDataInputOutputStreamTest#testCompressedLongSequence	-
+stream_test::constructors	adapted	ByteArrayDataInputOutputStreamTest#testConstructors	the reader takes the written slice, not a ByteBuffer
+stream_test::double	ported	ByteArrayDataInputOutputStreamTest#testDouble	-
+stream_test::expanding	ported	ByteArrayDataInputOutputStreamTest#testExpanding	-
+stream_test::expanding_2	adapted	ByteArrayDataInputOutputStreamTest#testExpanding2	the output stream is a Vec<u8>, whose bytes are also checked
+stream_test::expanding_3	ported	ByteArrayDataInputOutputStreamTest#testExpanding3	-
+stream_test::float	ported	ByteArrayDataInputOutputStreamTest#testFloat	-
+stream_test::int	ported	ByteArrayDataInputOutputStreamTest#testInt	-
+stream_test::limit	ported	ByteArrayDataInputOutputStreamTest#testLimit	-
+stream_test::long	ported	ByteArrayDataInputOutputStreamTest#testLong	-
+stream_test::offset_and_limit	ported	ByteArrayDataInputOutputStreamTest#testOffsetAndLimit	-
+stream_test::offset_and_limit_2	adapted	ByteArrayDataInputOutputStreamTest#testOffsetAndLimit2	a Vec has no offset-and-length write and no buffer() apart from its bytes
+stream_test::position	adapted	ByteArrayDataInputOutputStreamTest#testPosition	set_position returns an error where Java throws; that it does is asserted
+stream_test::read	ported	ByteArrayDataInputOutputStreamTest#testRead	-
+stream_test::read_beyond_limit	ported	ByteArrayDataInputOutputStreamTest#testReadBeyondLimit	-
+stream_test::read_fully	ported	ByteArrayDataInputOutputStreamTest#testReadFully	-
+stream_test::read_line	ported	ByteArrayDataInputOutputStreamTest#testReadLine	-
+stream_test::short	ported	ByteArrayDataInputOutputStreamTest#testShort	-
+stream_test::skip_bytes	ported	ByteArrayDataInputOutputStreamTest#testSkipBytes	-
+stream_test::unsigned_byte	ported	ByteArrayDataInputOutputStreamTest#testUnsignedByte	-
+stream_test::unsigned_short	ported	ByteArrayDataInputOutputStreamTest#testUnsignedShort	-
+stream_test::utf_ascii	ported	ByteArrayDataInputOutputStreamTest#testUTF	-
+stream_test::utf_with_double_byte_char	ported	ByteArrayDataInputOutputStreamTest#testUTFWithDoubleByteChar	-
+stream_test::utf_with_double_byte_char_2	ported	ByteArrayDataInputOutputStreamTest#testUTFWithDoubleByteChar2	-
+stream_test::write_bytes	ported	ByteArrayDataInputOutputStreamTest#testWriteBytes	-
+stream_test::write_chars	ported	ByteArrayDataInputOutputStreamTest#testWriteChars	-
 tcp_server_test::test_close_on_blocked_send	adapted	TcpServerTest#testCloseOnBlockedSend	asserts that stop() returns while a send is stuck; the blocked writer thread upstream guards against does not exist
 up_handler_test::a_spliced_protocol_above_the_reliable_layer_sees_both_direct_and_drain_ready_redriven_messages	own	-	-
 up_handler_test::once_an_up_handler_is_installed_receive_never_sees_anything_more	own	-	-
@@ -1073,6 +1135,10 @@ fd_sock2_test::merging_2_members	adapted	MergeTest#testMerging2Members	TCP, TCPP
 fd_sock2_test::merging_4_members	adapted	MergeTest#testMerging4Members	TCP, TCPPING and FD_SOCK2 on loopback; the merge is asked of the leader once, without the repeats every ten seconds
 size_test::fd_sock2_headers	adapted	SizeTest#testFdHeaders	the FD_SOCK2 half: FD_SOCK is not ported
 lib::protocols::fd_sock2::tests::an_unsuspect_is_marked_dont_block_as_jgroups_marks_it	own	-	the flag as FD_SOCK2.broadcastUnuspectMessage sets it
+version_test::binary_compatibility_with_micro_check_but_version_check_false	adapted	VersionTest#testBinaryCompatibilityWithVersionCheckMicroButVersionCheckFalse	the two system properties are arguments
+version_test::different_length_version_1	ported	VersionTest#testDifferentLengthVersion1	-
+version_test::version_print	adapted	VersionTest#testVersionPrint	asserts the printed value, not only that there is one
+version_test::version_was_extracted	adapted	VersionTest#testIfVersionWasExtracted	no description read from a jar resource: the version constant behind the "JGroups " prefix
 xml_parse_test::xml	adapted	XmlParseTest#testXML	SHARED_LOOPBACK stack of upstream/conf/comment-test.xml without LOCAL_PING and BARRIER, which are not ported; the whole file is read too
 xml_parse_test::documents_are_read_as_jgroups_reads_them	own	-	-
 util_test::begin_with_dollar	ported	UtilTest#testBeginWithDollar	-

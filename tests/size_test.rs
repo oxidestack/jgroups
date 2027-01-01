@@ -36,7 +36,7 @@ fn addrs(count: i64) -> Vec<Address> {
     (1..=count).map(addr).collect()
 }
 
-/// An `IpAddress` with a port and no host: JGroups takes the local one.
+/// An `IpAddress` of the local host: what `new IpAddress(port)` takes.
 fn local(port: u16) -> Address {
     Address::ip4(127, 0, 0, 1, port)
 }
@@ -306,6 +306,18 @@ fn address(a: &Address) {
     let bytes = written(|out| address::write_address(Some(a), out));
     assert_eq!(address::size(Some(a)), bytes.len(), "{a:?}");
     assert_eq!(address::try_read_address(&mut WireReader::new(&bytes)).unwrap().as_ref(), Some(a));
+}
+
+// `new IpAddress()`: no host, port 0
+#[test]
+fn ip_address() {
+    address(&Address::IpAddressNoHost { port: 0 });
+}
+
+// `new IpAddress(5555, false)`: a port and no host
+#[test]
+fn ip_address_3() {
+    address(&Address::IpAddressNoHost { port: 5555 });
 }
 
 #[test]

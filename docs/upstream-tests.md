@@ -96,11 +96,11 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/BaseLeaveTest` | in | adapted | GMS: join, leave, view change |
 | `junit-functional/tests/BatchMessageTest` | out | - | message types no ported protocol creates (BatchMessage, CompositeMessage, NioMessage, ObjectWrapperSerializable) |
 | `junit-functional/tests/BitmapTest` | in | ported | failure detection: VERIFY_SUSPECT2, FD_ALL3 |
-| `junit-functional/tests/BitsTest` | in | partial 5/15 | wire: marshalled types and headers |
+| `junit-functional/tests/BitsTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/BlockingInputStreamTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/BoundedListTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/BuffersTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
-| `junit-functional/tests/ByteArrayDataInputOutputStreamTest` | in | not yet | wire: marshalled types and headers |
+| `junit-functional/tests/ByteArrayDataInputOutputStreamTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/ByteArrayTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/ByteBufferOutputStreamTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/ClassConfiguratorTest` | in | adapted | application protocols and headers, programmatic stacks |
@@ -130,8 +130,8 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/FragTest` | in | adapted | fragmentation: FRAG2, FRAG4 |
 | `junit-functional/tests/FragmentedMessageTest` | in | adapted | fragmentation: FRAG2, FRAG4 |
 | `junit-functional/tests/FrozenCoordinatorTest` | in | not yet | GMS: join, leave, view change |
-| `junit-functional/tests/HeadersResizeTest` | in | not yet | wire: marshalled types and headers |
-| `junit-functional/tests/HeadersTest` | in | not yet | wire: marshalled types and headers |
+| `junit-functional/tests/HeadersResizeTest` | in | adapted | wire: marshalled types and headers |
+| `junit-functional/tests/HeadersTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/InetAddressChecksTest` | in | adapted | XML configuration and property conversion |
 | `junit-functional/tests/IntHashMapTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/InterruptTest` | out | - | JVM threads and thread pools |
@@ -142,7 +142,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/LazyThreadFactoryTest` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/LeaveTest` | in | no test methods | GMS: join, leave, view change |
 | `junit-functional/tests/LockServiceConcurrencyTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
-| `junit-functional/tests/LongMessageTest` | in | not yet | wire: marshalled types and headers |
+| `junit-functional/tests/LongMessageTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/MembershipTest` | in | ported | type of the membership protocols (view, view id, membership, digest) |
 | `junit-functional/tests/MergeTest2` | in | not yet | merge: MERGE3 and GMS |
 | `junit-functional/tests/MergeTest3` | in | not yet | merge: MERGE3 and GMS |
@@ -156,8 +156,8 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/MessageCacheTest` | in | not yet | window and seqno types of NAKACK2 and UNICAST3 |
 | `junit-functional/tests/MessageDispatcherRSVPTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/tests/MessageFactoryTest` | out | - | application message factory: the ports register headers and protocols, not message types |
-| `junit-functional/tests/MessageSizeTest` | in | not yet | wire: marshalled types and headers |
-| `junit-functional/tests/MessageTest` | in | partial 29/33 | wire: marshalled types and headers |
+| `junit-functional/tests/MessageSizeTest` | in | ported | wire: marshalled types and headers |
+| `junit-functional/tests/MessageTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/MessageTestBase` | out | - | shared base or helper of other classes, no test method of its own |
 | `junit-functional/tests/MethodCallTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/MsgStatsTest` | out | - | JMX and statistics only read through it |
@@ -204,7 +204,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/SiteStatusTest` | out | - | RELAY: cross-site replication, in no cache-stack value |
 | `junit-functional/tests/SiteUUIDTest` | out | - | RELAY: cross-site replication, in no cache-stack value |
 | `junit-functional/tests/SizeBoundedQueueTest` | out | - | JVM threads and thread pools |
-| `junit-functional/tests/SizeTest` | in | partial 33/37 | wire: marshalled types and headers |
+| `junit-functional/tests/SizeTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/StreamableTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/SuppressCacheTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/TableTest` | in | partial 85/86 | window and seqno types of NAKACK2 and UNICAST3 |
@@ -215,7 +215,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/TupleTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/UnicastUnitTest` | in | partial 4/8 | UNICAST3 delivery, connections and retransmission |
 | `junit-functional/tests/UtilTest` | in | adapted | XML configuration and property conversion |
-| `junit-functional/tests/VersionTest` | in | partial 6/10 | wire: marshalled types and headers |
+| `junit-functional/tests/VersionTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/ViewHandlerTest` | in | partial 22/23 | GMS: join, leave, view change |
 | `junit-functional/tests/ViewIdTest` | in | ported | type of the membership protocols (view, view id, membership, digest) |
 | `junit-functional/tests/ViewTest` | in | adapted | type of the membership protocols (view, view id, membership, digest) |
@@ -500,3 +500,7 @@ needs the sources: `git submodule update --init upstream`.
 | `ExtendedUUIDTest#testSiteMaster` | `SiteMaster`, a RELAY address type; RELAY is in no cache-stack value |
 | `ExtendedUUIDTest#testSiteUUID` | `SiteUUID`, a RELAY address type; RELAY is in no cache-stack value |
 | `ViewTest#testConstructor` | Java null: `new View(creator, id, null)` must throw, and a member list here cannot be null |
+| `SizeTest#testByteArray` | `ByteArray`, Java's offset-and-length view of a `byte[]` (its own `ByteArrayTest` is out); a slice here, never on the wire by itself |
+| `SizeTest#testFragHeader3` | `Frag3Header` is `FRAG3`'s, which is in no cache-stack value |
+| `HeadersTest#testGetHeaderWithMultipleIDs` | `Headers.getHeader(Header[], short...)` is called by no class of `upstream/src` |
+| `HeadersTest#testResize` | the growth of the Java `Header[]` by `Headers.resize`; the headers here are a `Vec` |
