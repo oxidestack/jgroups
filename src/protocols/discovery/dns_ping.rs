@@ -51,7 +51,7 @@ use crate::wire::ids::PROT_ID_DNS_PING;
 use crate::wire::message::{Message, Payload};
 
 use super::resolver::{DnsRecordType, DnsResolver, SystemDnsResolver};
-use super::{handle_ping, remember_members, send_discovery_requests, Answers, Discovery, DiscoveryEvent, PingData, Responses};
+use super::{handle_ping, remember_members, send_discovery_requests, wanted, Answers, Discovery, DiscoveryEvent, PingData, Responses};
 
 // ==================================================================================
 // DnsPingConfig: the @Property surface + findMembers's pure target-resolution logic
@@ -270,22 +270,23 @@ impl DnsPing {
         responses
     }
 
-    /// `findMembers([member], false)` for the transport: asks every resolved address for `member` alone.
+    /// `findMembers(members, false)` for the transport: asks every resolved address for those members alone.
     fn address_finder(&self, cluster_name: &str) -> AddressFinder {
         // weak: the transport keeps the finder
         let (tcp, local) = (Arc::downgrade(&self.tcp), self.local_logical.clone());
         let (cluster, config, resolver): (Arc<str>, _, _) = (cluster_name.into(), Arc::new(self.config.clone()), self.resolver.clone());
         let (bind_port, port_range) = (self.bind_port, self.port_range);
-        Arc::new(move |member| {
+        Arc::new(move |mut members| {
             let (tcp, local, cluster, config, resolver) = (tcp.clone(), local.clone(), cluster.clone(), config.clone(), resolver.clone());
             Box::pin(async move {
-                if member == local {
+                members.retain(|m| *m != local);
+                if members.is_empty() {
                     return;
                 }
                 // the system resolver blocks
                 let resolved = tokio::task::spawn_blocking(move || config.resolve_targets(resolver.as_ref(), bind_port, port_range)).await;
                 let (Ok(targets), Some(tcp)) = (resolved, tcp.upgrade()) else { return };
-                let wanted = Some(std::slice::from_ref(&member));
+                let wanted = wanted(&members);
                 send_discovery_requests(&*tcp, &targets, &local, tcp.local_address(), &cluster, false, wanted, PROT_ID_DNS_PING).await;
             })
         })

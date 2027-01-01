@@ -332,6 +332,7 @@ lib::transport::tcp::server::tests::compare_by_numeric_address_then_port	own	-	-
 lib::transport::tcp::server::tests::port_range_retries_next_port_when_first_is_taken	own	-	-
 lib::transport::tcp::tests::a_configuration_that_asks_for_tls_in_the_xml_is_refused	own	-	-
 lib::transport::tcp::tests::an_unknown_member_is_asked_for_once_in_two_seconds	own	-	-
+lib::transport::tcp::tests::a_multicast_asks_for_the_addresses_it_lacks_together_once_in_ten_seconds	own	-	-
 lib::transport::tcp::tests::bind_port_and_port_range_reflect_the_configured_values_not_the_actual_bind	own	-	-
 lib::transport::tcp::tests::config_from_xml_has_upstream_defaults	own	-	-
 lib::transport::tcp::tests::multicast_sends_to_every_connection_and_loops_back	own	-	-
@@ -951,6 +952,10 @@ lib::transport::tcp::tests::sock_conn_timeout_is_a_time_with_the_upstream_defaul
 tcp_connect_timeout_test::a_refused_connect_is_not_retried	own	-	-
 tcp_connect_timeout_test::sends_to_a_peer_being_dialled_share_one_connection	own	-	-
 tcp_connect_timeout_test::sends_waiting_for_a_dial_that_fails_fail_with_it	own	-	-
+tcp_multicast_test::a_multicast_dials_the_peers_it_has_no_connection_to	own	-	-
+tcp_multicast_test::a_multicast_goes_to_the_members_of_the_view_and_other_connections_close	own	-	-
+tcp_multicast_test::a_member_being_dialled_holds_back_neither_the_sender_nor_the_others	own	-	-
+tcp_multicast_test::two_members_that_multicast_at_once_keep_one_connection	own	-	-
 lib::protocols::frag4::tests::bytes_messages_are_cut_and_joined_as_java_does	own	-	-
 lib::protocols::frag4::tests::object_messages_are_cut_and_joined_as_java_does	own	-	-
 lib::protocols::frag4::tests::the_ids_are_javas	own	-	-
