@@ -10,7 +10,7 @@
 //! transport), the `Reaper` (`conn_expire_time`/`reaperInterval`) and non-blocking bounded send queues
 //! (`TcpConnectionNonBlocking`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -41,19 +41,18 @@ struct Conn {
 /// own thread).
 pub type Received = (Address, Vec<u8>);
 
+/// The turn to dial one peer, holding how the last dial ended if it failed.
+type DialSlot = Arc<Mutex<Option<std::io::ErrorKind>>>;
+
 /// `TcpServer` (`blocks/cs/TcpServer.java`): the listening socket and the map of connections to peers.
 pub struct TcpServer {
     local_addr: Address,
     conns: Mutex<HashMap<Address, Conn>>,
-    /// Peers this node is *currently* dialing out to (marked the instant `connect_to` decides to
-    /// dial, before the actual network I/O starts, and cleared when it finishes either way). See
-    /// `connect_to`'s and `handle_accept`'s doc comments: this is what lets the accept side treat
-    /// an in-flight outbound dial the same way it treats an already-installed connection when
-    /// applying the "bigger conn wins" comparison — matching upstream's `getConnection`, which
-    /// installs its (not-yet-connected) `Connection` object into `conns` *before* dialing
-    /// (`BaseServer.java:326-328`, `replaceConnection` then `conn.connect(dest)`), so a concurrent
-    /// accept's `hasConnection` check already sees it as present.
-    establishing: Mutex<HashSet<Address>>,
+    /// The peers being dialled, one slot each: `connect_to` holds the slot's lock while it dials, and the accept side
+    /// counts a peer here as connected, matching upstream's `getConnection`, which installs its (not-yet-connected)
+    /// `Connection` into `conns` *before* dialing (`BaseServer.java:326-328`, `replaceConnection` then
+    /// `conn.connect(dest)`).
+    dialing: std::sync::Mutex<HashMap<Address, DialSlot>>,
     accept_task: Mutex<Option<JoinHandle<()>>>,
     up_tx: mpsc::UnboundedSender<Received>,
     use_acks: bool,
@@ -98,7 +97,7 @@ impl TcpServer {
         let server = Arc::new(TcpServer {
             local_addr,
             conns: Mutex::new(HashMap::new()),
-            establishing: Mutex::new(HashSet::new()),
+            dialing: std::sync::Mutex::default(),
             accept_task: Mutex::new(None),
             up_tx,
             use_acks,
@@ -120,6 +119,10 @@ impl TcpServer {
     /// Connects made from now on use it.
     pub fn set_sock_conn_timeout(&self, timeout: Duration) {
         self.sock_conn_timeout.store(timeout.as_millis().min(u64::MAX.into()) as u64, Ordering::Relaxed);
+    }
+
+    fn dialing(&self) -> std::sync::MutexGuard<'_, HashMap<Address, DialSlot>> {
+        self.dialing.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The address the server listens on.
@@ -157,7 +160,7 @@ impl TcpServer {
     /// its own ack-wait, the two nodes deadlock on each other symmetrically. Only the quick,
     /// non-blocking final insert needs mutual exclusion.
     ///
-    /// **`conn_exists` also counts an in-flight outbound dial** (`self.establishing`), not just an
+    /// **`conn_exists` also counts an in-flight outbound dial** (`self.dialing`), not just an
     /// already-installed connection. Without this, two peers racing to connect to each other from a
     /// clean slate can each see `conn_exists=false` on their own accept path (because their own
     /// outbound dial hasn't finished yet) and accept unconditionally — and the two nodes can then
@@ -165,7 +168,7 @@ impl TcpServer {
     /// silently losing whatever either side writes to the socket the other side abandoned. Upstream
     /// avoids this because `getConnection` installs its (not-yet-connected) `Connection` into
     /// `conns` *before* dialing (`BaseServer.java:326-328`), so a concurrent accept's
-    /// `hasConnection` already sees it; `establishing` reproduces that visibility without needing a
+    /// `hasConnection` already sees it; `dialing` reproduces that visibility without needing a
     /// placeholder connection object.
     async fn handle_accept(self: Arc<Self>, accepting: Accepting) {
         // a failed TLS handshake ends here: the peer never reaches the connection map
@@ -175,7 +178,7 @@ impl TcpServer {
             Err(_) => return, // upstream logs and closes; nothing to deliver up
         };
 
-        let conn_exists = self.conns.lock().await.contains_key(&peer_addr) || self.establishing.lock().await.contains(&peer_addr);
+        let conn_exists = self.conns.lock().await.contains_key(&peer_addr) || self.dialing().contains_key(&peer_addr);
         let replace = conn_exists && compare_ip_addresses(&self.local_addr, &peer_addr) == std::cmp::Ordering::Less;
 
         if !conn_exists || replace {
@@ -214,17 +217,34 @@ impl TcpServer {
     }
 
     /// `BaseServer.getConnection(Address)`, `:317-344`: reuse an existing connection or dial one.
-    /// Like `handle_accept`, the dial and handshake (including the ack wait) run **without**
-    /// holding `self.conns`'s lock — only the initial "already there?" check and the final insert
-    /// take it briefly. See `handle_accept`'s doc comment for why that's required, not optional,
-    /// and for why this marks `self.establishing` for the duration (an `EstablishingGuard` clears
-    /// it again on every exit path, success or failure — Rust has no `finally`).
+    /// One dial to a peer at a time, as upstream's `getConnection` holds its lock across `conn.connect(dest)`: a second
+    /// connection to a peer replaces the first there and loses what was written to it. Unlike upstream's, the lock is
+    /// one peer's, so a dial delays no one else. Those waiting for a dial that fails fail with it, as the messages
+    /// JGroups's bundler holds for one destination do. Neither the dial nor the ack wait holds `self.conns`'s lock:
+    /// see `handle_accept`'s doc comment for why that is required.
     async fn connect_to(self: &Arc<Self>, dest: &Address) -> std::io::Result<(u64, Arc<Mutex<SocketWriter>>)> {
         if let Some(c) = self.conns.lock().await.get(dest) {
             return Ok((c.id, c.write.clone()));
         }
-        let _guard = EstablishingGuard::mark(self, dest.clone()).await;
+        let dialing = Dialing::join(self, dest);
+        let mut failed = dialing.slot.lock().await;
+        if let Some(c) = self.conns.lock().await.get(dest) {
+            return Ok((c.id, c.write.clone()));
+        }
+        if let Some(kind) = *failed {
+            return Err(std::io::Error::new(kind, "the dial this send waited for failed"));
+        }
+        let opened = self.open(dest).await;
+        if let Err(e) = &opened {
+            *failed = Some(e.kind());
+            // who asks from now on dials anew
+            dialing.remove();
+        }
+        opened
+    }
 
+    /// `TcpConnection.connect` and the start of its reader.
+    async fn open(self: &Arc<Self>, dest: &Address) -> std::io::Result<(u64, Arc<Mutex<SocketWriter>>)> {
         let sock_addr = to_socket_addr(dest)?;
         let Connection { read: mut read_half, write: mut write_half } = self.dial(sock_addr).await?;
 
@@ -243,7 +263,7 @@ impl TcpServer {
         let mut conns = self.conns.lock().await;
         if let Some(existing) = conns.get(dest) {
             // The accept side installed a connection for this peer while this dial was in flight
-            // (it saw `conn_exists=true` via `establishing` and decided *not* to replace, i.e. this
+            // (it saw `conn_exists=true` via `dialing` and decided *not* to replace, i.e. this
             // node's own dial is the rule's winner) — keep the existing one rather than adding a
             // second, redundant connection.
             return Ok((existing.id, existing.write.clone()));
@@ -389,33 +409,34 @@ impl TcpServer {
     }
 }
 
-/// RAII marker for `TcpServer::establishing` (see `connect_to`'s and `handle_accept`'s doc
-/// comments): present in the set for as long as a `connect_to` dial to that peer is in flight,
-/// removed on every exit path via `Drop` since an async fn's `?`-early-returns give no `finally`.
-struct EstablishingGuard {
-    server: Arc<TcpServer>,
-    dest: Address,
+/// One sender's place in the dial to `dest`.
+struct Dialing<'a> {
+    server: &'a TcpServer,
+    dest: &'a Address,
+    slot: DialSlot,
 }
 
-impl EstablishingGuard {
-    async fn mark(server: &Arc<TcpServer>, dest: Address) -> EstablishingGuard {
-        server.establishing.lock().await.insert(dest.clone());
-        EstablishingGuard { server: server.clone(), dest }
+impl<'a> Dialing<'a> {
+    fn join(server: &'a TcpServer, dest: &'a Address) -> Dialing<'a> {
+        let slot = server.dialing().entry(dest.clone()).or_default().clone();
+        Dialing { server, dest, slot }
+    }
+
+    fn remove(&self) {
+        let mut dialing = self.server.dialing();
+        if dialing.get(self.dest).is_some_and(|slot| Arc::ptr_eq(slot, &self.slot)) {
+            dialing.remove(self.dest);
+        }
     }
 }
 
-impl Drop for EstablishingGuard {
+impl Drop for Dialing<'_> {
     fn drop(&mut self) {
-        let server = self.server.clone();
-        let dest = self.dest.clone();
-        // `Drop` can't be async; spawning is fine here since the critical section is a plain
-        // `HashSet` remove with no other `.await` inside it, so this completes almost immediately
-        // and nothing correctness-sensitive is ordered against the exact moment it lands, only
-        // "eventually" (the guard's whole purpose is to widen a decision window, not to gate
-        // anything after this dial is already done with it).
-        tokio::spawn(async move {
-            server.establishing.lock().await.remove(&dest);
-        });
+        let mut dialing = self.server.dialing();
+        // the last one out: the map's reference and this one are all that is left
+        if Arc::strong_count(&self.slot) == 2 && dialing.get(self.dest).is_some_and(|slot| Arc::ptr_eq(slot, &self.slot)) {
+            dialing.remove(self.dest);
+        }
     }
 }
 
