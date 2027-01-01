@@ -83,7 +83,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/UNICAST_OOB_Test` | in | adapted | UNICAST3 delivery, connections and retransmission |
 | `junit-functional/protocols/UNICAST_RetransmitTest` | in | adapted | UNICAST3 delivery, connections and retransmission |
 | `junit-functional/protocols/VERIFY_SUSPECT_Test` | in | adapted | failure detection: VERIFY_SUSPECT2, FD_ALL3 |
-| `junit-functional/protocols/dns/AddressedDNSResolverTest` | in | partial 2/3 | DNS_PING (the kubernetes stack) |
+| `junit-functional/protocols/dns/AddressedDNSResolverTest` | in | adapted | DNS_PING (the kubernetes stack) |
 | `junit-functional/protocols/dns/DNSDiscoveryTester` | out | - | shared base or helper of other classes, no test method of its own |
 | `junit-functional/protocols/dns/DNS_PINGTest` | in | adapted | DNS_PING (the kubernetes stack) |
 | `junit-functional/protocols/dns/MockDNSResolverBuilder` | out | - | shared base or helper of other classes, no test method of its own |
