@@ -22,9 +22,9 @@ use crate::wire::message::Message;
 /// a cycle in spirit even though the compiler allows it within one crate).
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Asks discovery where a member is (`Event.FIND_MBRS`). The answer is not returned: it goes into the transport's
-/// addresses.
-pub type AddressFinder = std::sync::Arc<dyn Fn(Address) -> BoxFuture<'static, ()> + Send + Sync>;
+/// Asks discovery where some members are (`Event.FIND_MBRS`). The answer is not returned: it goes into the
+/// transport's addresses.
+pub type AddressFinder = std::sync::Arc<dyn Fn(Vec<Address>) -> BoxFuture<'static, ()> + Send + Sync>;
 
 /// What `Gms` (and, for `Tcp`, `TcpPing`) needs from a transport, object-safe so `Gms`/
 /// `crate::channel` can hold either `Tcp` or `SharedLoopback` behind one `Arc<dyn Transport>`.
@@ -51,7 +51,12 @@ pub trait Transport: Send + Sync {
     /// Who [`physical_for`](Self::physical_for) asks. The discovery protocol names itself each time it looks for the
     /// members.
     fn set_address_finder(&self, _finder: AddressFinder) {}
-    /// Sends `msg` to `physical_dest`, or to every known member when `None`.
+    /// The members of the view installed last (`TP.members`), whom a multicast goes to. Connections to others are
+    /// closed (`BasicTCP.down(VIEW_CHANGE)`).
+    fn set_view_members<'a>(&'a self, _members: &'a [Address]) -> BoxFuture<'a, ()> {
+        Box::pin(std::future::ready(()))
+    }
+    /// Sends `msg` to `physical_dest`, or to every member of the view when `None` (`TP.sendToAll`).
     fn send_wire<'a>(&'a self, physical_dest: Option<&'a Address>, msg: &'a Message) -> BoxFuture<'a, std::io::Result<()>>;
     /// Decodes a single-message frame received from `sender`; `None` for the member's own message, an incompatible version or bytes it cannot read.
     fn decode_received(&self, sender: Address, bytes: &[u8]) -> Option<(Address, Message)>;

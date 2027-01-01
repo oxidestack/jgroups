@@ -16,7 +16,7 @@ pub mod socket;
 #[cfg(feature = "tls")]
 pub mod tls;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -152,6 +152,8 @@ pub struct Tcp {
     logical_addr_cache: Mutex<HashMap<Address, Address>>,
     /// Who is asked for an address the cache lacks, and when each member was last asked for.
     lookup: std::sync::Mutex<Lookup>,
+    /// `TP.members`: the view installed last.
+    members: std::sync::RwLock<Option<Arc<[Address]>>>,
     /// `TP.bind_port`/`TP.port_range`: the *configured* `@Property` values, kept separately from
     /// the socket's actual bound address (`local_address()`) because upstream's `getBindPort()`
     /// always returns the configured value and is never updated after the real bind, even when
@@ -169,11 +171,15 @@ pub struct Tcp {
 const WHO_HAS_TIMEOUT: Duration = Duration::from_secs(2);
 /// The members asked for within [`WHO_HAS_TIMEOUT`], at most: the names come from the network.
 const WHO_HAS_LIMIT: usize = 256;
+/// `TP.MIN_WAIT_BETWEEN_DISCOVERIES`: multicasts ask for the addresses they lack once in this time, together.
+const MIN_WAIT_BETWEEN_DISCOVERIES: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 struct Lookup {
     finder: Option<AddressFinder>,
     asked: HashMap<Address, Instant>,
+    /// `TP.last_discovery_request`.
+    asked_all: Option<Instant>,
 }
 
 impl Lookup {
@@ -196,6 +202,17 @@ impl Lookup {
             }
         }
         self.asked.insert(member.clone(), now);
+        Some(finder.clone())
+    }
+
+    /// `TP.fetchPhysicalAddrs`: the finder to ask for the members a multicast has no address for.
+    fn ask_all(&mut self) -> Option<AddressFinder> {
+        let finder = self.finder.as_ref()?;
+        let now = Instant::now();
+        if self.asked_all.is_some_and(|at| now.duration_since(at) < MIN_WAIT_BETWEEN_DISCOVERIES) {
+            return None;
+        }
+        self.asked_all = Some(now);
         Some(finder.clone())
     }
 }
@@ -260,6 +277,7 @@ impl Tcp {
                 cluster_name: std::sync::Mutex::new(None),
                 logical_addr_cache: Mutex::new(HashMap::new()),
                 lookup: Default::default(),
+                members: Default::default(),
                 configured_bind_port: config.bind_port,
                 configured_port_range: config.port_range,
                 queue: SendQueue::default(),
@@ -292,6 +310,51 @@ impl Tcp {
     /// `TP.getPhysicalAddressFromCache(Address)`.
     pub async fn physical_for(&self, logical: &Address) -> Option<Address> {
         self.logical_addr_cache.lock().await.get(logical).cloned()
+    }
+
+    /// `TP.sendToAll`: to each member of the view in turn (before the first view, to every address known), dialling
+    /// those without a connection, and one lookup for those without an address. A dial holds back neither the caller
+    /// nor the other members: what is for a peer being dialled waits for it in a queue of its own.
+    async fn send_to_members(&self, sender: Option<&Address>, frame: &[u8]) {
+        let members = self.members.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut targets = Vec::new();
+        let mut missing = Vec::new();
+        {
+            let cache = self.logical_addr_cache.lock().await;
+            match members {
+                None => targets.extend(cache.values().cloned()),
+                Some(members) => {
+                    for member in members.iter() {
+                        match cache.get(member) {
+                            Some(physical) => targets.push(physical.clone()),
+                            // the sender's own address needs no lookup
+                            None if Some(member) != sender => missing.push(member.clone()),
+                            None => {}
+                        }
+                    }
+                }
+            }
+        }
+        for target in targets.iter().filter(|t| *t != self.local_address()) {
+            self.server.post(target, frame).await;
+        }
+        if !missing.is_empty() {
+            let finder = self.lookup.lock().unwrap_or_else(|e| e.into_inner()).ask_all();
+            if let Some(finder) = finder {
+                tokio::spawn(finder(missing));
+            }
+        }
+    }
+
+    /// `TP.down(VIEW_CHANGE)` and `BasicTCP.down(VIEW_CHANGE)`: takes the view's members, and closes the connections to
+    /// those that are not among them.
+    async fn set_view_members(&self, members: &[Address]) {
+        *self.members.write().unwrap_or_else(|e| e.into_inner()) = (!members.is_empty()).then(|| members.into());
+        let peers: HashSet<Address> = {
+            let cache = self.logical_addr_cache.lock().await;
+            members.iter().filter_map(|m| cache.get(m).cloned()).collect()
+        };
+        self.server.retain(&peers).await;
     }
 
     /// Sets the cluster name the transport header carries and incoming messages are filtered on.
@@ -333,9 +396,8 @@ impl Tcp {
     /// caller — see `crate::channel`'s doc comment) to a *physical* peer, resolved by the caller
     /// from its logical destination via the logical-address cache (`channel.rs` owns that
     /// resolution; `Tcp`/`TcpServer` only ever know physical `IpAddress`es, see the scope note on
-    /// `local_address()`). `physical_dest: None` fans out to every open connection
-    /// (`TcpServer::send_to_all`, upstream's `sendToAll` — used for a logical multicast, i.e. when
-    /// `msg.dest` is `None`).
+    /// `local_address()`). `physical_dest: None` goes to every member of the view (upstream's `sendToAll` — used
+    /// for a logical multicast, i.e. when `msg.dest` is `None`).
     ///
     /// This is deliberately separate from `down_message`: that method assumes the message's
     /// logical and physical addressing coincide (true for the transport-level tests, which run no
@@ -362,6 +424,10 @@ impl Tcp {
             _ => message::write_message(msg, multicast, &mut buf),
         }
         let _queued = self.queue.enter();
+        if physical_dest.is_none() {
+            self.send_to_members(msg.src.as_ref(), &buf).await;
+            return Ok(());
+        }
         self.server.send(physical_dest, &buf).await
     }
 
@@ -400,6 +466,11 @@ impl Tcp {
 impl Transport for Tcp {
     fn connect(&self, cluster_name: &str) {
         self.set_cluster_name(cluster_name);
+        // a view of the cluster left before names no one to send to
+        *self.members.write().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    fn set_view_members<'a>(&'a self, members: &'a [Address]) -> BoxFuture<'a, ()> {
+        Box::pin(Tcp::set_view_members(self, members))
     }
     fn send_queue(&self) -> Option<(usize, usize)> {
         self.queue.watched.store(true, Ordering::Relaxed);
@@ -420,7 +491,7 @@ impl Transport for Tcp {
             if physical.is_none()
                 && let Some(finder) = self.lookup.lock().unwrap_or_else(|e| e.into_inner()).ask(logical)
             {
-                tokio::spawn(finder(logical.clone()));
+                tokio::spawn(finder(vec![logical.clone()]));
             }
             physical
         })
@@ -455,7 +526,7 @@ mod tests {
             let _ = asked.send(member);
             Box::pin(std::future::ready(()))
         }));
-        async fn asked_now(asks: &mut mpsc::UnboundedReceiver<Address>) -> usize {
+        async fn asked_now(asks: &mut mpsc::UnboundedReceiver<Vec<Address>>) -> usize {
             tokio::task::yield_now().await;
             std::iter::from_fn(|| asks.try_recv().ok()).count()
         }
@@ -483,6 +554,35 @@ mod tests {
             transport.physical_for(&Address::uuid(n, 0)).await;
         }
         assert_eq!(asked_now(&mut asks).await, WHO_HAS_LIMIT);
+    }
+
+    // `TP.fetchPhysicalAddrs`: one request for all the members without an address, once in ten seconds.
+    #[tokio::test(start_paused = true)]
+    async fn a_multicast_asks_for_the_addresses_it_lacks_together_once_in_ten_seconds() {
+        let (tcp, _rx) = bound(0).await;
+        let (asked, mut asks) = mpsc::unbounded_channel();
+        tcp.set_address_finder(Arc::new(move |members| {
+            let _ = asked.send(members);
+            Box::pin(std::future::ready(()))
+        }));
+        let (own, known, other, third) = (Address::uuid(0, 1), Address::uuid(0, 2), Address::uuid(0, 3), Address::uuid(0, 4));
+        tcp.remember_physical(known.clone(), Address::ip4(192, 0, 2, 2, 7800)).await;
+        tcp.set_view_members(&[own.clone(), known, other.clone(), third.clone()]).await;
+        let mut msg = Message::empty(None);
+        msg.src = Some(own);
+
+        for _ in 0..50 {
+            tcp.send_wire(None, &msg).await.unwrap();
+        }
+        tokio::task::yield_now().await;
+        assert_eq!(asks.try_recv().ok(), Some(vec![other.clone(), third.clone()]));
+        assert!(asks.try_recv().is_err());
+
+        tokio::time::advance(Duration::from_millis(10_001)).await;
+        tcp.send_wire(None, &msg).await.unwrap();
+        tokio::task::yield_now().await;
+        assert_eq!(asks.try_recv().ok(), Some(vec![other, third]));
+        tcp.stop().await;
     }
 
     async fn bound(port_range: u16) -> (Tcp, mpsc::UnboundedReceiver<server::Received>) {
