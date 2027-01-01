@@ -40,7 +40,7 @@ pub fn read_bytes_i64(input: &str) -> Result<i64, ConvertError> {
 
 /// `Util.readBytesDouble`: a number `Double.parseDouble` takes, with the factor of the first `k`, `m` or `g` in it;
 /// what follows that letter is not looked at. The messages are the `NumberFormatException`'s.
-pub(crate) fn read_bytes_f64(input: &str) -> Result<f64, ConvertError> {
+pub fn read_bytes_f64(input: &str) -> Result<f64, ConvertError> {
     let lower = input.trim().to_lowercase();
     let (number, factor) = [('k', 1e3), ('m', 1e6), ('g', 1e9)]
         .iter()

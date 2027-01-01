@@ -141,34 +141,31 @@ impl Membership {
     /// Object)`, `Util.java:3057-3070`: the circular predecessor, or `None` if `mbr` is absent or
     /// there are fewer than 2 members.
     pub fn get_previous(&self, mbr: &Address) -> Option<&Address> {
-        pick_previous(&self.members, mbr)
+        pick_previous(&self.members, mbr).filter(|previous| *previous != mbr)
     }
 
     /// `Membership.getNext(Address)`, `Membership.java:278-286` + `Util.pickNext(List, Object)`,
     /// `Util.java:3013-3023`: the circular successor.
     pub fn get_next(&self, mbr: &Address) -> Option<&Address> {
-        pick_next(&self.members, mbr)
+        pick_next(&self.members, mbr).filter(|next| *next != mbr)
     }
 }
 
-fn pick_previous<'a>(members: &'a [Address], mbr: &Address) -> Option<&'a Address> {
-    if members.len() < 2 {
+/// `Util.pickPrevious`: the element before `el`, the last one before the first; `None` when `el` is not there or `list`
+/// has fewer than two elements.
+pub fn pick_previous<'a, T: PartialEq>(list: &'a [T], el: &T) -> Option<&'a T> {
+    if list.len() < 2 {
         return None;
     }
-    let i = members.iter().position(|m| m == mbr)?;
-    let prev_index = if i == 0 { members.len() - 1 } else { i - 1 };
-    let candidate = &members[prev_index];
-    if candidate == mbr { None } else { Some(candidate) }
+    let i = list.iter().position(|m| m == el)?;
+    Some(&list[if i == 0 { list.len() - 1 } else { i - 1 }])
 }
 
-fn pick_next<'a>(members: &'a [Address], mbr: &Address) -> Option<&'a Address> {
-    if members.len() < 2 {
-        return None;
-    }
-    let i = members.iter().position(|m| m == mbr)?;
-    let next_index = (i + 1) % members.len();
-    let candidate = &members[next_index];
-    if candidate == mbr { None } else { Some(candidate) }
+/// `Util.pickNext`: the element after `obj`, the first one after the last, so the only element is its own successor;
+/// `None` when `obj` is not there.
+pub fn pick_next<'a, T: PartialEq>(list: &'a [T], obj: &T) -> Option<&'a T> {
+    let i = list.iter().position(|m| m == obj)?;
+    Some(&list[(i + 1) % list.len()])
 }
 
 /// `DefaultMembershipPolicy.getNewMembership`, `GMS.java` (nested class `DefaultMembershipPolicy`,

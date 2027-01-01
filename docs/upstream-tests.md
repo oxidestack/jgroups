@@ -214,7 +214,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/TimeServiceTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/TupleTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/UnicastUnitTest` | in | partial 4/8 | UNICAST3 delivery, connections and retransmission |
-| `junit-functional/tests/UtilTest` | in | not yet | XML configuration and property conversion |
+| `junit-functional/tests/UtilTest` | in | adapted | XML configuration and property conversion |
 | `junit-functional/tests/VersionTest` | in | partial 6/10 | wire: marshalled types and headers |
 | `junit-functional/tests/ViewHandlerTest` | in | partial 22/23 | GMS: join, leave, view change |
 | `junit-functional/tests/ViewIdTest` | in | not yet | type of the membership protocols (view, view id, membership, digest) |
@@ -477,3 +477,11 @@ needs the sources: `git submodule update --init upstream`.
 | `UtilTest#testObjectToByteArrayWithLargeString5` | Java-only helper with no counterpart on the wire or in configuration |
 | `MessageBatchTest#testCreation` | builds a `BatchMessage`, a message type no ported protocol creates, and nothing of `MessageBatch` |
 | `MessageBatchTest#testAddBatchToItself` | `add_batch` borrows the batch mutably and the one it adds, so a batch cannot be added to itself |
+| `UtilTest#testStringMarshalling` | Java object marshalling: an `ObjectMessage` here carries the crate's types |
+| `UtilTest#testStringMarshalling2` | Java object marshalling: an `ObjectMessage` here carries the crate's types |
+| `UtilTest#testAttributeNameToMethodName` | Java setter naming, for reflection |
+| `UtilTest#testMethodNameToAttributeName` | Java setter naming, for reflection |
+| `UtilTest#testPickNextN` | `Util.pickNext` of several is called by CENTRAL_LOCK and COUNTER alone, in no cache-stack value |
+| `UtilTest#testParseSemicolonDelimitedString` | no class of `upstream/src` splits at `;` with `Util.parseStringList` or `parseStringArray` |
+| `UtilTest#testParseSemicolonDelimitedString2` | no class of `upstream/src` splits at `;` with `Util.parseStringList` or `parseStringArray` |
+| `UtilTest#testParseHost` | `Util.parseHost` is called by no class of `upstream/src` |
