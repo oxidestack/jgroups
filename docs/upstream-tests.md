@@ -152,7 +152,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/MergerTest` | in | partial 6/7 | merge: MERGE3 and GMS |
 | `junit-functional/tests/MessageBatchDrainTest` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/MessageBatchDrainTest2` | out | - | JVM threads and thread pools |
-| `junit-functional/tests/MessageBatchTest` | in | partial 3/44 | message batches, which the transport passes up the stack |
+| `junit-functional/tests/MessageBatchTest` | in | partial 4/44 | message batches, which the transport passes up the stack |
 | `junit-functional/tests/MessageCacheTest` | in | not yet | window and seqno types of NAKACK2 and UNICAST3 |
 | `junit-functional/tests/MessageDispatcherRSVPTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/tests/MessageFactoryTest` | out | - | application message factory: the ports register headers and protocols, not message types |

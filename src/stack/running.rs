@@ -419,7 +419,7 @@ fn batches(messages: impl Iterator<Item = (Address, Message)>) -> Vec<(Address, 
             _ => {
                 let mut b = MessageBatch::new();
                 (b.dest, b.sender, b.multicast) = (msg.dest.clone(), msg.src.clone(), msg.dest.is_none());
-                b.mode = if oob { Mode::Oob } else { Mode::Reg };
+                b.mode = Some(if oob { Mode::Oob } else { Mode::Reg });
                 b.add(msg);
                 out.push((sender, b, oob));
             }
@@ -723,6 +723,6 @@ mod tests {
         let mut unicast = from_peer(4);
         unicast.1.dest = Some(Address::uuid(2, 2));
         let sizes: Vec<_> = batches([from_peer(1), from_peer(2), oob, unicast].into_iter()).iter().map(|(_, b)| (b.size(), b.mode, b.multicast)).collect();
-        assert_eq!(sizes, [(2, Mode::Reg, true), (1, Mode::Oob, true), (1, Mode::Reg, false)]);
+        assert_eq!(sizes, [(2, Some(Mode::Reg), true), (1, Some(Mode::Oob), true), (1, Some(Mode::Reg), false)]);
     }
 }
