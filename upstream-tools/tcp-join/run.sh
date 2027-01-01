@@ -61,7 +61,8 @@ start() { # <node>
     fi
 }
 
-logged() { docker logs "$P-$1" 2>&1 | grep -q -- "$2"; }
+# not grep -q: it stops at the first match, docker logs dies of the closed pipe, and pipefail calls that "not logged"
+logged() { docker logs "$P-$1" 2>&1 | grep -- "$2" >/dev/null; }
 last_view() { docker logs "$P-$1" 2>&1 | grep '^view ' | tail -1; }
 # A Java member may not have another Java member's name, only its UUID: after a restart at the same address its request
 # arrives on a connection the observer still holds for the killed one. Every other name must match.
