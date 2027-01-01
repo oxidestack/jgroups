@@ -45,6 +45,15 @@ JGroups 5.3 的线路格式与 5.2 不兼容：`0.2.0` 使用新格式，因此�
   `discovery::unmarshal` 取代，`DiscoveryEvent` 的各变体持有 `Vec<PingData>`。
 - `HeaderValue` 新增变体 `Application`，用于应用注册的消息头。
 
+JGroups 5.3 带来的行为变化（[清单](https://github.com/oxidestack/jgroups/blob/v5.3/docs/behaviour-5.3.md)）：
+
+- `MessageBatch::mode` 改为 `Option<Mode>`，只设置一次；`Mode::Mixed` 已删除。
+- `TcpPingConfig` 和 `DnsPingConfig` 新增字段；请用 `..Default::default()` 构造。
+  `parse_comma_delimited_hosts` 的第二个参数是默认端口。
+- 带单位后缀的时间属性（`2s`、`1m`）现在生效；此前它们被忽略并保留默认值。`STABLE` 带 `k`、`m`、`g` 的 `max_bytes`
+  同样如此。请检查协议栈配置中的取值。
+- `NAKACK2.max_xmit_req_size` 默认为 1024。
+
 协议栈现在可以加入应用自己的协议，相关类型随之改变：
 
 - `stack::Protocol` 取代 `AsyncProtocol` 和未被使用的同步 trait。它没有 `name`：名称交给 `ProtocolClass`，由它把协议放入协议栈。
