@@ -280,6 +280,8 @@ async fn control_messages_are_marked_dont_block_as_jgroups_marks_them() {
     let mut request = received(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_xmit_req_header()));
     request.payload = Message::object(None, ObjectPayload::SeqnoList(missing)).payload;
     unicast.up_message(from.clone(), request).await;
+    // one message is fewer than `ack_threshold`: its ack is sent as the protocol stops
+    unicast.stop().await;
 
     let verify = VerifySuspect2::new(us.clone(), dynamic.clone(), VerifySuspect2Config::default());
     let ask = HeaderValue::Verify(VerifyHeader { kind: VERIFY_ARE_YOU_DEAD, from: Some(peer.clone()) });

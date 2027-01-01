@@ -275,12 +275,15 @@ lib::protocols::stable::tests::an_unheard_from_members_zero_entry_correctly_cons
 lib::protocols::stable::tests::coordinator_computes_the_per_member_minimum_and_purges_once_every_member_voted	own	-	-
 lib::protocols::stable::tests::fill_missing_view_members_adds_zero_for_an_unheard_from_member	own	-	-
 lib::protocols::unicast3::tests::a_connection_opened_at_the_smallest_seqno_does_not_panic	own	-	-
+lib::protocols::unicast3::tests::a_connection_to_a_non_member_closes_after_max_retransmit_time_as_in_the_jar	own	-	-
+lib::protocols::unicast3::tests::a_first_seqno_is_asked_for_once_in_sync_min_interval_as_the_jar_does	own	-	-
 lib::protocols::unicast3::tests::a_forged_far_seqno_costs_no_request_while_the_sender_is_sending	own	-	-
 lib::protocols::unicast3::tests::a_forged_far_seqno_is_asked_for_a_few_times_at_most	own	-	-
 lib::protocols::unicast3::tests::a_forged_seqno_inside_the_window_is_asked_for_in_bounded_requests	own	-	-
 lib::protocols::unicast3::tests::a_loss_with_more_than_a_window_behind_it_is_recovered	own	-	-
 lib::protocols::unicast3::tests::a_seqno_far_past_the_window_is_not_stored	own	-	-
 lib::protocols::unicast3::tests::ack_purges_the_senders_sent_table	own	-	-
+lib::protocols::unicast3::tests::acks_go_out_at_ack_threshold_or_at_the_next_tick_as_the_jar_sends_them	own	-	-
 lib::protocols::unicast3::tests::closing_connection_is_removed_and_close_sent_to_a_view_member	own	-	-
 lib::protocols::unicast3::tests::closing_the_receive_window_does_not_cause_duplicate_delivery_of_an_unacked_message	adapted	UNICAST3_Test#testDuplicateMessageDelivery	UNICAST3 alone
 lib::protocols::unicast3::tests::conn_id_mismatch_without_first_triggers_send_first_seqno	own	-	-
@@ -293,6 +296,7 @@ lib::protocols::unicast3::tests::receiving_close_for_a_stale_conn_id_is_ignored	
 lib::protocols::unicast3::tests::receiving_close_removes_the_matching_receive_connection	own	-	-
 lib::protocols::unicast3::tests::the_highest_sent_message_is_resent_only_after_a_full_tick_without_progress	own	-	-
 lib::protocols::unicast3::tests::view_change_closes_non_member_connections_and_reopens_rejoining_members	own	-	-
+lib::protocols::unicast3::tests::without_xmits_nothing_is_retransmitted_as_in_the_jar	own	-	-
 lib::protocols::unicast3::tests::xmit_req_recovers_a_dropped_unicast_message	own	-	-
 lib::protocols::verify_suspect2::tests::a_non_suspect_message_passes_through_unchanged	own	-	-
 lib::protocols::verify_suspect2::tests::a_suspicion_of_self_is_ignored	own	-	-
@@ -300,6 +304,7 @@ lib::protocols::verify_suspect2::tests::a_suspicion_that_is_never_answered_escal
 lib::protocols::verify_suspect2::tests::are_you_dead_replies_i_am_not_dead	own	-	-
 lib::protocols::verify_suspect2::tests::every_reported_suspect_escalates_exactly_once	adapted	VERIFY_SUSPECT_Test#testTimer2	VERIFY_SUSPECT2 alone
 lib::protocols::verify_suspect2::tests::i_am_not_dead_cancels_the_pending_suspicion_before_it_escalates	own	-	-
+lib::protocols::verify_suspect2::tests::num_msgs_and_use_mcast_rsps_send_what_the_jar_sends	own	-	-
 lib::protocols::verify_suspect2::tests::suspects_reported_within_one_round_escalate_together_in_one_call	adapted	VERIFY_SUSPECT_Test#testTimer	VERIFY_SUSPECT2 alone
 lib::protocols::verify_suspect2::tests::the_runner_restarts_for_a_suspect_reported_after_it_ended	own	-	-
 lib::protocols::verify_suspect2::tests::unsuspect_removes_only_that_member_and_it_never_escalates	adapted	VERIFY_SUSPECT_Test#testUnsuspect	VERIFY_SUSPECT2 alone
@@ -313,6 +318,7 @@ lib::stack::plan::tests::gms_below_discovery_is_rejected_as_upstream	own	-	-
 lib::stack::plan::tests::gms_below_nakack2_is_rejected_as_upstream	own	-	-
 lib::stack::plan::tests::lowest_offender_is_reported_first	own	-	-
 lib::stack::plan::tests::qualified_names_of_the_supported_protocols_are_accepted	own	-	-
+lib::stack::plan::tests::red_without_retransmission_is_refused	own	-	-
 lib::stack::plan::tests::shared_loopback_has_an_implicit_discovery_at_the_bottom	own	-	-
 lib::stack::plan::tests::stable_below_nakack2_is_rejected_as_upstream	own	-	-
 lib::stack::plan::tests::xml_order_is_never_reordered_when_valid	own	-	-

@@ -30,7 +30,8 @@ pub(super) struct Entry {
     name: Box<str>,
     /// Not one of the ported protocols: it gets batches and events.
     application: bool,
-    /// Is started, stopped and told of `CONNECT` and `DISCONNECT`: the application's protocols, and `FD_SOCK2`.
+    /// Is started, stopped and told of `CONNECT` and `DISCONNECT`: the application's protocols, `FD_SOCK2`, and
+    /// `UNICAST3`, which sends its last acks as it stops.
     lifecycle: bool,
     fans_out: bool,
     /// Has nothing to do with messages (`SHARED_LOOPBACK_PING`): the passes skip it.
@@ -44,7 +45,7 @@ impl Entry {
     pub(super) fn new(key: u64, name: &str, application: bool, protocol: Arc<dyn Protocol>) -> Entry {
         let silent = !application && name == "SHARED_LOOPBACK_PING";
         let flow = is_flow_control(&*protocol);
-        let lifecycle = application || name == "FD_SOCK2";
+        let lifecycle = application || matches!(name, "FD_SOCK2" | "UNICAST3");
         Entry { key, name: name.into(), application, lifecycle, fans_out: protocol.fans_out(), silent, flow, protocol }
     }
 }
@@ -239,14 +240,15 @@ impl RunningStack {
         let chain = self.chain();
         if self.started.swap(false, Ordering::SeqCst) {
             tell(chain[..gms(&chain)].iter().rev(), &Event::Disconnect).await;
-            stop_all(&chain).await;
+            stop_all(chain.iter()).await;
         }
     }
 
-    /// Ends what the application's protocols run, without a word of the channel leaving.
+    /// Ends what the application's protocols run, without a word of the channel leaving: `UNICAST3`'s last acks stay
+    /// unsent.
     pub(crate) async fn kill(&self) {
         if self.started.swap(false, Ordering::SeqCst) {
-            stop_all(&self.chain()).await;
+            stop_all(self.chain().iter().filter(|e| &*e.name != "UNICAST3")).await;
         }
     }
 
@@ -369,9 +371,9 @@ fn is_wired(name: &str) -> BuildError {
     BuildError(format!("{name} is wired into the running stack; change the ProtocolStack the channel is built from"))
 }
 
-/// Stops the application's protocols, `FD_SOCK2`, and flow control: a sender waiting for credits goes on.
-async fn stop_all(chain: &Chain) {
-    for e in chain.iter().rev().filter(|e| e.lifecycle || e.flow) {
+/// Stops the application's protocols, `FD_SOCK2`, `UNICAST3`, and flow control: a sender waiting for credits goes on.
+async fn stop_all<'a>(chain: impl DoubleEndedIterator<Item = &'a Arc<Entry>>) {
+    for e in chain.rev().filter(|e| e.lifecycle || e.flow) {
         e.protocol.stop().await;
     }
 }
@@ -407,12 +409,10 @@ async fn up(chain: &Chain, from: usize, mut messages: Vec<(Address, Message)>) -
                     let left = e.protocol.up_batch(sender.clone(), batch).await;
                     next.extend(left.into_messages().map(|m| (sender.clone(), m)));
                 }
+                std::mem::swap(&mut messages, &mut next);
             } else {
-                for (sender, msg) in messages.drain(..) {
-                    next.extend(e.protocol.up_message(sender, msg).await);
-                }
+                messages = e.protocol.up_all(std::mem::take(&mut messages)).await;
             }
-            std::mem::swap(&mut messages, &mut next);
         }
         messages.extend(e.protocol.drain_ready().await);
     }
