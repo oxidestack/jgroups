@@ -281,7 +281,7 @@ impl Unicast3 {
         // `addMessage`, `UNICAST3.java:811-826`: an OOB message is stored as `DUMMY_OOB_MSG` and, when added, passed
         // up at once, ahead of any gap before it (JGRP-377); `removeAndDeliver`'s filter drops the dummy later.
         let oob = msg.is_flag_set(message::FLAG_OOB);
-        let added = conn.table.accepts(seqno) && conn.table.add(seqno, if oob { Message::dummy_oob() } else { msg.clone() });
+        let added = conn.table.admit(seqno) && conn.table.add(seqno, if oob { Message::dummy_oob() } else { msg.clone() });
         if added && oob {
             st.ready.push_back((sender_physical.clone(), msg));
         }
@@ -387,50 +387,59 @@ impl Unicast3 {
     /// Same one-round debounce as `Nakack2::trigger_xmit` (`triggerXmit`, `UNICAST3.java:1275-1315`
     /// has the equivalent logic for recv windows — this port shares the exact algorithm with
     /// NAKACK2's since both are "per-Table missing-seqno scan with a one-round debounce").
-    async fn trigger_xmit(&self) {
-        let requests: Vec<(Address, SeqnoList)> = {
-            let mut st = self.state.lock().await;
-            let mut out = Vec::new();
-            let peers: Vec<Address> = st.recv_conns.keys().cloned().collect();
-            for peer in peers {
-                let (num_missing, missing, highest_deliverable) = {
-                    let conn = st.recv_conns.get(&peer).unwrap();
-                    (conn.table.num_missing(), conn.table.missing(self.config.max_xmit_req_size), conn.table.highest_deliverable())
-                };
-                if num_missing <= 0 {
-                    st.xmit_task_map.remove(&peer);
-                    continue;
-                }
-                let Some(mut missing) = missing else { continue };
-                let highest = missing.last();
-                match st.xmit_task_map.get(&peer).copied() {
-                    None => {
-                        if let Some(h) = highest {
-                            st.xmit_task_map.insert(peer.clone(), h);
-                        }
+    /// One round of the retransmit task on the receiving side: what to ask each sender for.
+    async fn xmit_requests(&self) -> Vec<(Address, SeqnoList)> {
+        let mut st = self.state.lock().await;
+        let mut out = Vec::new();
+        let peers: Vec<Address> = st.recv_conns.keys().cloned().collect();
+        for peer in peers {
+            let (num_missing, missing, highest_deliverable) = {
+                let conn = st.recv_conns.get(&peer).unwrap();
+                (conn.table.num_missing(), conn.table.missing(self.config.max_xmit_req_size), conn.table.highest_deliverable())
+            };
+            // What was dropped as too far ahead is no gap yet, so it is asked for apart from the gaps.
+            if let Some((from, to)) = st.recv_conns.get_mut(&peer).unwrap().table.request_beyond(self.config.max_xmit_req_size) {
+                let mut list = SeqnoList::new(to.wrapping_sub(from) as usize + 1, from);
+                list.add_range(from, to);
+                out.push((peer.clone(), list));
+            }
+            if num_missing <= 0 {
+                st.xmit_task_map.remove(&peer);
+                continue;
+            }
+            let Some(mut missing) = missing else { continue };
+            let highest = missing.last();
+            match st.xmit_task_map.get(&peer).copied() {
+                None => {
+                    if let Some(h) = highest {
+                        st.xmit_task_map.insert(peer.clone(), h);
                     }
-                    Some(prev_seqno) => {
-                        missing.remove_higher_than(prev_seqno);
-                        if let Some(h) = highest
-                            && h > prev_seqno
+                }
+                Some(prev_seqno) => {
+                    missing.remove_higher_than(prev_seqno);
+                    if let Some(h) = highest
+                        && h > prev_seqno
+                    {
+                        st.xmit_task_map.insert(peer.clone(), h);
+                    }
+                    if !missing.is_empty() {
+                        if let Some(first) = missing.first()
+                            && first < highest_deliverable + 1
                         {
-                            st.xmit_task_map.insert(peer.clone(), h);
+                            missing.remove_lower_than(highest_deliverable + 1);
                         }
                         if !missing.is_empty() {
-                            if let Some(first) = missing.first()
-                                && first < highest_deliverable + 1
-                            {
-                                missing.remove_lower_than(highest_deliverable + 1);
-                            }
-                            if !missing.is_empty() {
-                                out.push((peer.clone(), missing));
-                            }
+                            out.push((peer.clone(), missing));
                         }
                     }
                 }
             }
-            out
-        };
+        }
+        out
+    }
+
+    async fn trigger_xmit(&self) {
+        let requests = self.xmit_requests().await;
         for (peer, missing) in requests {
             self.send_xmit_req(&peer, missing).await;
         }
@@ -1119,5 +1128,101 @@ mod tests {
         msg.src = Some(Address::random_uuid());
         msg.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_data_header(i64::MIN, 1, true)));
         a.unicast3.up_message(a.tcp.local_address().clone(), msg).await;
+    }
+
+    /// Runs `rounds` of `b`'s retransmit task, answering each request from what `a` has sent, as the network would.
+    async fn run_rounds(a: &Node, b: &Node, rounds: usize) -> Vec<SeqnoList> {
+        let mut requests = Vec::new();
+        for _ in 0..rounds {
+            for (_, list) in b.unicast3.xmit_requests().await {
+                for seqno in list.to_vec() {
+                    let stored = a.unicast3.state.lock().await.send_conns[&b.unicast3.local_logical].sent.get(seqno).cloned();
+                    if let Some(msg) = stored {
+                        b.unicast3.up_message(a.tcp.local_address().clone(), msg).await;
+                    }
+                }
+                requests.push(list);
+            }
+        }
+        requests
+    }
+
+    fn seqnos(delivered: &[(Address, Message)]) -> Vec<i64> {
+        delivered
+            .iter()
+            .map(|(_, m)| match m.get_header(PROT_ID_UNICAST3) {
+                Some(HeaderValue::Unicast(h)) => h.seqno,
+                _ => panic!("no UNICAST3 header"),
+            })
+            .collect()
+    }
+
+    /// Delivers the connection's first message, then narrows `b`'s window for `a` to `window` messages.
+    async fn narrow_window(a: &Node, b: &Node, window: i64) {
+        let first = send(a, b).await;
+        b.unicast3.up_message(a.tcp.local_address().clone(), first).await;
+        b.unicast3.state.lock().await.recv_conns.get_mut(&a.unicast3.local_logical).unwrap().table.set_window(window);
+    }
+
+    async fn send(a: &Node, b: &Node) -> Message {
+        a.unicast3.handle_down(Message::bytes(Some(b.unicast3.local_logical.clone()), Vec::new())).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_loss_with_more_than_a_window_behind_it_is_recovered() {
+        let (a, b) = new_pair().await;
+        narrow_window(&a, &b, 8).await;
+        let mut sent = Vec::new();
+        for _ in 2..=100 {
+            sent.push(send(&a, &b).await);
+        }
+        for msg in sent.iter().skip(1) {
+            b.unicast3.up_message(a.tcp.local_address().clone(), msg.clone()).await;
+        }
+        assert_eq!(b.unicast3.drain_ready().await.len(), 1);
+
+        b.unicast3.up_message(a.tcp.local_address().clone(), sent[0].clone()).await;
+        run_rounds(&a, &b, 200).await;
+
+        assert_eq!(seqnos(&b.unicast3.drain_ready().await), (2..=100).collect::<Vec<_>>());
+        assert!(run_rounds(&a, &b, 50).await.is_empty());
+    }
+
+    // No message exists at the forged seqno, so the sender has nothing to answer with.
+    #[tokio::test]
+    async fn a_forged_far_seqno_is_asked_for_a_few_times_at_most() {
+        let (a, b) = new_pair().await;
+        narrow_window(&a, &b, 8).await;
+        for _ in 0..3 {
+            let msg = send(&a, &b).await;
+            b.unicast3.up_message(a.tcp.local_address().clone(), msg).await;
+        }
+        let mut forged = Message::empty(Some(b.unicast3.local_logical.clone()));
+        forged.src = Some(a.unicast3.local_logical.clone());
+        forged.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_data_header(i64::MAX, 0, false)));
+        b.unicast3.up_message(a.tcp.local_address().clone(), forged).await;
+
+        let requests = run_rounds(&a, &b, 2000).await;
+
+        assert!(requests.len() <= 10, "{} requests", requests.len());
+        assert!(requests.iter().all(|list| list.to_vec().len() <= 8));
+        assert!(run_rounds(&a, &b, 2000).await.is_empty());
+    }
+
+    // The sender goes on sending after the forged seqno: nothing is asked for that has not been sent yet.
+    #[tokio::test]
+    async fn a_forged_far_seqno_costs_no_request_while_the_sender_is_sending() {
+        let (a, b) = new_pair().await;
+        narrow_window(&a, &b, 8).await;
+        let mut forged = Message::empty(Some(b.unicast3.local_logical.clone()));
+        forged.src = Some(a.unicast3.local_logical.clone());
+        forged.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_data_header(1 << 60, 0, false)));
+        b.unicast3.up_message(a.tcp.local_address().clone(), forged).await;
+
+        for _ in 0..100 {
+            let msg = send(&a, &b).await;
+            b.unicast3.up_message(a.tcp.local_address().clone(), msg).await;
+            assert!(run_rounds(&a, &b, 1).await.is_empty());
+        }
     }
 }
