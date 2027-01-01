@@ -89,7 +89,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/dns/MockDNSResolverBuilder` | out | - | shared base or helper of other classes, no test method of its own |
 | `junit-functional/protocols/dns/MockDirContext` | out | - | shared base or helper of other classes, no test method of its own |
 | `junit-functional/tests/AckCollectorTest` | in | adapted | type of the membership protocols (view, view id, membership, digest) |
-| `junit-functional/tests/AgeOutCacheTest` | in | adapted | type the transport reaches (timer, physical address cache) |
+| `junit-functional/tests/AgeOutCacheTest` | out | - | `UNICAST3` holds the deadline of a member outside the view in its connection; no timer task per key, so no `AgeOutCache` |
 | `junit-functional/tests/AsciiStringTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/AverageTest` | out | - | JMX and statistics only read through it |
 | `junit-functional/tests/BARRIERTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |

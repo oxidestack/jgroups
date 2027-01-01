@@ -2,7 +2,6 @@
 //! (`stack/`): `org.jgroups.util.*` and `org.jgroups.Membership`.
 
 pub mod ack_collector;
-pub mod age_out_cache;
 pub mod credit;
 pub mod credit_map;
 pub mod digest;
