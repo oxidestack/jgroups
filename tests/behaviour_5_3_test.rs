@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use jgroups::protocols::discovery::tcpping::parse_comma_delimited_hosts;
 use jgroups::protocols::fd_all3::FdAll3Config;
 use jgroups::protocols::gms::GmsConfig;
 use jgroups::protocols::merge3::Merge3Config;
@@ -228,4 +229,17 @@ fn time_attributes_are_read_as_jgroups_reads_them() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `Util.parseCommaDelimitedHostsInto`: a host without a port takes the transport's, and white space separates hosts as a
+/// comma does. The jar's table was recorded with `default_port` 7800 and `port_range` 1.
+#[test]
+fn initial_hosts_are_read_as_jgroups_reads_them() {
+    let recorded = vectors("hosts.");
+    assert!(recorded.len() >= 5, "{}", recorded.len());
+    for (hosts, want) in recorded {
+        let (resolved, unresolved) = parse_comma_delimited_hosts(&hosts.replace("\\n", "\n"), 7800, 1);
+        let got = resolved.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+        assert_eq!((got, unresolved.len()), (want, 0), "{hosts}");
+    }
 }

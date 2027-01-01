@@ -135,7 +135,10 @@ fn build_protocols(
             protocols[at] = Some(created.protocol);
             discovery = created.discovery.or(discovery);
         } else if planned.is("TCPPING") {
-            let config = config(at).map(TcpPingConfig::from_protocol_config).transpose().map_err(invalid)?.unwrap_or_default();
+            let mut config = config(at).map(TcpPingConfig::from_protocol_config).transpose().map_err(invalid)?.unwrap_or_default();
+            if ports.bind_port != 0 {
+                config.default_port = ports.bind_port;
+            }
             let p = Arc::new(TcpPing::new(below(at), config, local.clone(), is_coord.clone()));
             view_listeners.push(p.clone());
             protocols[at] = Some(p.clone());

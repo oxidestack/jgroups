@@ -19,8 +19,10 @@ use crate::conf::ProtocolConfig;
 /// The `@Property` attributes of `TCPPING` this port reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TcpPingConfig {
-    /// `initial_hosts`: comma-delimited `host[port]` entries (`TCPPING.java:41`).
+    /// `initial_hosts`: `host[port]` or `host` entries separated by commas or white space.
     pub initial_hosts_str: String,
+    /// The port of a host named without one: the transport's `bind_port` (`TCPPING.default_port`).
+    pub default_port: u16,
     /// `port_range`: additional ports probed per resolved host address (`:46`, default 1).
     pub port_range: i32,
     /// `max_dynamic_hosts`: bound on hosts learned dynamically beyond `initial_hosts` (`:55`,
@@ -37,6 +39,7 @@ impl Default for TcpPingConfig {
     fn default() -> TcpPingConfig {
         TcpPingConfig {
             initial_hosts_str: String::new(),
+            default_port: 7800,
             port_range: 1,
             max_dynamic_hosts: 2000,
             return_entire_cache: false,
@@ -62,6 +65,11 @@ impl TcpPingConfig {
         if let Some(v) = cfg.get("initial_hosts") {
             out.initial_hosts_str = v.to_string();
         }
+        // `initial_hosts_file` replaces `initial_hosts`; `#` starts a comment (`Util.readContents`)
+        if let Some(v) = cfg.get("initial_hosts_file") {
+            let contents = std::fs::read_to_string(v).map_err(|e| TcpPingConfigError(format!("initial_hosts_file '{v}' not found: {e}")))?;
+            out.initial_hosts_str = strip_comments(&contents);
+        }
         if let Some(v) = cfg.get("port_range") {
             out.port_range = v
                 .parse()
@@ -86,7 +94,7 @@ impl TcpPingConfig {
     /// address (`TCPPING.java:139-143`). Returns the resolved list and the set of hosts that
     /// failed to resolve (upstream logs a warning and keeps going, per `:141-142`).
     pub fn resolve_initial_hosts(&self) -> (Vec<SocketAddr>, HashSet<String>) {
-        parse_comma_delimited_hosts(&self.initial_hosts_str, self.port_range)
+        parse_comma_delimited_hosts(&self.initial_hosts_str, self.default_port, self.port_range)
     }
 }
 
@@ -96,16 +104,13 @@ impl TcpPingConfig {
 /// address, not a whole-stack-type decision, so the IPv4/IPv6-only filtering upstream applies when
 /// `stack_type` isn't `Dual` is not reproduced (documented gap, not exercised by loopback-only
 /// tests).
-pub fn parse_comma_delimited_hosts(hosts: &str, port_range: i32) -> (Vec<SocketAddr>, HashSet<String>) {
+pub fn parse_comma_delimited_hosts(hosts: &str, default_port: u16, port_range: i32) -> (Vec<SocketAddr>, HashSet<String>) {
     let mut resolved = Vec::new();
     let mut unresolved = HashSet::new();
 
-    for token in hosts.split(',') {
-        let token = token.trim();
-        if token.is_empty() {
-            continue;
-        }
-        let Some((host, port)) = parse_host_port(token) else {
+    // `StringTokenizer(hosts, " \t\n\r\f,")`
+    for token in hosts.split([' ', '\t', '\n', '\r', '\x0c', ',']).filter(|t| !t.is_empty()) {
+        let Some((host, port)) = parse_host_port(token, default_port) else {
             unresolved.insert(token.to_string());
             continue;
         };
@@ -128,8 +133,8 @@ pub fn parse_comma_delimited_hosts(hosts: &str, port_range: i32) -> (Vec<SocketA
 /// Splits `"host[port]"`. Upstream (`t.substring(0, t.indexOf('['))`, `t.indexOf(']')`) throws on a
 /// malformed token; this returns `None` instead so the caller can record it as unresolved rather
 /// than panicking on a bad config string.
-fn parse_host_port(token: &str) -> Option<(&str, u16)> {
-    let open = token.find('[')?;
+fn parse_host_port(token: &str, default_port: u16) -> Option<(&str, u16)> {
+    let Some(open) = token.find('[') else { return Some((token, default_port)) };
     let close = token.find(']')?;
     if close < open {
         return None;
@@ -140,6 +145,14 @@ fn parse_host_port(token: &str) -> Option<(&str, u16)> {
         return None;
     }
     Some((host, port))
+}
+
+/// `Util.readContents`: drops each `#` with the rest of its line, the line break included.
+fn strip_comments(contents: &str) -> String {
+    contents
+        .split_inclusive(['\n', '\r'])
+        .map(|line| line.find('#').map_or(line, |at| &line[..at]))
+        .collect()
 }
 
 fn resolve_all(host: &str) -> std::io::Result<Vec<IpAddr>> {
@@ -177,7 +190,7 @@ mod tests {
 
     #[test]
     fn resolves_literal_ip_with_port_range_expansion() {
-        let (resolved, unresolved) = parse_comma_delimited_hosts("127.0.0.1[7800]", 1);
+        let (resolved, unresolved) = parse_comma_delimited_hosts("127.0.0.1[7800]", 7800, 1);
         assert!(unresolved.is_empty());
         assert_eq!(
             resolved,
@@ -190,20 +203,20 @@ mod tests {
 
     #[test]
     fn port_range_zero_probes_only_the_base_port() {
-        let (resolved, _) = parse_comma_delimited_hosts("127.0.0.1[7800]", 0);
+        let (resolved, _) = parse_comma_delimited_hosts("127.0.0.1[7800]", 7800, 0);
         assert_eq!(resolved, vec![SocketAddr::new("127.0.0.1".parse().unwrap(), 7800)]);
     }
 
     #[test]
     fn multiple_hosts_comma_separated() {
-        let (resolved, unresolved) = parse_comma_delimited_hosts("127.0.0.1[7800],127.0.0.1[9000]", 0);
+        let (resolved, unresolved) = parse_comma_delimited_hosts("127.0.0.1[7800],127.0.0.1[9000]", 7800, 0);
         assert!(unresolved.is_empty());
         assert_eq!(resolved.len(), 2);
     }
 
     #[test]
     fn unresolvable_host_is_reported_not_fatal() {
-        let (resolved, unresolved) = parse_comma_delimited_hosts("definitely-not-a-real-host.invalid[7800]", 0);
+        let (resolved, unresolved) = parse_comma_delimited_hosts("definitely-not-a-real-host.invalid[7800]", 7800, 0);
         assert!(resolved.is_empty());
         assert_eq!(unresolved.len(), 1);
         assert!(unresolved.contains("definitely-not-a-real-host.invalid"));
@@ -211,14 +224,28 @@ mod tests {
 
     #[test]
     fn empty_string_resolves_to_nothing() {
-        let (resolved, unresolved) = parse_comma_delimited_hosts("", 0);
+        let (resolved, unresolved) = parse_comma_delimited_hosts("", 7800, 0);
         assert!(resolved.is_empty());
         assert!(unresolved.is_empty());
     }
 
     #[test]
     fn whitespace_around_tokens_is_trimmed() {
-        let (resolved, _) = parse_comma_delimited_hosts(" 127.0.0.1[7800] , 127.0.0.1[7801] ", 0);
+        let (resolved, _) = parse_comma_delimited_hosts(" 127.0.0.1[7800] , 127.0.0.1[7801] ", 7800, 0);
         assert_eq!(resolved.len(), 2);
+    }
+
+    #[test]
+    fn initial_hosts_file_replaces_initial_hosts_and_drops_comments() {
+        let path = std::env::temp_dir().join(format!("jgroups-initial-hosts-{}", std::process::id()));
+        std::fs::write(&path, "# the cluster\n127.0.0.1[7900] # first\n127.0.0.1\n").unwrap();
+        let cfg = ProtocolConfig::new("TCPPING")
+            .with("initial_hosts", "127.0.0.2[1]")
+            .with("initial_hosts_file", path.to_str().unwrap())
+            .with("port_range", "0");
+        let cfg = TcpPingConfig::from_protocol_config(&cfg).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let (resolved, _) = cfg.resolve_initial_hosts();
+        assert_eq!(resolved, ["127.0.0.1:7900".parse().unwrap(), "127.0.0.1:7800".parse::<SocketAddr>().unwrap()]);
     }
 }
