@@ -132,7 +132,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/FrozenCoordinatorTest` | in | not yet | GMS: join, leave, view change |
 | `junit-functional/tests/HeadersResizeTest` | in | not yet | wire: marshalled types and headers |
 | `junit-functional/tests/HeadersTest` | in | not yet | wire: marshalled types and headers |
-| `junit-functional/tests/InetAddressChecksTest` | in | not yet | XML configuration and property conversion |
+| `junit-functional/tests/InetAddressChecksTest` | in | adapted | XML configuration and property conversion |
 | `junit-functional/tests/IntHashMapTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/InterruptTest` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/IpAddressTest` | in | not yet | wire: marshalled types and headers |
@@ -175,8 +175,8 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/PartialOutputStreamTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/ProgrammaticApiTest` | in | adapted | application protocols and headers, programmatic stacks |
 | `junit-functional/tests/PromiseTest` | in | not yet | type the transport reaches (timer, physical address cache) |
-| `junit-functional/tests/PropertyConvertersTest` | in | not yet | XML configuration and property conversion |
-| `junit-functional/tests/ProtocolConfigurationTest` | in | not yet | XML configuration and property conversion |
+| `junit-functional/tests/PropertyConvertersTest` | in | adapted | XML configuration and property conversion |
+| `junit-functional/tests/ProtocolConfigurationTest` | in | adapted | XML configuration and property conversion |
 | `junit-functional/tests/RSVPTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/tests/ReceiverAdapterTest` | out | - | Java API adapter class |
 | `junit-functional/tests/ReentrantLockTest` | out | - | JVM threads and thread pools |
@@ -200,7 +200,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/SeqnoListTest` | in | partial 20/21 | window and seqno types of NAKACK2 and UNICAST3 |
 | `junit-functional/tests/ServerTests` | in | not yet | TCP transport and its connections (BaseServer, TcpServer) |
 | `junit-functional/tests/ServerUnitTest` | in | adapted | TCP transport and its connections (BaseServer, TcpServer) |
-| `junit-functional/tests/SetPropertyTest` | in | not yet | XML configuration and property conversion |
+| `junit-functional/tests/SetPropertyTest` | out | - | calls a Java setter on the transport of a running channel |
 | `junit-functional/tests/SiteStatusTest` | out | - | RELAY: cross-site replication, in no cache-stack value |
 | `junit-functional/tests/SiteUUIDTest` | out | - | RELAY: cross-site replication, in no cache-stack value |
 | `junit-functional/tests/SizeBoundedQueueTest` | out | - | JVM threads and thread pools |
@@ -483,3 +483,8 @@ needs the sources: `git submodule update --init upstream`.
 | `UtilTest#testParseSemicolonDelimitedString` | no class of `upstream/src` splits at `;` with `Util.parseStringList` or `parseStringArray` |
 | `UtilTest#testParseSemicolonDelimitedString2` | no class of `upstream/src` splits at `;` with `Util.parseStringList` or `parseStringArray` |
 | `UtilTest#testParseHost` | `Util.parseHost` is called by no class of `upstream/src` |
+| `PropertyConvertersTest#testNetworkList` | interface lists are for multicast and diagnostics (`TP.receive_interfaces`, MPING, `DiagnosticsHandler`), which are not ported |
+| `ProtocolConfigurationTest#testDependencyOrdering` | `@Property(dependsUpon)`: the order Java setters are called in by reflection |
+| `ProtocolConfigurationTest#testResolutionOfDependencies` | `@Property(dependsUpon)`: the order Java setters are called in by reflection |
+| `ProtocolConfigurationTest#testConfigurableObject` | `@Component` on an object a Java class name makes by reflection |
+| `InetAddressChecksTest#testWhichIPStacksAvailable` | asserts nothing; it prints `Util.isStackAvailable` |
