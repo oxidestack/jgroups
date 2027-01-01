@@ -1,0 +1,16 @@
+<!-- The stack all three members run: the protocols the crate has, with short intervals so a dead member is out of the
+     view within seconds. The times carry unit suffixes, which both implementations read. -->
+<config xmlns="urn:org:jgroups">
+    <TCP bind_addr="match-interface:eth0" bind_port="7800" port_range="0"/>
+    <TCPPING initial_hosts="java1,rs,java2" port_range="0"/>
+    <MERGE3 min_interval="1s" max_interval="2s"/>
+    <FD_ALL3 timeout="6s" interval="1s"/>
+    <VERIFY_SUSPECT2 timeout="1500ms"/>
+    <pbcast.NAKACK2/>
+    <UNICAST3/>
+    <pbcast.STABLE desired_avg_gossip="3s" max_bytes="1M"/>
+    <pbcast.GMS join_timeout="2s"/>
+    <UFC max_credits="2M" min_threshold="0.4"/>
+    <MFC max_credits="2M" min_threshold="0.4"/>
+    <FRAG2 frag_size="1000"/>
+</config>

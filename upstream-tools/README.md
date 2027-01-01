@@ -92,3 +92,23 @@ upstream-tools/jdbc-ping-join/run.sh         # requires Docker and the upstream/
 ```
 
 The `jgroups-rs` node (`rs-node/`) is also an example of an application's `PingTable` over `tokio-postgres`.
+
+## tcp-join
+
+A run, not a fixture, and CI's `interop` job: a `jgroups-rs` node and two `jgroups-5.3.16.Final` nodes on TCP/TCPPING
+reach one view, exchange multicasts and unicasts between every pair, and reflect in every view a clean leave and a kill
+of each implementation, as member and as coordinator.
+
+```sh
+upstream-tools/tcp-join/run.sh       # requires Docker only
+```
+
+## behaviour-probe
+
+Produces `tests/vectors/behaviour.vectors` from the real JGroups: the flags each protocol puts on its messages, the
+milliseconds time attributes with a unit suffix are read as, and the addresses `TCPPING`'s `initial_hosts` name.
+`tests/behaviour_5_3_test.rs` holds `jgroups-rs` to them.
+
+```sh
+upstream-tools/behaviour-probe/regenerate.sh   # requires Docker only
+```
