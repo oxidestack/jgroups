@@ -72,6 +72,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "bitflags"
+version = "2.13.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2d47281998f4d2ec3a63acf067df95af90e24463102b0e318f2bc3a979722cf"
+
+[[package]]
 name = "bytes"
 version = "1.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -190,6 +196,7 @@ dependencies = [
  "log",
  "rcgen",
  "regex",
+ "simple-dns",
  "tokio",
  "tokio-rustls",
  "x509-cert",
@@ -459,6 +466,15 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "simple-dns"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f30d76138b3705a799cdba3c859b3a8a8cfc861c6a391d807df0389df5c37730"
+dependencies = [
+ "bitflags",
+]
 
 [[package]]
 name = "socket2"

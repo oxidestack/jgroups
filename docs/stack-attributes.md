@@ -30,7 +30,7 @@ The rest of a protocol's attributes are checked and then ignored.
 | `TCP` | `bind_addr`, `bind_port`, `port_range`, `external_addr`, `external_port`, `sock_conn_timeout`, `tcp_nodelay`, `send_buf_size`, `recv_buf_size`, `linger`, `use_acks`, `peer_addr_read_timeout`, `rtt.enabled`, `rtt.oob`, `logical_addr_cache_max_size`, `logical_addr_cache_expiration`, `logical_addr_cache_reaper_interval`, and `bundler.max_size`, which `frag_size` is checked against |
 | `SHARED_LOOPBACK` | `bundler.max_size`, as for `TCP` |
 | `TCPPING` | `initial_hosts`, `initial_hosts_file`, `port_range`, `max_dynamic_hosts`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join` |
-| `DNS_PING` | `dns_query`, `dns_record_type`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join` |
+| `DNS_PING` | `dns_query`, `dns_record_type`, `dns_address`, `probe_transport_ports`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join` |
 | `FILE_PING` | `location`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join`, `remove_all_data_on_view_change`, `remove_old_coords_on_view_change`, `update_store_on_view_change`, `write_data_on_find`, `register_shutdown_hook`, `info_writer_max_writes_after_view`, `info_writer_sleep_time` |
 | `JDBC_PING2` | those of `FILE_PING`, `connection_driver`, `connection_url`, `connection_username`, `connection_password`, `call_insert_sp`, `insert_sp` and the `*_sql` statements |
 | `MERGE3` | `min_interval`, `max_interval`, `check_interval`, `max_participants_in_merge` |
@@ -98,5 +98,5 @@ to that long. `ack_threshold="1"` acknowledges everything at once.
 | `NAKACK2.max_rebroadcast_timeout` | how long a flush waits for the missing messages |
 | `GMS.membership_change_policy` | a class that orders the members of a view |
 | `stagger_timeout`, `discovery_rsp_expiry_time`, `max_members_in_discovery_request` | delays, expiry and size of discovery messages |
-| `DNS_PING.dns_address`, `dns_context_factory`, `probe_transport_ports` | the DNS server to ask, and the ports tried besides those of an `SRV` record |
+| `DNS_PING.dns_context_factory` | the Java class that does the DNS queries |
 | `JDBC_PING2.datasource_jndi_name` | a Java data source |

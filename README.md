@@ -23,7 +23,7 @@ Not everything in JGroups is ported: the scope is the protocols and the configur
 for, and within that scope a difference from JGroups's behaviour is a bug.
 
 - **Transports**: `TCP`, and `SHARED_LOOPBACK`, an in-process transport for tests.
-- **Discovery**: `TCPPING`, `DNS_PING`, `FILE_PING`, and `JDBC_PING2` over a table the application gives it access to.
+- **Discovery**: `TCPPING`, `DNS_PING` (A and SRV records, `dns_address`), `FILE_PING`, and `JDBC_PING2` over a table the application gives it access to.
 - **Membership and failure detection**: `GMS`, `MERGE3`, `FD_SOCK2`, `FD_ALL3`, `VERIFY_SUSPECT2`.
 - **Reliable delivery, flow control, fragmentation**: `NAKACK2`, `UNICAST3`, `STABLE`, `UFC`, `MFC`, `FRAG2`, `FRAG4`, `RED`.
 - **Configuration**: the JGroups stack XML, with `${VAR:default}` substitution as JGroups does it.
