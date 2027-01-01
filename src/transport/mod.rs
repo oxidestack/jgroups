@@ -22,6 +22,10 @@ use crate::wire::message::Message;
 /// a cycle in spirit even though the compiler allows it within one crate).
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// Asks discovery where a member is (`Event.FIND_MBRS`). The answer is not returned: it goes into the transport's
+/// addresses.
+pub type AddressFinder = std::sync::Arc<dyn Fn(Address) -> BoxFuture<'static, ()> + Send + Sync>;
+
 /// What `Gms` (and, for `Tcp`, `TcpPing`) needs from a transport, object-safe so `Gms`/
 /// `crate::channel` can hold either `Tcp` or `SharedLoopback` behind one `Arc<dyn Transport>`.
 /// See each concrete impl's own doc comment for what it means for that transport.
@@ -37,8 +41,16 @@ pub trait Transport: Send + Sync {
 
     /// Records that `logical` is reachable at `physical` (`TP.logical_addr_cache`).
     fn remember_physical<'a>(&'a self, logical: Address, physical: Address) -> BoxFuture<'a, ()>;
-    /// The physical address recorded for `logical`.
+    /// Where to send what is for `logical`. With no address recorded, the [`AddressFinder`] is asked for one and the
+    /// answer is `None`: as `TP.sendTo` does, the caller drops the message and retransmission brings it later.
     fn physical_for<'a>(&'a self, logical: &'a Address) -> BoxFuture<'a, Option<Address>>;
+    /// The address recorded for `logical`, asking nobody (`GET_PHYSICAL_ADDRESS`).
+    fn cached_physical<'a>(&'a self, logical: &'a Address) -> BoxFuture<'a, Option<Address>> {
+        self.physical_for(logical)
+    }
+    /// Who [`physical_for`](Self::physical_for) asks. The discovery protocol names itself each time it looks for the
+    /// members.
+    fn set_address_finder(&self, _finder: AddressFinder) {}
     /// Sends `msg` to `physical_dest`, or to every known member when `None`.
     fn send_wire<'a>(&'a self, physical_dest: Option<&'a Address>, msg: &'a Message) -> BoxFuture<'a, std::io::Result<()>>;
     /// Decodes a single-message frame received from `sender`; `None` for the member's own message, an incompatible version or bytes it cannot read.

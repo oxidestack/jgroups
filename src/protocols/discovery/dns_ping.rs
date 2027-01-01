@@ -43,7 +43,7 @@ use tokio::sync::{mpsc, Mutex};
 use crate::conf::ProtocolConfig;
 use crate::protocols::gms::ViewListener;
 use crate::stack::{BoxFuture, Protocol};
-use crate::transport::Transport;
+use crate::transport::{AddressFinder, Transport};
 use crate::wire::address::Address;
 use crate::wire::header::HeaderValue;
 use crate::wire::ids::PROT_ID_DNS_PING;
@@ -192,7 +192,7 @@ pub struct DnsPing {
     bind_port: u16,
     port_range: u16,
     config: DnsPingConfig,
-    resolver: Box<dyn DnsResolver>,
+    resolver: Arc<dyn DnsResolver>,
     local_logical: Address,
     cluster_name: Mutex<Option<String>>,
     /// Shared with `protocols::gms::Gms`, same role as `TcpPing::is_coord` — see that type's doc
@@ -219,7 +219,7 @@ impl DnsPing {
         tcp: Arc<dyn Transport>, bind_port: u16, port_range: u16, config: DnsPingConfig, local_logical: Address, is_coord: Arc<AtomicBool>,
         resolver: Box<dyn DnsResolver>,
     ) -> DnsPing {
-        DnsPing { tcp, bind_port, port_range, config, resolver, local_logical, cluster_name: Mutex::new(None), is_coord, response_txs: Mutex::new(Vec::new()), members: Default::default() }
+        DnsPing { tcp, bind_port, port_range, config, resolver: resolver.into(), local_logical, cluster_name: Mutex::new(None), is_coord, response_txs: Mutex::new(Vec::new()), members: Default::default() }
     }
 
     /// Sets the cluster name its discovery requests carry and incoming ones are filtered on.
@@ -235,6 +235,7 @@ impl DnsPing {
 
         let (tx, mut rx) = mpsc::unbounded_channel();
         self.response_txs.lock().await.push(tx);
+        self.tcp.set_address_finder(self.address_finder(cluster_name));
 
         // `num_discovery_runs`: the window `timeout` is split into that many runs; each run re-resolves the
         // DNS query and sends the discovery requests again, so a peer whose transport was not yet listening (pods that
@@ -268,6 +269,27 @@ impl DnsPing {
         drop(rx);
         self.response_txs.lock().await.retain(|tx| !tx.is_closed());
         responses
+    }
+
+    /// `findMembers([member], false)` for the transport: asks every resolved address for `member` alone.
+    fn address_finder(&self, cluster_name: &str) -> AddressFinder {
+        // weak: the transport keeps the finder
+        let (tcp, local) = (Arc::downgrade(&self.tcp), self.local_logical.clone());
+        let (cluster, config, resolver): (Arc<str>, _, _) = (cluster_name.into(), Arc::new(self.config.clone()), self.resolver.clone());
+        let (bind_port, port_range) = (self.bind_port, self.port_range);
+        Arc::new(move |member| {
+            let (tcp, local, cluster, config, resolver) = (tcp.clone(), local.clone(), cluster.clone(), config.clone(), resolver.clone());
+            Box::pin(async move {
+                if member == local {
+                    return;
+                }
+                // the system resolver blocks
+                let resolved = tokio::task::spawn_blocking(move || config.resolve_targets(resolver.as_ref(), bind_port, port_range)).await;
+                let (Ok(targets), Some(tcp)) = (resolved, tcp.upgrade()) else { return };
+                let wanted = Some(std::slice::from_ref(&member));
+                send_discovery_requests(&*tcp, &targets, &local, tcp.local_address(), &cluster, false, wanted, PROT_ID_DNS_PING).await;
+            })
+        })
     }
 
     async fn handle_ping(&self, hdr: crate::wire::header::PingHeader, msg: &Message, sender_physical: Address) {

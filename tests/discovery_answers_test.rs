@@ -1,6 +1,7 @@
 //! How a member answers discovery: `Discovery.return_entire_cache` (`DiscoveryTest2`) and
 //! `Discovery.max_rank_to_reply`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -9,21 +10,29 @@ use jgroups::conf::ProtocolConfig;
 use jgroups::protocols::discovery::{PingData, unmarshal};
 use jgroups::stack::{BoxFuture, Protocol, ProtocolClass, ProtocolStack, StackProtocol};
 use jgroups::wire::address::Address;
-use jgroups::wire::header::{HeaderValue, PING_GET_MBRS_RSP};
+use jgroups::wire::header::{HeaderValue, PING_GET_MBRS_REQ, PING_GET_MBRS_RSP};
 use jgroups::wire::message::{Message, Payload};
 use jgroups::wire::stream::WireReader;
 
-/// `DiscoveryResponseHandler`: below the discovery protocol, keeps what every response lists.
+/// `DiscoveryResponseHandler`: below the discovery protocol, keeps what every response to the first discovery lists.
 #[derive(Default)]
-struct Responses(Mutex<Vec<Vec<PingData>>>);
+struct Responses(Mutex<Vec<Vec<PingData>>>, AtomicBool);
 
 impl Protocol for Responses {
     fn up_message<'a>(&'a self, sender: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         let response = msg.headers.iter().any(|(_, h)| matches!(h, HeaderValue::Ping(p) if p.kind == PING_GET_MBRS_RSP));
-        if response && let Payload::Bytes { array: Some(bytes), offset, length } = &msg.payload {
+        if response && !self.1.load(Ordering::SeqCst) && let Payload::Bytes { array: Some(bytes), offset, length } = &msg.payload {
             self.0.lock().unwrap().push(unmarshal(&mut WireReader::new(&bytes[*offset..*offset + *length])).unwrap());
         }
         Box::pin(std::future::ready(Some((sender, msg))))
+    }
+
+    // a request that is not of a first discovery asks for an unknown address: its answers are not the join's
+    fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {
+        if msg.headers.iter().any(|(_, h)| matches!(h, HeaderValue::Ping(p) if p.kind == PING_GET_MBRS_REQ && !p.initial_discovery)) {
+            self.1.store(true, Ordering::SeqCst);
+        }
+        Box::pin(std::future::ready(Some(msg)))
     }
 }
 
