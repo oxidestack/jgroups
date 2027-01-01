@@ -1418,3 +1418,5 @@ lib::protocols::discovery::protocol::tests::leak_from_coord	adapted	DiscoveryTes
 lib::protocols::discovery::protocol::tests::leak_from_participant	adapted	DiscoveryTest#testLeakFromParticipant	over TCPPING, whose discoveries are findMembers calls
 lib::protocols::discovery::dns_ping::tests::a_entries_resolve_to_their_addresses_in_order	adapted	AddressedDNSResolverTest#test_parsing_a_entries	against the resolver seam: there is no JNDI DirContext whose answer to parse
 lib::protocols::discovery::dns_ping::tests::a_name_without_an_answer_resolves_to_no_address	adapted	AddressedDNSResolverTest#test_parsing_empty_response	the system resolver, without the DirContext DefaultDNSResolver ignores for A records
+fc_upstream_test::mfc_blocking_and_stop	adapted	MFC_Test#testBlockingAndStop	a send that has not returned instead of a thread's state; the MFC_NB row is not run
+fc_upstream_test::switch_discarding_messages	adapted	MFC_Test#testSwitchDiscardingMessages	DROP as an application protocol above the transport; retransmissions here do not pass MFC below NAKACK2
