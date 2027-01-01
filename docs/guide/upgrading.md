@@ -56,6 +56,8 @@ A stack configuration is read as JGroups reads it, so some that started before a
   `127.0.0.1`. The transport's port, and `FD_SOCK2`'s, are now reachable from the network: check your firewall, or
   set `bind_addr="127.0.0.1"` to keep a node local. A host with several such addresses should name one. `TcpConfig`
   read from a configuration has the same default.
+- `FD_SOCK2` without a `bind_addr` of its own listens on every address of the host, as JGroups does, whatever `TCP` is
+  bound to. To keep it off the network give `FD_SOCK2` a `bind_addr`, or set `jgroups.bind_addr`, which both read.
 - `java.net.preferIPv4Stack=true` and `java.net.preferIPv6Addresses=true`, given as properties of the stack or in the
   environment, now decide the address family as in JGroups: a `bind_addr` of `TCP` or `FD_SOCK2` of the other family
   is ignored. Without them a host name with both kinds of address gives its IPv4 address.

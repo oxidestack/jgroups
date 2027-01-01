@@ -61,6 +61,8 @@ leen de otra forma:
   `127.0.0.1`. El puerto del transporte y el de `FD_SOCK2` son ahora accesibles desde la red: revise su cortafuegos o
   ponga `bind_addr="127.0.0.1"` para que el nodo siga siendo local. Si el host tiene varias direcciones así, indique
   una. Un `TcpConfig` leído de una configuración tiene el mismo valor por defecto.
+- `FD_SOCK2` sin un `bind_addr` propio escucha en todas las direcciones del host, como JGroups, sea cual sea la de
+  `TCP`. Para no exponerlo a la red, dé un `bind_addr` a `FD_SOCK2` o defina `jgroups.bind_addr`, que ambos leen.
 - `java.net.preferIPv4Stack=true` y `java.net.preferIPv6Addresses=true`, dados como propiedades de la pila o en el
   entorno, deciden ahora la familia de direcciones como en JGroups: un `bind_addr` de `TCP` o `FD_SOCK2` de la otra
   familia se ignora. Sin ellos, un nombre de host con direcciones de ambos tipos da su dirección IPv4.

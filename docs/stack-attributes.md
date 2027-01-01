@@ -46,7 +46,16 @@ The rest of a protocol's attributes are checked and then ignored.
 | `RED` | `enabled`, `min_threshold`, `max_threshold`, `weight_factor` |
 
 `FD_SOCK2`'s `external_addr` and `external_port` work as `TCP`'s do: they are what its server tells its peers. Members
-find each other's failure-detection port from the address the transport advertises.
+find each other's failure-detection port from the address the transport advertises. Without a `bind_addr` of its own
+the server listens on every address, as JGroups does, and tells its peers the one `TCP` is bound to (JGroups tells them
+none). Keycloak's and Infinispan's stacks set no `bind_addr` on `FD_SOCK2`, and `jgroups.bind_addr` binds it as it
+binds `TCP`.
+
+### Several interfaces
+
+On a host with several addresses of the kind a `bind_addr` asks for, or with none given, this crate binds the first one
+the system lists; JGroups takes one in the hash order of a Java set, which is not emulated. Name the address where it
+matters.
 
 ### `UNICAST3.ack_threshold`
 
