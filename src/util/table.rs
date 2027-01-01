@@ -22,8 +22,6 @@
 //! `Table.Visitor` is a closure passed to [`Table::for_each`]; the `MessageBatch` overloads of
 //! `add` and the collector overload of `removeMany` take this crate's `wire::batch::MessageBatch`.
 
-use std::collections::VecDeque;
-
 use crate::util::seqno_list::SeqnoList;
 use crate::wire::batch::MessageBatch;
 use crate::wire::message::Message;
@@ -192,10 +190,13 @@ impl<T: Clone> Table<T> {
     /// doc comment.
     pub fn set_highest_delivered(&mut self, seqno: i64) {
         self.hd = seqno;
+        self.size = self.compute_size();
     }
 
+    /// The row of `seqno`, negative below the offset. `elements_per_row` is a power of two, so the shift is a division
+    /// that rounds down.
     fn compute_row(&self, seqno: i64) -> i64 {
-        seqno.wrapping_sub(self.offset).div_euclid(self.elements_per_row as i64)
+        seqno.wrapping_sub(self.offset) >> self.elements_per_row.trailing_zeros()
     }
 
     fn compute_index(&self, seqno: i64) -> i64 {
@@ -388,17 +389,15 @@ impl<T: Clone> Table<T> {
                 break;
             }
             let Some(row) = self.matrix[row_index as usize].as_mut() else { break };
-            let Some(element) = row[index as usize].clone() else { break };
+            let cell = &mut row[index as usize];
+            let Some(element) = (if nullify { cell.take() } else { cell.clone() }) else { break };
             self.hd = next;
             self.size = self.size.saturating_sub(1);
             if nullify {
-                row[index as usize] = None;
                 if index as usize == self.elements_per_row - 1 {
                     self.matrix[row_index as usize] = None;
                 }
-                if next.wrapping_sub(self.low) > 0 {
-                    self.low = next;
-                }
+                self.raise_low();
             }
             if filter.is_none_or(|f| f(&element)) {
                 let r = result.get_or_insert_with(|| (result_creator.take().expect("created once"))());
@@ -440,16 +439,13 @@ impl<T: Clone> Table<T> {
         if index < 0 {
             return None;
         }
-        let row = self.matrix[row_index as usize].as_mut()?;
-        let existing = row[index as usize].clone();
+        let cell = &mut self.matrix[row_index as usize].as_mut()?[index as usize];
+        let existing = if nullify { cell.take() } else { cell.clone() };
         if existing.is_some() {
             self.hd = self.hd.wrapping_add(1);
             self.size = self.size.saturating_sub(1);
             if nullify {
-                row[index as usize] = None;
-                if self.hd.wrapping_sub(self.low) > 0 {
-                    self.low = self.hd;
-                }
+                self.raise_low();
             }
         }
         existing
@@ -476,33 +472,56 @@ impl<T: Clone> Table<T> {
             seqno = self.hd;
         }
 
-        let start_row = self.compute_row(self.low).max(0);
-        let end_row = self.compute_row(seqno);
-        if end_row < 0 {
-            return;
-        }
-        for i in start_row..end_row {
-            if let Some(row) = self.matrix.get_mut(i as usize) {
-                *row = None;
-            }
-        }
-        let index = self.compute_index(seqno);
-        if let Some(Some(row)) = self.matrix.get_mut(end_row as usize) {
-            for slot in row.iter_mut().take((index + 1).max(0) as usize) {
-                *slot = None;
-            }
-        }
+        // `hd` is below `low` only if `set_highest_delivered` put it there
+        let first = if self.hd.wrapping_sub(self.low) < 0 { self.hd } else { self.low }.wrapping_add(1);
+        let undelivered = self.clear(first, seqno);
+        self.size = self.size.saturating_sub(undelivered);
         if seqno.wrapping_sub(self.low) > 0 {
             self.low = seqno;
         }
-        if force {
-            if seqno.wrapping_sub(self.hd) > 0 {
-                self.low = seqno;
-                self.hd = seqno;
-            }
-            self.size = self.compute_size();
+        if force && seqno.wrapping_sub(self.hd) > 0 {
+            self.hd = seqno;
         }
         self.num_purges += 1;
+    }
+
+    /// Empties the cells of `[from, to]`, a row that ends in the range as a whole, and returns how many of them held an
+    /// element past `hd`, one that [`Table::size`] counts. It walks the range and nothing else: every cell at or below
+    /// `low` is empty already, where upstream's purge clears its last row from the start each time.
+    fn clear(&mut self, from: i64, to: i64) -> usize {
+        let mut undelivered = 0;
+        let mut seqno = from;
+        while to.wrapping_sub(seqno) >= 0 {
+            let row_index = self.compute_row(seqno);
+            let column = (seqno.wrapping_sub(self.offset) & (self.elements_per_row as i64 - 1)) as usize;
+            let end = (column as i64).saturating_add(to.wrapping_sub(seqno)).min(self.elements_per_row as i64 - 1) as usize;
+            if let Ok(row_index) = usize::try_from(row_index)
+                && let Some(row) = self.matrix.get_mut(row_index)
+                && let Some(cells) = row
+            {
+                for (i, cell) in cells[column..=end].iter_mut().enumerate() {
+                    if cell.take().is_some() && seqno.wrapping_add(i as i64).wrapping_sub(self.hd) > 0 {
+                        undelivered += 1;
+                    }
+                }
+                if end == self.elements_per_row - 1 {
+                    *row = None;
+                }
+            }
+            seqno = seqno.wrapping_add((end - column) as i64 + 1);
+        }
+        undelivered
+    }
+
+    /// `low` moves up to `hd`, whose cell a removal has just emptied; the cells between the two, which earlier removals
+    /// delivered and left in place, are emptied with it.
+    fn raise_low(&mut self) {
+        if self.hd.wrapping_sub(self.low) > 1 {
+            self.clear(self.low.wrapping_add(1), self.hd.wrapping_sub(1));
+        }
+        if self.hd.wrapping_sub(self.low) > 0 {
+            self.low = self.hd;
+        }
     }
 
     /// `Table.compact`: moves the rows still in use to the front, shrinking the matrix.
@@ -514,8 +533,8 @@ impl<T: Clone> Table<T> {
         new_size = new_size.max(self.num_rows);
         if new_size < self.matrix.len() {
             let mut new_matrix: Vec<Option<Vec<Option<T>>>> = (0..new_size).map(|_| None).collect();
-            for (dst, src) in new_matrix.iter_mut().zip(self.matrix[from..from + range].iter()) {
-                *dst = src.clone();
+            for (dst, src) in new_matrix.iter_mut().zip(self.matrix[from..from + range].iter_mut()) {
+                *dst = src.take();
             }
             self.matrix = new_matrix;
             self.offset = self.offset.wrapping_add(from as i64 * self.elements_per_row as i64);
@@ -534,8 +553,8 @@ impl<T: Clone> Table<T> {
         let new_size = (row_index as usize + 1).max(self.matrix.len());
         if new_size > self.matrix.len() {
             let mut new_matrix: Vec<Option<Vec<Option<T>>>> = (0..new_size).map(|_| None).collect();
-            for (dst, src) in new_matrix.iter_mut().zip(self.matrix[num_rows_to_purge..].iter()) {
-                *dst = src.clone();
+            for (dst, src) in new_matrix.iter_mut().zip(self.matrix[num_rows_to_purge..].iter_mut()) {
+                *dst = src.take();
             }
             self.matrix = new_matrix;
             self.num_resizes += 1;
@@ -560,9 +579,10 @@ impl<T: Clone> Table<T> {
         self.num_moves += 1;
     }
 
-    /// `computeSize()`, `Table.java:696-700`: a full recount, used after a forced purge. Upstream
-    /// counts the non-null elements of `stream()`, i.e. of `(hd, hr]`: delivered elements that were
-    /// not nulled out (`remove_many(false, ..)`) are not part of the size.
+    /// `computeSize()`, `Table.java:696-700`: a full recount, which costs the whole window. Upstream makes one after
+    /// every forced purge; here `size` is kept right by what each operation adds and removes. It counts the non-null
+    /// elements of `stream()`, i.e. of `(hd, hr]`: delivered elements that were not nulled out
+    /// (`remove_many(false, ..)`) are not part of the size.
     fn compute_size(&self) -> usize {
         self.entries_between(self.hd.wrapping_add(1), self.hr).filter(|(_, e)| e.is_some()).count()
     }
@@ -631,51 +651,32 @@ impl<T: Clone> Table<T> {
         (self.hd, self.hr)
     }
 
-    /// Iterates `[from, to]` inclusive, yielding `(seqno, element)` — the Rust stand-in for
-    /// upstream's `forEach(long, long, Visitor)` callback (`Table.java:535-555`); used internally
-    /// by every read-only scan above, and by NAKACK2/UNICAST3 for draining deliverable messages.
-    /// Collected into a `VecDeque` up front rather than a lazy borrow-checked iterator: every
-    /// caller either consumes the whole range or breaks out early on the first gap, so there's no
-    /// real cost to materializing it, and it sidesteps holding `&self` borrowed across the
-    /// per-element row/column bookkeeping.
+    /// Iterates `[from, to]` inclusive, yielding `(seqno, element)`: the Rust stand-in for upstream's
+    /// `forEach(long, long, Visitor)` callback (`Table.java:535-555`), used by every read-only scan above. Lazy, so a
+    /// caller that stops at the first gap pays for what it has seen.
     pub fn entries_between(&self, from: i64, to: i64) -> impl Iterator<Item = (i64, Option<&T>)> {
-        let mut out = VecDeque::new();
-        self.for_each(from, to, |seqno, element, _, _| {
-            out.push_back((seqno, element));
-            true
-        });
-        out.into_iter()
+        self.cells(from, to).map(|(seqno, element, _, _)| (seqno, element))
     }
 
     /// `forEach(long, long, Visitor)`, `Table.java:535-555`: visits `[from, to]` inclusive with
     /// `(seqno, element, row, column)`; the visitor returns false to stop.
     pub fn for_each<'a>(&'a self, from: i64, to: i64, mut visitor: impl FnMut(i64, Option<&'a T>, i64, i64) -> bool) {
-        if from.wrapping_sub(to) > 0 {
-            return;
-        }
-        let mut row = self.compute_row(from);
-        let mut column = self.compute_index(from);
-        let mut seqno = from;
-        let distance = to.wrapping_sub(from).wrapping_add(1);
-        // `seqno`/`column`/`row` all advance in lockstep per iteration (mirroring upstream's
-        // `forEach`, `Table.java:543-554`) — not a plain range clippy can rewrite into `(from..)`.
-        #[allow(clippy::explicit_counter_loop)]
-        for _ in 0..distance {
-            let element = if row < 0 || row as usize >= self.matrix.len() {
-                None
-            } else {
-                self.matrix[row as usize].as_ref().and_then(|r| r[column as usize].as_ref())
-            };
+        for (seqno, element, row, column) in self.cells(from, to) {
             if !visitor(seqno, element, row, column) {
                 break;
             }
-            seqno = seqno.wrapping_add(1);
-            column += 1;
-            if column as usize >= self.elements_per_row {
-                column = 0;
-                row += 1;
-            }
         }
+    }
+
+    /// The cells of `[from, to]` as `(seqno, element, row, column)`.
+    fn cells(&self, from: i64, to: i64) -> impl Iterator<Item = (i64, Option<&T>, i64, i64)> {
+        let count = to.wrapping_sub(from).wrapping_add(1).max(0);
+        (0..count).map(move |i| {
+            let seqno = from.wrapping_add(i);
+            let (row, column) = (self.compute_row(seqno), seqno.wrapping_sub(self.offset) & (self.elements_per_row as i64 - 1));
+            let element = usize::try_from(row).ok().and_then(|row| self.matrix.get(row)?.as_ref()?[column as usize].as_ref());
+            (seqno, element, row, column)
+        })
     }
 
     /// `iterator()` / `stream()`, `Table.java:557-568` (`TableIterator`, `Table.java:824-858`):
@@ -2454,5 +2455,194 @@ mod tests {
         t.purge(22, false);
         assert_eq!(t.size(), 3 + seqnos.len());
         assert_eq!(t.compute_size(), t.size());
+    }
+
+    // ---- What a purge costs, and the count it keeps ----
+
+    /// An element that counts how often it is cloned.
+    #[derive(Debug)]
+    struct Counted(std::rc::Rc<std::cell::Cell<usize>>);
+
+    impl Clone for Counted {
+        fn clone(&self) -> Counted {
+            self.0.set(self.0.get() + 1);
+            Counted(self.0.clone())
+        }
+    }
+
+    // A sender's window: everything is sent before the first acknowledgement, then each one purges one message. The row
+    // holds them all, so a purge that walks the window, or its row from the start, takes some 10^10 steps here.
+    #[test]
+    fn a_purge_costs_what_it_removes_not_what_stays() {
+        const SENT: i64 = 1 << 17;
+        let mut t: Table<i64> = Table::with_dimensions(1, SENT as usize, 0, DEFAULT_RESIZE_FACTOR);
+        for seqno in 1..=SENT {
+            assert!(t.add(seqno, seqno));
+        }
+        let start = std::time::Instant::now();
+        for seqno in 1..=SENT {
+            t.purge(seqno, true);
+            assert_eq!(t.size() as i64, SENT - seqno);
+            assert!(start.elapsed().as_secs() < 30, "{seqno} of {SENT} purges in 30 s");
+        }
+        assert_indices(&t, SENT, SENT, SENT);
+    }
+
+    #[test]
+    fn growing_compacting_and_delivering_clone_no_element() {
+        let clones = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut t: Table<Counted> = Table::with_dimensions(2, 8, 0, DEFAULT_RESIZE_FACTOR);
+        for seqno in 1..=100 {
+            assert!(t.add(seqno, Counted(clones.clone())));
+        }
+        assert!(t.num_resizes() > 0);
+        t.purge(70, true);
+        t.compact();
+        assert_eq!(t.num_compactions(), 1);
+        assert_eq!(t.remove_many(true, 0, None).len(), 30);
+        assert_eq!(clones.get(), 0);
+    }
+
+    // `set_highest_delivered` may put `hd` below `low`; what is then added between the two counts until it is purged.
+    #[test]
+    fn a_purge_counts_what_was_added_below_a_lowered_mark() {
+        let mut t: Table<i64> = table(3, 8, 0);
+        for seqno in 1..=10 {
+            t.add(seqno, seqno);
+        }
+        t.purge(6, true);
+        t.set_highest_delivered(2);
+        assert_eq!(t.size(), 4);
+        assert!(t.add(4, 4));
+        assert_eq!((t.size(), t.compute_size()), (5, 5));
+        t.purge(8, true);
+        assert_eq!((t.size(), t.compute_size()), (2, 2));
+        assert_indices(&t, 8, 8, 10);
+    }
+
+    /// What a [`Table`] holds, told naively: the elements by their distance from the offset, and the watermarks.
+    struct Model {
+        cells: std::collections::BTreeMap<i64, i64>,
+        low: i64,
+        hd: i64,
+        hr: i64,
+    }
+
+    impl Model {
+        fn add(&mut self, at: i64, element: i64) -> bool {
+            if at <= self.hd || self.cells.contains_key(&at) {
+                return false;
+            }
+            self.cells.insert(at, element);
+            self.hr = self.hr.max(at);
+            true
+        }
+
+        fn remove_many(&mut self, nullify: bool, max: usize) -> Vec<i64> {
+            let mut out = Vec::new();
+            while let Some(element) = self.cells.get(&(self.hd + 1)).copied() {
+                self.hd += 1;
+                out.push(element);
+                if nullify {
+                    self.low = self.hd;
+                }
+                if out.len() == max {
+                    break;
+                }
+            }
+            out
+        }
+
+        fn purge(&mut self, at: i64, force: bool) {
+            let at = at.min(if force { self.hr } else { self.hd });
+            self.low = self.low.max(at);
+            self.hd = self.hd.max(self.low);
+        }
+
+        fn size(&self) -> usize {
+            self.cells.range(self.hd + 1..).count()
+        }
+    }
+
+    // Random operations on small tables, offsets at both ends of the seqnos among them: after each one the count is the
+    // full recount's, and the contents, the gaps and the watermarks are the model's.
+    #[test]
+    fn the_count_is_the_recount_after_every_operation() {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut random = move |below: i64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % below as u64) as i64
+        };
+        let (mut resizes, mut moves, mut compactions) = (0, 0, 0);
+        for round in 0..400 {
+            let offset = [0, 5, -20, i64::MAX - 40][round % 4];
+            let mut t: Table<i64> = Table::with_dimensions(1 + random(3) as usize, 1 << random(5), offset, 1.2);
+            let mut m = Model { cells: Default::default(), low: 0, hd: 0, hr: 0 };
+            for step in 0..200 {
+                let near = m.hd - 3 + random(30);
+                match random(13) {
+                    0..=4 => assert_eq!(t.add(offset.wrapping_add(near), step), m.add(near, step)),
+                    5 => {
+                        // what follows the delivered prefix and is a multiple of 3 is taken as delivered
+                        let added = m.add(near, step);
+                        assert_eq!(t.add_with_filter(offset.wrapping_add(near), step, &|e| e % 3 == 0), added);
+                        while added && m.cells.get(&(m.hd + 1)).is_some_and(|e| e % 3 == 0) {
+                            m.hd += 1;
+                        }
+                    }
+                    6 => {
+                        let nullify = random(2) == 0;
+                        assert_eq!(t.remove(nullify), m.remove_many(nullify, 1).pop());
+                    }
+                    7 | 8 => {
+                        let (nullify, max) = (random(3) > 0, random(6) as usize);
+                        assert_eq!(t.remove_many(nullify, max, None), m.remove_many(nullify, max));
+                    }
+                    9 | 10 => {
+                        let force = random(3) > 0;
+                        t.purge(offset.wrapping_add(near), force);
+                        if near > m.low {
+                            m.purge(near, force);
+                        }
+                    }
+                    11 => t.compact(),
+                    _ if random(8) == 0 => {
+                        // a digest puts `hd` somewhere from `low` up to the highest received
+                        m.hd = m.low + random(m.hr - m.low + 1);
+                        t.set_highest_delivered(offset.wrapping_add(m.hd));
+                    }
+                    _ => {}
+                }
+                assert_eq!(t.size(), t.compute_size(), "round {round}, step {step}");
+                assert_eq!(t.size(), m.size(), "round {round}, step {step}");
+                let at = |x: i64| x.wrapping_sub(offset);
+                assert_eq!((at(t.low()), at(t.highest_delivered()), at(t.highest_received())), (m.low, m.hd, m.hr));
+                for x in m.low - 2..=m.hr + 2 {
+                    let held = if x > m.low { m.cells.get(&x) } else { None };
+                    assert_eq!(t.get(offset.wrapping_add(x)), held, "round {round}, step {step}, at {x}");
+                }
+                // a cell at or below `low` is never looked at again, so nothing may be left in it
+                let first = at(t.offset());
+                for x in first..=m.low {
+                    assert_eq!(raw_get(&t, offset.wrapping_add(x)), None, "round {round}, step {step}, left at {x}");
+                }
+                let deliverable = (m.hd + 1..).take_while(|x| m.cells.contains_key(x)).count();
+                assert_eq!(t.num_deliverable(), deliverable);
+                assert_eq!(at(t.highest_deliverable()), m.hd + deliverable as i64);
+                let gaps: Vec<i64> = (m.hd + 1..m.hr).filter(|x| !m.cells.contains_key(x)).collect();
+                assert_eq!(t.num_missing() as usize, gaps.len());
+                // `SeqnoList` does not count across `i64::MAX`
+                if offset < i64::MAX - 40 {
+                    let missing: Vec<i64> = t.missing(0).map(|l| l.to_vec().into_iter().map(at).collect()).unwrap_or_default();
+                    assert_eq!(missing, gaps, "round {round}, step {step}");
+                }
+            }
+            resizes += t.num_resizes();
+            moves += t.num_moves();
+            compactions += t.num_compactions();
+        }
+        assert!(resizes > 100 && moves > 100 && compactions > 100, "{resizes} resizes, {moves} moves, {compactions} compactions");
     }
 }
