@@ -26,11 +26,22 @@ pub struct TcpPingConfig {
     /// `max_dynamic_hosts`: bound on hosts learned dynamically beyond `initial_hosts` (`:55`,
     /// default 2000). Not yet consumed (dynamic host tracking is part of the deferred half).
     pub max_dynamic_hosts: i32,
+    /// `Discovery.return_entire_cache`: answer with every known member of the view, not with this one alone.
+    pub return_entire_cache: bool,
+    /// `Discovery.max_rank_to_reply`: at a node's first discovery only the members up to this place in the view
+    /// answer; 0, the default, lets all of them.
+    pub max_rank_to_reply: usize,
 }
 
 impl Default for TcpPingConfig {
     fn default() -> TcpPingConfig {
-        TcpPingConfig { initial_hosts_str: String::new(), port_range: 1, max_dynamic_hosts: 2000 }
+        TcpPingConfig {
+            initial_hosts_str: String::new(),
+            port_range: 1,
+            max_dynamic_hosts: 2000,
+            return_entire_cache: false,
+            max_rank_to_reply: 0,
+        }
     }
 }
 
@@ -60,6 +71,12 @@ impl TcpPingConfig {
             out.max_dynamic_hosts = v
                 .parse()
                 .map_err(|_| TcpPingConfigError(format!("invalid max_dynamic_hosts: {v:?}")))?;
+        }
+        if let Some(v) = cfg.get("return_entire_cache") {
+            out.return_entire_cache = crate::conf::convert::parse_bool(v);
+        }
+        if let Some(v) = cfg.get("max_rank_to_reply") {
+            out.max_rank_to_reply = v.parse().map_err(|_| TcpPingConfigError(format!("invalid max_rank_to_reply: {v:?}")))?;
         }
         Ok(out)
     }

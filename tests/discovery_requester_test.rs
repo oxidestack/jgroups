@@ -15,7 +15,7 @@ use jgroups::protocols::discovery::{
 use jgroups::stack::Protocol;
 use jgroups::transport::tcp::{Tcp, TcpConfig};
 use jgroups::wire::address::Address;
-use jgroups::wire::header::HeaderValue;
+use jgroups::wire::header::{HeaderValue, PING_GET_MBRS_RSP, PingHeader};
 use jgroups::wire::ids::{PROT_ID_DNS_PING, PROT_ID_TCPPING};
 use jgroups::wire::message::{Message, Payload, read_message};
 use jgroups::wire::stream::WireReader;
@@ -68,7 +68,7 @@ fn assert_is_the_requester(found: &[PingData], request: &Message) {
 
 async fn tcpping_asked(cluster: &str, request: Message) -> Vec<PingData> {
     let (tcp, requester) = (bound().await, bound().await);
-    let config = TcpPingConfig { initial_hosts_str: String::new(), port_range: 0, max_dynamic_hosts: 0 };
+    let config = TcpPingConfig { port_range: 0, max_dynamic_hosts: 0, ..Default::default() };
     let ping = TcpPing::new(tcp.clone(), config, Address::random_uuid(), Arc::new(AtomicBool::new(false)));
     let found = discover_while_asked(ping.find_members(cluster, true, DISCOVERY), &ping, &requester, request).await;
     tcp.stop().await;
@@ -114,6 +114,33 @@ async fn a_request_that_is_not_answered_still_counts() {
 
     let found = tcpping_asked("capture", request).await;
     assert_eq!(found.iter().map(|d| d.sender.clone()).collect::<Vec<_>>(), [sender]);
+}
+
+/// `Discovery.handleDiscoveryResponse`: what a member says of itself in a response replaces what is known of it.
+#[tokio::test]
+async fn a_members_own_response_overwrites_what_its_request_said() {
+    let request = java_request();
+    let sender = request.src.clone();
+    let renamed = PingData::full(sender.clone(), true, Some("renamed"), Some(Address::ip4(127, 0, 0, 1, 1)));
+    let mut payload = Vec::new();
+    marshal(&[renamed], &mut payload);
+    let mut response = Message::bytes(None, payload);
+    response.src = sender;
+    response.put_header(PROT_ID_TCPPING, HeaderValue::Ping(PingHeader::new(PING_GET_MBRS_RSP).cluster_name(Some("capture"))));
+
+    let (tcp, requester) = (bound().await, bound().await);
+    let config = TcpPingConfig { port_range: 0, ..Default::default() };
+    let ping = TcpPing::new(tcp.clone(), config, Address::random_uuid(), Arc::new(AtomicBool::new(false)));
+    let from = requester.local_address().clone();
+    let (found, ()) = tokio::join!(ping.find_members("capture", true, DISCOVERY), async {
+        ping.up_message(from.clone(), request).await;
+        ping.up_message(from.clone(), response).await;
+    });
+
+    let [only] = &found.into_vec()[..] else { panic!("one member") };
+    assert_eq!(only.logical_name.as_deref(), Some("renamed"));
+    tcp.stop().await;
+    requester.stop().await;
 }
 
 #[tokio::test]

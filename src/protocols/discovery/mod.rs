@@ -1,9 +1,8 @@
 //! Discovery protocols. `org.jgroups.protocols.Discovery` (the shared base class) is mostly out of
 //! scope — see `tcpping.rs`'s module doc comment — but its actual request/response wire behaviour
 //! (`Discovery.handle`, `TCPPING.findMembers`, with a `Responses` collector) is ported here.
-//! `Event::VIEW_CHANGE` reactivity (cache dissemination on a joiner) is out of scope — a join
-//! does not need it — as is `return_entire_cache`, `max_rank_to_reply`, and anything
-//! async/multi-round (`num_discovery_runs > 1`); see `responses.rs`'s doc comment for why
+//! Sending the cache to a joiner on `Event::VIEW_CHANGE` (`send_cache_on_join`) is out of scope — a join
+//! does not need it — as is anything async/multi-round (`num_discovery_runs > 1`); see `responses.rs`'s doc comment for why
 //! `Responses` itself is a non-blocking stand-in rather than a literal port.
 //!
 //! **`send_discovery_requests`/`handle_ping_message` take a `prot_id`**: `Discovery.java`'s own `findMembers`/`handle` are shared by every subclass, but each
@@ -138,8 +137,7 @@ pub enum DiscoveryEvent {
 }
 
 /// `Discovery.handle(PingHeader, Message)`, `protocols/Discovery.java:290-330` (the `GET_MBRS_REQ`/
-/// `GET_MBRS_RSP` cases only — `return_entire_cache`/`max_rank_to_reply` are out of scope, see the
-/// module doc comment). `sender_physical` is the physical peer address the frame actually arrived
+/// `GET_MBRS_RSP` cases only). `sender_physical` is the physical peer address the frame actually arrived
 /// from (what `Tcp`/`TcpServer` key connections by); the reply, when one is sent, is routed there
 /// directly rather than through the logical-address cache (the requester's physical address is
 /// already known — it's who just connected to us).
@@ -153,6 +151,80 @@ pub async fn handle_ping_message(
     local_physical: &Address,
     cluster_name: &str,
     is_coord: bool,
+    prot_id: i16,
+) -> DiscoveryEvent {
+    // a server on its own: what a caller without a view can say
+    let answers = Answers { members: vec![local_logical.clone()], is_coord, ..Answers::default() };
+    handle_ping(tcp, hdr, payload, sender_physical, local_logical, local_physical, cluster_name, &answers, prot_id).await
+}
+
+/// What a `GET_MBRS_REQ` is answered from.
+#[derive(Default)]
+pub(crate) struct Answers {
+    /// The members of the installed view, coordinator first; empty until this node is a server.
+    pub members: Vec<Address>,
+    pub is_coord: bool,
+    /// `Discovery.return_entire_cache`.
+    pub return_entire_cache: bool,
+    /// `Discovery.max_rank_to_reply`; 0 answers whatever the rank.
+    pub max_rank_to_reply: usize,
+}
+
+impl Answers {
+    /// `Util.getRank`: the place in the view, 1 for the coordinator, 0 outside it.
+    fn rank(&self, member: &Address) -> usize {
+        self.members.iter().position(|m| m == member).map_or(0, |i| i + 1)
+    }
+
+    /// The `PingData` of `member` as this node reports it.
+    fn describe(&self, member: &Address, local_logical: &Address, physical: Address) -> PingData {
+        let coord = if member == local_logical { self.is_coord } else { self.members.first() == Some(member) };
+        let name = name_cache::get(member);
+        PingData::full(Some(member.clone()), !self.members.is_empty(), name.as_deref(), Some(physical)).coord(coord)
+    }
+
+    async fn entire_cache(&self, tcp: &dyn Transport, local_logical: &Address, local_physical: &Address) -> Vec<PingData> {
+        let mut list = vec![self.describe(local_logical, local_logical, local_physical.clone())];
+        for member in self.members.iter().filter(|m| *m != local_logical) {
+            if let Some(physical) = tcp.physical_for(member).await {
+                list.push(self.describe(member, local_logical, physical));
+            }
+        }
+        list
+    }
+}
+
+/// `Discovery.sendDiscoveryResponse(List<PingData>, Address)`.
+async fn send_response(
+    tcp: &dyn Transport, requester: &[PingData], list: Vec<PingData>, sender_physical: &Address, local_logical: &Address,
+    cluster_name: &str, prot_id: i16,
+) {
+    let mut payload = Vec::new();
+    marshal(&list, &mut payload);
+    let hdr = PingHeader::new(PING_GET_MBRS_RSP).cluster_name(Some(cluster_name));
+
+    // Addressed to the requester's logical address (`msg.getSrc()`), which a JGroups peer checks
+    // (`TP.unicastDestMismatch`) before accepting a unicast frame. Falls back to our own address when the request
+    // carried no `PingData` (nothing to learn the requester's logical address from).
+    let dest = requester.first().and_then(|d| d.sender.clone()).unwrap_or_else(|| local_logical.clone());
+    let mut msg = Message::bytes(Some(dest), payload);
+    msg.src = Some(local_logical.clone());
+    msg.set_flag(message::FLAG_OOB);
+    msg.set_flag(message::FLAG_DONT_BUNDLE);
+    msg.put_header(prot_id, crate::wire::header::HeaderValue::Ping(hdr));
+    let _ = tcp.send_wire(Some(sender_physical), &msg).await;
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn handle_ping(
+    tcp: &dyn Transport,
+    hdr: &PingHeader,
+    payload: &[u8],
+    sender_physical: &Address,
+    local_logical: &Address,
+    local_physical: &Address,
+    cluster_name: &str,
+    answers: &Answers,
     prot_id: i16,
 ) -> DiscoveryEvent {
     // `Discovery.readPingData`: a payload that does not decode is no data
@@ -174,30 +246,25 @@ pub async fn handle_ping_message(
                 return DiscoveryEvent::ClusterMismatch; // Discovery.java:332-338
             }
             learn_names(&data);
+            if answers.return_entire_cache {
+                // JGRP-1492, JGRP-2741: one response naming this member and every member of the view whose address is
+                // known, whatever the request names
+                let list = answers.entire_cache(tcp, local_logical, local_physical).await;
+                send_response(tcp, &data, list, sender_physical, local_logical, cluster_name, prot_id).await;
+                return DiscoveryEvent::RequestAnswered(data);
+            }
+            if answers.max_rank_to_reply > 0 && hdr.initial_discovery && answers.rank(local_logical) > answers.max_rank_to_reply {
+                return DiscoveryEvent::RequestIgnored(data);
+            }
             // "Drop the response if PingData.mbrs is not empty/null and doesn't contain myself" — the members of
-            // every entry together; upstream's `max_rank_to_reply` gate is not ported.
+            // every entry together
             let named = data.iter().any(|d| d.mbrs.as_ref().is_some_and(|m| !m.is_empty()));
             if named && !data.iter().any(|d| d.mbrs.as_ref().is_some_and(|m| m.contains(local_logical))) {
                 return DiscoveryEvent::RequestIgnored(data);
             }
 
-            let response = PingData::full(Some(local_logical.clone()), true, name_cache::get(local_logical).as_deref(), Some(local_physical.clone())).coord(is_coord);
-            let mut response_payload = Vec::new();
-            marshal(std::slice::from_ref(&response), &mut response_payload);
-            let mut rsp_hdr = PingHeader::new(PING_GET_MBRS_RSP).cluster_name(Some(cluster_name));
-            rsp_hdr.initial_discovery = false;
-
-            // `Discovery.sendDiscoveryResponse` (`Discovery.java:633-638`): addressed to the requester's
-            // logical address (`msg.getSrc()`), which a JGroups peer checks (`TP.unicastDestMismatch`)
-            // before accepting a unicast frame. Falls back to our own address when the request carried
-            // no `PingData` (nothing to learn the requester's logical address from).
-            let dest = data.first().and_then(|d| d.sender.clone()).unwrap_or_else(|| local_logical.clone());
-            let mut msg = Message::bytes(Some(dest), response_payload);
-            msg.src = Some(local_logical.clone());
-            msg.set_flag(message::FLAG_OOB);
-            msg.set_flag(message::FLAG_DONT_BUNDLE);
-            msg.put_header(prot_id, crate::wire::header::HeaderValue::Ping(rsp_hdr));
-            let _ = tcp.send_wire(Some(sender_physical), &msg).await;
+            let response = answers.describe(local_logical, local_logical, local_physical.clone());
+            send_response(tcp, &data, vec![response], sender_physical, local_logical, cluster_name, prot_id).await;
 
             DiscoveryEvent::RequestAnswered(data)
         }
@@ -352,6 +419,28 @@ mod tests {
         let DiscoveryEvent::Response(got) = event else { panic!("expected Response(..), got {event:?}") };
         assert_eq!(got, list);
         assert_eq!(name_cache::get(&second).as_deref(), Some("learned-many"));
+        b.stop().await;
+    }
+
+    // `Discovery.is_server`: false until `BECOME_SERVER`, so a node still joining says so in its answers.
+    #[tokio::test]
+    async fn a_node_without_a_view_does_not_claim_to_be_a_server() {
+        let (a, mut a_rx) = bound().await;
+        let (b, _b_rx) = bound().await;
+        let (a_logical, b_logical) = (Address::random_uuid(), Address::random_uuid());
+        let mut payload = Vec::new();
+        marshal(&[PingData::full(Some(a_logical), false, None, None)], &mut payload);
+        let req = PingHeader::new(PING_GET_MBRS_REQ).cluster_name(Some("cluster"));
+
+        let answers = Answers::default();
+        handle_ping(&b, &req, &payload, a.local_address(), &b_logical, b.local_address(), "cluster", &answers, PROT_ID_TCPPING).await;
+
+        let (sender, bytes) = a_rx.recv().await.unwrap();
+        let (_, msg) = a.decode_received(sender, &bytes).unwrap();
+        let Payload::Bytes { array: Some(array), .. } = &msg.payload else { panic!("{:?}", msg.payload) };
+        let list = unmarshal(&mut crate::wire::stream::WireReader::new(array)).unwrap();
+        assert!(!list[0].is_server(), "{list:?}");
+        a.stop().await;
         b.stop().await;
     }
 
