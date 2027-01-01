@@ -29,6 +29,8 @@ failure_detection_test::overlapping_merge_where_c_missed_the_smaller_view	adapte
 failure_detection_test::overlapping_partition_where_one_node_has_a_stale_smaller_view_still_merges	adapted	OverlappingMergeTest#testOverlappingMergeWithABC	SHARED_LOOPBACK stack; the partitions are made by installing views, without the message tables upstream also checks
 failure_detection_test::several_suspects_in_one_report_produce_one_view	own	-	-
 failure_detection_test::two_independently_formed_views_of_the_same_cluster_name_merge_into_one	own	-	-
+frag2_headers_test::an_announced_fragment_count_allocates_nothing_by_itself	own	-	-
+frag2_headers_test::every_recorded_header_is_answered_as_the_jar_answers_it	own	-	-
 gms_multicast_test::a_merging_subgroup_coordinator_multicasts_get_digest_req	own	-	-
 gms_multicast_test::the_coordinator_multicasts_view_through_nakack2	own	-	-
 jgroups_kubernetes_test::jgroups_kubernetes_bind_addr_resolves_to_a_site_local_or_loopback_address	own	-	-

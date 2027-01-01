@@ -1,0 +1,18 @@
+case=negative-count id=1 index=0 count=-1 -> threw NegativeArraySizeException
+case=zero-count id=1 index=0 count=0 -> nothing
+case=max-count id=1 index=0 count=2147483647 -> threw OutOfMemoryError
+case=large-count id=1 index=0 count=100000000 -> threw OutOfMemoryError
+case=negative-index id=1 index=-1 count=2 -> nothing
+case=negative-index id=1 index=1 count=2 -> nothing
+case=index-at-count id=1 index=2 count=2 -> nothing
+case=index-at-count id=1 index=0 count=2 -> nothing
+case=index-at-count id=1 index=1 count=2 -> delivered ab
+case=changed-count id=7 index=0 count=2 -> nothing
+case=changed-count id=7 index=2 count=5 -> nothing
+case=changed-count id=7 index=1 count=5 -> delivered ab
+case=repeated-fragment id=8 index=0 count=2 -> nothing
+case=repeated-fragment id=8 index=0 count=2 -> nothing
+case=repeated-fragment id=8 index=1 count=2 -> delivered ab
+case=out-of-order id=9 index=2 count=3 -> nothing
+case=out-of-order id=9 index=0 count=3 -> nothing
+case=out-of-order id=9 index=1 count=3 -> delivered abc
