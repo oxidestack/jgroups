@@ -20,8 +20,6 @@ pub enum Mode {
     Oob,
     /// Only regular messages.
     Reg,
-    /// Both OOB and regular messages.
-    Mixed,
 }
 
 /// `org.jgroups.util.MessageBatch`: messages from one sender to one destination, passed up the stack together.
@@ -35,15 +33,16 @@ pub struct MessageBatch {
     pub cluster_name: Option<Vec<u8>>,
     /// Whether the messages were multicast.
     pub multicast: bool,
-    /// Which kind of messages the batch holds.
-    pub mode: Mode,
+    /// The kind of the batch, set once, by its first message or by whoever built it; `None` until then. A message of the
+    /// other kind added later does not change it.
+    pub mode: Option<Mode>,
     messages: Vec<Option<Message>>,
 }
 
 impl MessageBatch {
-    /// An empty batch of regular messages with no sender or destination.
+    /// An empty batch with no mode, sender or destination.
     pub fn new() -> MessageBatch {
-        MessageBatch { dest: None, sender: None, cluster_name: None, multicast: false, mode: Mode::Reg, messages: Vec::new() }
+        MessageBatch { dest: None, sender: None, cluster_name: None, multicast: false, mode: None, messages: Vec::new() }
     }
 
     /// [`Self::new`] with room for `capacity` messages.
@@ -84,7 +83,7 @@ impl MessageBatch {
     /// `MessageBatch.add(Message)`, `MessageBatch.java:114-129`.
     pub fn add(&mut self, msg: Message) {
         self.messages.push(Some(msg));
-        self.determine_mode_incremental();
+        self.determine_mode();
     }
 
     /// `MessageBatch.clear()`, `MessageBatch.java:205-208`: drops every message but keeps the
@@ -155,35 +154,11 @@ impl MessageBatch {
         self.iter().any(pred)
     }
 
+    /// `MessageBatch.determineMode()`.
     fn determine_mode(&mut self) {
-        let mut first = true;
-        for msg in self.messages.iter().flatten() {
-            let oob = msg.is_flag_set(message::FLAG_OOB);
-            if first {
-                self.mode = if oob { Mode::Oob } else { Mode::Reg };
-                first = false;
-                continue;
-            }
-            if (self.mode == Mode::Reg && oob) || (self.mode == Mode::Oob && !oob) {
-                self.mode = Mode::Mixed;
-                return;
-            }
-        }
-    }
-
-    /// `MessageBatch.determineMode(Message)`, `MessageBatch.java:321-331`: the incremental form
-    /// used by `add`, which only rescans when the batch has 0 or 1 messages.
-    fn determine_mode_incremental(&mut self) {
-        let live = self.size();
-        if live <= 1 {
-            if let Some(msg) = self.messages.iter().flatten().next() {
-                self.mode = if msg.is_flag_set(message::FLAG_OOB) { Mode::Oob } else { Mode::Reg };
-            }
-            return;
-        }
-        let last_oob = self.messages.iter().rev().find_map(|m| m.as_ref()).map(|m| m.is_flag_set(message::FLAG_OOB)).unwrap_or(false);
-        if (self.mode == Mode::Reg && last_oob) || (self.mode == Mode::Oob && !last_oob) {
-            self.mode = Mode::Mixed;
+        if self.mode.is_none() {
+            let first = self.messages.iter().flatten().next();
+            self.mode = first.map(|m| if m.is_flag_set(message::FLAG_OOB) { Mode::Oob } else { Mode::Reg });
         }
     }
 }
@@ -288,7 +263,7 @@ pub fn try_read_message_batch(inp: &mut WireReader<'_>) -> WireResult<(u16, bool
             sender: src.clone(),
             cluster_name: cluster_name.clone(),
             multicast,
-            mode: if is_oob { Mode::Oob } else { Mode::Reg },
+            mode: Some(if is_oob { Mode::Oob } else { Mode::Reg }),
             messages: Vec::with_capacity(capacity),
         });
         batch.add(msg);
@@ -322,15 +297,24 @@ mod tests {
     }
 
     // MessageBatchTest#testAdd / testFirstAndLast / mode determination
+    // MessageBatchTest#testDetermineMode
     #[test]
-    fn add_and_mode() {
-        let mut b = MessageBatch::new();
+    fn the_mode_of_a_batch_is_set_once() {
+        let mut oob = vec![msg(true), msg(true), msg(true)];
+        let mut b = MessageBatch::from_messages(oob.clone());
+        assert_eq!(b.mode, Some(Mode::Oob));
         b.add(msg(false));
-        assert_eq!(b.mode, Mode::Reg);
+        assert_eq!(b.mode, Some(Mode::Oob));
+
+        let mut b = MessageBatch::with_capacity(3);
+        assert_eq!(b.mode, None);
         b.add(msg(false));
-        assert_eq!(b.mode, Mode::Reg);
+        assert_eq!(b.mode, Some(Mode::Reg));
         b.add(msg(true));
-        assert_eq!(b.mode, Mode::Mixed);
+        assert_eq!(b.mode, Some(Mode::Reg));
+
+        oob.push(msg(false));
+        assert_eq!(MessageBatch::from_messages(oob).mode, Some(Mode::Oob));
     }
 
     #[test]
@@ -338,7 +322,7 @@ mod tests {
         let mut b = MessageBatch::new();
         b.add(msg(true));
         b.add(msg(true));
-        assert_eq!(b.mode, Mode::Oob);
+        assert_eq!(b.mode, Some(Mode::Oob));
     }
 
     // MessageBatchTest#testRemove / testRemoveWithFilter

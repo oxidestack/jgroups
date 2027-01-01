@@ -536,7 +536,6 @@ lib::wire::address::tests::matches_upstream_vectors	own	-	-
 lib::wire::address::tests::random_uuid_is_a_uuid_and_differs_between_calls	own	-	-
 lib::wire::address::tests::uuid_body_roundtrip	own	-	-
 lib::wire::address::tests::write_read_address_roundtrip	own	-	-
-lib::wire::batch::tests::add_and_mode	own	-	-
 lib::wire::batch::tests::all_oob_mode	own	-	-
 lib::wire::batch::tests::any_match	adapted	MessageBatchTest#testAnyMatch	predicates on a flag instead of headers
 lib::wire::batch::tests::creation_and_is_empty	own	-	-
@@ -880,3 +879,4 @@ lib::protocols::discovery::tests::a_node_without_a_view_does_not_claim_to_be_a_s
 behaviour_5_3_test::time_attributes_are_read_as_jgroups_reads_them	own	-	values recorded from the jar
 behaviour_5_3_test::initial_hosts_are_read_as_jgroups_reads_them	own	-	hosts recorded from the jar
 lib::protocols::discovery::tcpping::tests::initial_hosts_file_replaces_initial_hosts_and_drops_comments	own	-	-
+lib::wire::batch::tests::the_mode_of_a_batch_is_set_once	ported	MessageBatchTest#testDetermineMode	-
