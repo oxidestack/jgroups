@@ -1,8 +1,7 @@
 //! Discovery protocols. `org.jgroups.protocols.Discovery` (the shared base class) is mostly out of
 //! scope — see `tcpping.rs`'s module doc comment — but its actual request/response wire behaviour
 //! (`Discovery.handle`, `TCPPING.findMembers`, with a `Responses` collector) is ported here.
-//! `Event::VIEW_CHANGE` reactivity (cache dissemination on a joiner) is out of scope — a join
-//! does not need it — as is `return_entire_cache`, `max_rank_to_reply`, and anything
+//! `return_entire_cache`, `max_rank_to_reply`, `stagger_timeout` and anything
 //! async/multi-round (`num_discovery_runs > 1`); see `responses.rs`'s doc comment for why
 //! `Responses` itself is a non-blocking stand-in rather than a literal port.
 //!
@@ -13,9 +12,11 @@
 //! between the two (`jg-magic-map.xml` lists `PingHeader` under 53 for both), so only the protocol id
 //! parameter differs; the wire logic itself is not duplicated per protocol.
 
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use crate::protocols::gms::ViewListener;
 use crate::stack::{AsyncProtocol, BoxFuture};
 use crate::transport::tcp::Tcp;
 
@@ -43,6 +44,11 @@ use crate::wire::message::{self, Message};
 pub trait Discovery: Send + Sync {
     /// `Discovery.findMembers`: asks the cluster `cluster_name` for its members and collects the answers until `timeout`, or the first coordinator's answer if `break_on_coord_rsp`.
     fn find_members<'a>(&'a self, cluster_name: &'a str, break_on_coord_rsp: bool, timeout: Duration) -> BoxFuture<'a, Responses>;
+}
+
+/// `Discovery.max_members_in_discovery_request`: a request names the members it is for only up to this many.
+fn wanted(members: &[Address]) -> Option<&[Address]> {
+    (members.len() <= 500).then_some(members)
 }
 
 /// `TCPPING.findMembers`, `protocols/TCPPING.java:180-211`, restricted to the parts discovery
@@ -144,6 +150,24 @@ pub async fn handle_ping_message(
     is_coord: bool,
     prot_id: i16,
 ) -> DiscoveryEvent {
+    handle_ping_as(tcp, hdr, payload, sender_physical, local_logical, local_physical, cluster_name, is_coord, true, prot_id).await
+}
+
+/// [`handle_ping_message`] for a member that may not be a server yet (`Discovery.is_server`, false until the first
+/// view).
+#[allow(clippy::too_many_arguments)]
+async fn handle_ping_as(
+    tcp: &Tcp,
+    hdr: &PingHeader,
+    payload: &[u8],
+    sender_physical: &Address,
+    local_logical: &Address,
+    local_physical: &Address,
+    cluster_name: &str,
+    is_coord: bool,
+    is_server: bool,
+    prot_id: i16,
+) -> DiscoveryEvent {
     let data = if payload.is_empty() { None } else { PingData::try_read_streamable(&mut crate::wire::stream::WireReader::new(payload)).ok().flatten() };
     // `Discovery.addDiscoveryResponseToCaches` (`:572-578`): the sender's logical name goes into the `NameCache`. Run for a
     // request after the cluster-name check and before the member filter (`:335-338`), and for a response
@@ -174,23 +198,14 @@ pub async fn handle_ping_message(
                 return DiscoveryEvent::RequestIgnored(Some(data.clone()));
             }
 
-            let response = PingData::full(Some(local_logical.clone()), true, name_cache::get(local_logical).as_deref(), Some(local_physical.clone())).coord(is_coord);
-            let mut response_payload = Vec::new();
-            response.write_streamable(&mut response_payload);
-            let mut rsp_hdr = PingHeader::new(PING_GET_MBRS_RSP).cluster_name(Some(cluster_name));
-            rsp_hdr.initial_discovery = false;
+            let response = PingData::full(Some(local_logical.clone()), is_server, name_cache::get(local_logical).as_deref(), Some(local_physical.clone())).coord(is_coord);
 
             // `Discovery.sendDiscoveryResponse` (`Discovery.java:633-638`): addressed to the requester's
             // logical address (`msg.getSrc()`), which a JGroups peer checks (`TP.unicastDestMismatch`)
             // before accepting a unicast frame. Falls back to our own address when the request carried
             // no `PingData` (nothing to learn the requester's logical address from).
             let dest = data.as_ref().and_then(|d| d.sender.clone()).unwrap_or_else(|| local_logical.clone());
-            let mut msg = Message::bytes(Some(dest), response_payload);
-            msg.src = Some(local_logical.clone());
-            msg.set_flag(message::FLAG_OOB);
-            msg.set_flag(message::FLAG_DONT_BUNDLE);
-            msg.put_header(prot_id, crate::wire::header::HeaderValue::Ping(rsp_hdr));
-            let _ = tcp.send_wire(Some(sender_physical), &msg).await;
+            send_response(tcp, dest, &response, sender_physical, local_logical, cluster_name, prot_id).await;
 
             DiscoveryEvent::RequestAnswered(data)
         }
@@ -202,6 +217,46 @@ pub async fn handle_ping_message(
             None => DiscoveryEvent::Malformed,
         },
         other => panic!("PingHeader kind {other} is out of scope (only GET_MBRS_REQ/RSP exist)"),
+    }
+}
+
+async fn send_response(tcp: &Tcp, dest: Address, data: &PingData, physical: &Address, local_logical: &Address, cluster_name: &str, prot_id: i16) {
+    let mut payload = Vec::new();
+    data.write_streamable(&mut payload);
+    let hdr = PingHeader::new(PING_GET_MBRS_RSP).cluster_name(Some(cluster_name));
+    let mut msg = Message::bytes(Some(dest), payload);
+    msg.src = Some(local_logical.clone());
+    msg.set_flag(message::FLAG_OOB);
+    msg.set_flag(message::FLAG_DONT_BUNDLE);
+    msg.put_header(prot_id, crate::wire::header::HeaderValue::Ping(hdr));
+    let _ = tcp.send_wire(Some(physical), &msg).await;
+}
+
+/// `Discovery.disseminateDiscoveryInformation`, run by a coordinator: tells each of `new` where every other one of
+/// `members` is, and every member that was there before where each of `new` is. A member whose address is unknown is
+/// left out.
+async fn disseminate(tcp: &Tcp, members: &[Address], new: &[Address], local_logical: &Address, cluster_name: &str, prot_id: i16) {
+    // hashed: a view's size comes from the network
+    let joined: HashSet<&Address> = new.iter().collect();
+    let mut known = Vec::new();
+    for member in members.iter().filter(|m| *m != local_logical) {
+        if let Some(physical) = Tcp::physical_for(tcp, member).await {
+            known.push((member, physical));
+        }
+    }
+    let tell = async |about: &Address, at: &Address, target: &Address, physical: &Address| {
+        let data = PingData::full(Some(about.clone()), true, name_cache::get(about).as_deref(), Some(at.clone()));
+        send_response(tcp, target.clone(), &data, physical, local_logical, cluster_name, prot_id).await;
+    };
+    for (about, at) in &known {
+        for (target, physical) in known.iter().filter(|(t, _)| joined.contains(t)) {
+            tell(about, at, target, physical).await;
+        }
+    }
+    for (about, at) in known.iter().filter(|(m, _)| joined.contains(m)) {
+        for (target, physical) in known.iter().filter(|(t, _)| !joined.contains(t)) {
+            tell(about, at, target, physical).await;
+        }
     }
 }
 
@@ -241,6 +296,15 @@ impl AsyncProtocol for DiscoveryProtocol {
         match self {
             DiscoveryProtocol::TcpPing(p) => p.up_message(sender, msg),
             DiscoveryProtocol::DnsPing(p) => p.up_message(sender, msg),
+        }
+    }
+}
+
+impl ViewListener for DiscoveryProtocol {
+    fn on_view_change<'a>(&'a self, members: &'a [Address]) -> BoxFuture<'a, ()> {
+        match self {
+            DiscoveryProtocol::TcpPing(p) => p.on_view_change(members),
+            DiscoveryProtocol::DnsPing(p) => p.on_view_change(members),
         }
     }
 }

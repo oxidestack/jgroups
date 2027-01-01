@@ -575,6 +575,8 @@ impl Gms {
         self.suspected_mbrs.lock().unwrap().retain(|m| view.members.contains(m));
         self.participant_suspected.lock().unwrap().clear();
         self.ack_collector.retain_all(&view.members).await;
+        // `TMP_VIEW`/`VIEW_CHANGE` reaching the transport: whom a multicast goes to from here on
+        self.tcp.set_view_members(&view.members).await;
         for listener in &self.view_listeners {
             listener.on_view_change(&view.members).await;
         }

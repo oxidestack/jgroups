@@ -41,15 +41,17 @@ use std::time::Duration;
 use tokio::sync::{mpsc, Mutex};
 
 use crate::conf::ProtocolConfig;
+use crate::protocols::gms::ViewListener;
 use crate::stack::{AsyncProtocol, BoxFuture};
 use crate::transport::tcp::Tcp;
+use crate::transport::{AddressFinder, Transport};
 use crate::wire::address::Address;
 use crate::wire::header::HeaderValue;
 use crate::wire::ids::PROT_ID_DNS_PING;
 use crate::wire::message::{Message, Payload};
 
 use super::resolver::{DnsRecordType, DnsResolver, SystemDnsResolver};
-use super::{handle_ping_message, remember_member, send_discovery_requests, Discovery, DiscoveryEvent, PingData, Responses};
+use super::{handle_ping_as, remember_member, send_discovery_requests, wanted, Discovery, DiscoveryEvent, PingData, Responses};
 
 // ==================================================================================
 // DnsPingConfig: the @Property surface + findMembers's pure target-resolution logic
@@ -171,13 +173,16 @@ pub fn get_members<R: DnsResolver + ?Sized>(dns_query: &str, resolver: &R, recor
 pub struct DnsPing {
     tcp: Arc<Tcp>,
     config: DnsPingConfig,
-    resolver: Box<dyn DnsResolver>,
+    resolver: Arc<dyn DnsResolver>,
     local_logical: Address,
     cluster_name: Mutex<Option<String>>,
     /// Shared with `protocols::gms::Gms`, same role as `TcpPing::is_coord` — see that type's doc
     /// comment.
     is_coord: Arc<AtomicBool>,
-    response_tx: Mutex<Option<mpsc::UnboundedSender<PingData>>>,
+    /// One per discovery under way (`Discovery.ping_responses`), each answer with whether it overwrites.
+    response_txs: Mutex<Vec<mpsc::UnboundedSender<(PingData, bool)>>>,
+    /// `Discovery.is_server`: set by the first view.
+    is_server: AtomicBool,
 }
 
 impl DnsPing {
@@ -190,7 +195,8 @@ impl DnsPing {
     /// inject a resolver other than the OS's (`FixtureDnsResolver`), the same role upstream's
     /// `DNS_PING.setDNSResolver` plays for `DNS_PINGTest`.
     pub fn with_resolver(tcp: Arc<Tcp>, config: DnsPingConfig, local_logical: Address, is_coord: Arc<AtomicBool>, resolver: Box<dyn DnsResolver>) -> DnsPing {
-        DnsPing { tcp, config, resolver, local_logical, cluster_name: Mutex::new(None), is_coord, response_tx: Mutex::new(None) }
+        let resolver = resolver.into();
+        DnsPing { tcp, config, resolver, local_logical, cluster_name: Mutex::new(None), is_coord, response_txs: Mutex::new(Vec::new()), is_server: AtomicBool::new(false) }
     }
 
     /// Sets the cluster name its discovery requests carry and incoming ones are filtered on.
@@ -205,7 +211,8 @@ impl DnsPing {
         let local_physical = self.tcp.local_address().clone();
 
         let (tx, mut rx) = mpsc::unbounded_channel();
-        *self.response_tx.lock().await = Some(tx);
+        self.response_txs.lock().await.push(tx);
+        self.tcp.set_address_finder(self.address_finder(cluster_name));
 
         // `num_discovery_runs`: the window `timeout` is split into that many runs; each run re-resolves the
         // DNS query and sends the discovery requests again, so a peer whose transport was not yet listening (pods that
@@ -230,14 +237,36 @@ impl DnsPing {
             let targets = self.config.resolve_targets(self.resolver.as_ref(), self.tcp.bind_port(), self.tcp.port_range());
             send_discovery_requests(&self.tcp, &targets, &self.local_logical, &local_physical, cluster_name, true, None, PROT_ID_DNS_PING).await;
             let run_end = if run + 1 == runs { deadline } else { start + timeout * (run + 1) / runs };
-            while let Ok(Some(pd)) = tokio::time::timeout_at(run_end, rx.recv()).await {
-                if responses.add_response(pd, false) {
+            while let Ok(Some((pd, overwrite))) = tokio::time::timeout_at(run_end, rx.recv()).await {
+                if responses.add_response(pd, overwrite) {
                     break 'runs;
                 }
             }
         }
-        *self.response_tx.lock().await = None;
+        drop(rx);
+        self.response_txs.lock().await.retain(|tx| !tx.is_closed());
         responses
+    }
+
+    /// `findMembers(members, false)` for the transport: asks every resolved address for those members alone.
+    fn address_finder(&self, cluster_name: &str) -> AddressFinder {
+        // weak: the transport keeps the finder
+        let (tcp, local) = (Arc::downgrade(&self.tcp), self.local_logical.clone());
+        let (cluster, config, resolver): (Arc<str>, _, _) = (cluster_name.into(), Arc::new(self.config.clone()), self.resolver.clone());
+        let (bind_port, port_range) = (self.tcp.bind_port(), self.tcp.port_range());
+        Arc::new(move |mut members| {
+            let (tcp, local, cluster, config, resolver) = (tcp.clone(), local.clone(), cluster.clone(), config.clone(), resolver.clone());
+            Box::pin(async move {
+                members.retain(|m| *m != local);
+                if members.is_empty() {
+                    return;
+                }
+                // the system resolver blocks
+                let resolved = tokio::task::spawn_blocking(move || config.resolve_targets(resolver.as_ref(), bind_port, port_range)).await;
+                let (Ok(targets), Some(tcp)) = (resolved, tcp.upgrade()) else { return };
+                send_discovery_requests(&tcp, &targets, &local, tcp.local_address(), &cluster, false, wanted(&members), PROT_ID_DNS_PING).await;
+            })
+        })
     }
 
     async fn handle_ping(&self, hdr: crate::wire::header::PingHeader, msg: &Message, sender_physical: Address) {
@@ -247,7 +276,7 @@ impl DnsPing {
         };
         let cluster_name = self.cluster_name.lock().await.clone().unwrap_or_default();
         let is_coord = self.is_coord.load(Ordering::SeqCst);
-        let event = handle_ping_message(
+        let event = handle_ping_as(
             &self.tcp,
             &hdr,
             payload,
@@ -256,18 +285,22 @@ impl DnsPing {
             self.tcp.local_address(),
             &cluster_name,
             is_coord,
+            self.is_server.load(Ordering::SeqCst),
             PROT_ID_DNS_PING,
         )
         .await;
         // `Discovery.handle` adds a requester to the running discovery as it does a response (`addResponse(data, false)`),
         // whether or not it answers: nodes that start together learn of each other from the requests alone
+        let response = matches!(event, DiscoveryEvent::Response(_));
         let data = match event {
             DiscoveryEvent::Response(data) | DiscoveryEvent::RequestAnswered(Some(data)) | DiscoveryEvent::RequestIgnored(Some(data)) => data,
             DiscoveryEvent::RequestAnswered(None) | DiscoveryEvent::RequestIgnored(None) | DiscoveryEvent::ClusterMismatch | DiscoveryEvent::Malformed => return,
         };
         remember_member(&self.tcp, &data, msg.src.as_ref(), sender_physical).await;
-        if let Some(tx) = &*self.response_tx.lock().await {
-            let _ = tx.send(data);
+        // `Discovery.handleDiscoveryResponse`: a member's answer about itself replaces what was known of it
+        let overwrite = response && data.sender == msg.src;
+        for tx in self.response_txs.lock().await.iter() {
+            let _ = tx.send((data.clone(), overwrite));
         }
     }
 }
@@ -290,6 +323,14 @@ impl AsyncProtocol for DnsPing {
     }
 }
 
+// `DNS_PING` is dynamic (`Discovery.isDynamic`): a view only makes it a server
+impl ViewListener for DnsPing {
+    fn on_view_change<'a>(&'a self, _members: &'a [Address]) -> BoxFuture<'a, ()> {
+        self.is_server.store(true, Ordering::SeqCst);
+        Box::pin(std::future::ready(()))
+    }
+}
+
 impl Discovery for DnsPing {
     fn find_members<'a>(&'a self, cluster_name: &'a str, break_on_coord_rsp: bool, timeout: Duration) -> BoxFuture<'a, Responses> {
         Box::pin(async move { self.find_members(cluster_name, break_on_coord_rsp, timeout).await })
@@ -299,6 +340,7 @@ impl Discovery for DnsPing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocols::discovery::handle_ping_message;
     use crate::protocols::discovery::resolver::FixtureDnsResolver;
     use crate::transport::tcp::TcpConfig;
 
