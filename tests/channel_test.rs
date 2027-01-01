@@ -1,10 +1,8 @@
 //! `ChannelTest`: the connected/open/closed state of `JChannel`, on `SHARED_LOOPBACK`.
 //!
-//! Ported: testBasicOperations (see below), testSendOnDisconnectedChannel, testSendOnClosedChannel, testViewChange,
+//! Ported: testBasicOperations, testSendOnDisconnectedChannel, testSendOnClosedChannel, testViewChange,
 //! testViewChange2, testIsConnectedOnFirstViewChange, testNoViewIsReceivedAfterDisconnect, testNoViewIsReceivedAfterClose
-//! and testOrdering. testBasicOperations stops where upstream connects the *same* channel again after `disconnect()`:
-//! upstream re-initialises the whole stack and gives the channel a new address on every connect, a `JChannel` here is
-//! single-use once disconnected (the second half of that method, two fresh channels, is ported as is).
+//! and testOrdering.
 //! testNullMessage is a Java null; Rust has none.
 
 use std::sync::{Arc, Mutex};
@@ -58,6 +56,8 @@ async fn basic_operations() {
     assert!(a.address().is_none());
     assert!(a.view().await.is_none());
     assert!(a.cluster_name().await.is_none());
+
+    a.connect(cluster).await.unwrap();
 
     a.close().await;
     let err = a.connect(cluster).await.expect_err("a closed channel cannot connect");
