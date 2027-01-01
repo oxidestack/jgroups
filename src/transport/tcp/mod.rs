@@ -17,7 +17,7 @@ pub mod socket;
 pub mod tls;
 
 use crate::conf::bind_addr::StackType;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -27,6 +27,8 @@ use tokio::sync::{mpsc, Mutex};
 use tokio::time::Instant;
 
 use crate::conf::ProtocolConfig;
+use crate::util::expiry_cache::ExpiryCache;
+use crate::util::lazy_removal_cache::LazyRemovalCache;
 use crate::transport::bundler::BundlerConfig;
 use crate::transport::tp;
 use crate::transport::{AddressFinder, BoxFuture, Transport};
@@ -117,6 +119,15 @@ pub struct SocketSettings {
     pub rtt_enabled: bool,
     /// `TP.rtt.oob`: the answer is sent out of band.
     pub rtt_oob: bool,
+    /// `TP.logical_addr_cache_max_size`: over it, the departed members' addresses go at once when their time is up;
+    /// `None` is the default of 2000.
+    pub logical_addr_cache_max_size: Option<usize>,
+    /// `TP.logical_addr_cache_expiration`: how long the address of a member that left is kept; `None` is the default
+    /// of six minutes.
+    pub logical_addr_cache_expiration: Option<Duration>,
+    /// `TP.logical_addr_cache_reaper_interval`: how often those addresses are looked for; `None` is the default of a
+    /// minute, zero never.
+    pub logical_addr_cache_reaper_interval: Option<Duration>,
 }
 
 impl SocketSettings {
@@ -139,8 +150,20 @@ impl SocketSettings {
             .get("peer_addr_read_timeout")
             .map(|v| crate::conf::convert::read_duration(v).ok_or_else(|| TcpConfigError(format!("invalid peer_addr_read_timeout: {v:?}"))))
             .transpose()?;
+        let time = |name: &str| {
+            cfg.get(name)
+                .map(|v| crate::conf::convert::read_duration(v).ok_or_else(|| TcpConfigError(format!("invalid {name}: {v:?}"))))
+                .transpose()
+        };
+        let logical_addr_cache_max_size = cfg
+            .get("logical_addr_cache_max_size")
+            .map(|v| v.trim().parse().map_err(|_| TcpConfigError(format!("invalid logical_addr_cache_max_size: {v:?}"))))
+            .transpose()?;
         let flag = |name: &str| cfg.get(name).is_some_and(crate::conf::convert::parse_bool);
         Ok(SocketSettings {
+            logical_addr_cache_max_size,
+            logical_addr_cache_expiration: time("logical_addr_cache_expiration")?,
+            logical_addr_cache_reaper_interval: time("logical_addr_cache_reaper_interval")?,
             external_addr,
             external_port,
             send_buf_size: size("send_buf_size")?,
@@ -177,8 +200,11 @@ pub struct Tcp {
     /// logical `msg.src` and a known physical sender). This is the
     /// upstream-faithful home for it (TP's `logical_addr_cache`), and lets `protocols::discovery::TcpPing` and
     /// `protocols::gms::Gms` both resolve/record physical addresses without `channel.rs` doing it on
-    /// their behalf (the channel holds no protocol-specific wiring).
-    logical_addr_cache: Mutex<HashMap<Address, Address>>,
+    /// their behalf (the channel holds no protocol-specific wiring). A member that leaves the view is marked, and
+    /// its address dropped `logical_addr_cache_expiration` later.
+    logical_addr_cache: AddressCache,
+    /// `TP.logical_addr_cache_reaper`.
+    reaper: Option<tokio::task::AbortHandle>,
     /// Who is asked for an address the cache lacks, and when each member was last asked for.
     lookup: std::sync::Mutex<Lookup>,
     /// `TP.members`: the view installed last.
@@ -198,6 +224,29 @@ pub struct Tcp {
     rtt: Option<bool>,
 }
 
+type AddressCache = Arc<Mutex<LazyRemovalCache<Address, Address>>>;
+
+/// `TP.logical_addr_cache_max_size`, `logical_addr_cache_expiration` and `logical_addr_cache_reaper_interval`.
+const ADDRESS_CACHE_SIZE: usize = 2000;
+const ADDRESS_CACHE_EXPIRATION: Duration = Duration::from_secs(360);
+const ADDRESS_REAPER_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Drops the addresses marked long enough, every `interval`, until the cache is gone or the task is aborted.
+fn spawn_reaper(cache: &AddressCache, interval: Duration) -> Option<tokio::task::AbortHandle> {
+    if interval.is_zero() {
+        return None;
+    }
+    let cache = Arc::downgrade(cache);
+    let task = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(interval).await;
+            let Some(cache) = cache.upgrade() else { return };
+            cache.lock().await.remove_marked_elements();
+        }
+    });
+    Some(task.abort_handle())
+}
+
 /// `TP.who_has_cache_timeout`: a member's address is asked for once in this time.
 const WHO_HAS_TIMEOUT: Duration = Duration::from_secs(2);
 /// The members asked for within [`WHO_HAS_TIMEOUT`], at most: the names come from the network.
@@ -205,12 +254,18 @@ const WHO_HAS_LIMIT: usize = 256;
 /// `TP.MIN_WAIT_BETWEEN_DISCOVERIES`: multicasts ask for the addresses they lack once in this time, together.
 const MIN_WAIT_BETWEEN_DISCOVERIES: Duration = Duration::from_secs(10);
 
-#[derive(Default)]
 struct Lookup {
     finder: Option<AddressFinder>,
-    asked: HashMap<Address, Instant>,
+    /// `TP.who_has_cache`.
+    asked: ExpiryCache<Address>,
     /// `TP.last_discovery_request`.
     asked_all: Option<Instant>,
+}
+
+impl Default for Lookup {
+    fn default() -> Lookup {
+        Lookup { finder: None, asked: ExpiryCache::new(WHO_HAS_TIMEOUT), asked_all: None }
+    }
 }
 
 impl Lookup {
@@ -221,19 +276,13 @@ impl Lookup {
             return None;
         }
         let finder = self.finder.as_ref()?;
-        let now = Instant::now();
-        let recent = |at: &Instant| now.duration_since(*at) < WHO_HAS_TIMEOUT;
-        if self.asked.get(member).is_some_and(recent) {
-            return None;
-        }
-        if self.asked.len() >= WHO_HAS_LIMIT {
-            self.asked.retain(|_, at| recent(at));
+        if self.asked.len() >= WHO_HAS_LIMIT && !self.asked.contains(member) {
+            self.asked.remove_expired_elements();
             if self.asked.len() >= WHO_HAS_LIMIT {
                 return None;
             }
         }
-        self.asked.insert(member.clone(), now);
-        Some(finder.clone())
+        self.asked.add_if_absent_or_expired(member.clone()).then(|| finder.clone())
     }
 
     /// `TP.fetchPhysicalAddrs`: the finder to ask for the members a multicast has no address for.
@@ -305,11 +354,17 @@ impl Tcp {
         if let Some(limit) = settings.peer_addr_read_timeout {
             server.set_peer_addr_read_timeout(limit);
         }
+        let logical_addr_cache = Arc::new(Mutex::new(LazyRemovalCache::new(
+            settings.logical_addr_cache_max_size.unwrap_or(ADDRESS_CACHE_SIZE),
+            settings.logical_addr_cache_expiration.unwrap_or(ADDRESS_CACHE_EXPIRATION),
+        )));
+        let reaper = spawn_reaper(&logical_addr_cache, settings.logical_addr_cache_reaper_interval.unwrap_or(ADDRESS_REAPER_INTERVAL));
         Ok((
             Tcp {
                 server,
                 cluster_name: std::sync::Mutex::new(None),
-                logical_addr_cache: Mutex::new(HashMap::new()),
+                logical_addr_cache,
+                reaper,
                 lookup: Default::default(),
                 members: Default::default(),
                 configured_bind_port: config.bind_port,
@@ -339,12 +394,18 @@ impl Tcp {
 
     /// `TP.addPhysicalAddressToCache(Address, PhysicalAddress)`.
     pub async fn remember_physical(&self, logical: Address, physical: Address) {
-        self.logical_addr_cache.lock().await.insert(logical, physical);
+        self.logical_addr_cache.lock().await.add(logical, physical);
     }
 
     /// `TP.getPhysicalAddressFromCache(Address)`.
     pub async fn physical_for(&self, logical: &Address) -> Option<Address> {
         self.logical_addr_cache.lock().await.get(logical).cloned()
+    }
+
+    /// `TP.clearLogicalAddressCache()`: every address is forgotten, and asked for again when it is needed. JGroups
+    /// names it for tests only.
+    pub async fn clear_logical_address_cache(&self) {
+        self.logical_addr_cache.lock().await.clear();
     }
 
     /// `TP.sendToAll`: to each member of the view in turn (before the first view, to every address known), dialling
@@ -386,7 +447,8 @@ impl Tcp {
     async fn set_view_members(&self, members: &[Address]) {
         *self.members.write().unwrap_or_else(|e| e.into_inner()) = (!members.is_empty()).then(|| members.into());
         let peers: HashSet<Address> = {
-            let cache = self.logical_addr_cache.lock().await;
+            let mut cache = self.logical_addr_cache.lock().await;
+            cache.retain_all(members);
             members.iter().filter_map(|m| cache.get(m).cloned()).collect()
         };
         self.server.retain(&peers).await;
@@ -478,6 +540,9 @@ impl Tcp {
     }
     /// Closes the server socket and every connection.
     pub async fn stop(&self) {
+        if let Some(reaper) = &self.reaper {
+            reaper.abort();
+        }
         self.server.stop().await
     }
 }
@@ -493,6 +558,9 @@ impl Transport for Tcp {
         self.set_cluster_name(cluster_name);
         // a view of the cluster left before names no one to send to
         *self.members.write().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    fn clear_logical_address_cache<'a>(&'a self) -> BoxFuture<'a, ()> {
+        Box::pin(Tcp::clear_logical_address_cache(self))
     }
     fn set_view_members<'a>(&'a self, members: &'a [Address]) -> BoxFuture<'a, ()> {
         Box::pin(Tcp::set_view_members(self, members))
@@ -613,6 +681,34 @@ mod tests {
         tcp.send_wire(None, &msg).await.unwrap();
         tokio::task::yield_now().await;
         assert_eq!(asks.try_recv().ok(), Some(vec![other, third]));
+        tcp.stop().await;
+    }
+
+    // `TP.down(VIEW_CHANGE)`: `logical_addr_cache.retainAll(members)`; the reaper drops what has been marked for
+    // `logical_addr_cache_expiration`, 360 s, looking every 60 s.
+    #[tokio::test(start_paused = true)]
+    async fn the_address_of_a_departed_member_is_dropped_after_the_expiration() {
+        let (tcp, _rx) = bound(0).await;
+        let (own, gone, back) = (Address::uuid(0, 1), Address::uuid(0, 2), Address::uuid(0, 3));
+        let at = |n| Address::ip4(192, 0, 2, n, 7800);
+        for (member, n) in [(&own, 1), (&gone, 2), (&back, 3)] {
+            tcp.remember_physical(member.clone(), at(n)).await;
+        }
+        tcp.set_view_members(&[own.clone(), gone.clone(), back.clone()]).await;
+        tcp.set_view_members(std::slice::from_ref(&own)).await;
+
+        tokio::time::sleep(Duration::from_secs(300)).await;
+        assert_eq!(tcp.physical_for(&gone).await, Some(at(2)), "kept until the expiration");
+        tcp.set_view_members(&[own.clone(), back.clone()]).await;
+
+        tokio::time::sleep(Duration::from_secs(121)).await;
+        assert_eq!(tcp.physical_for(&gone).await, None);
+        assert_eq!(tcp.physical_for(&back).await, Some(at(3)), "one that came back stays");
+        assert_eq!(tcp.physical_for(&own).await, Some(at(1)));
+
+        // and one dropped is found again once something names it
+        tcp.remember_physical(gone.clone(), at(2)).await;
+        assert_eq!(tcp.physical_for(&gone).await, Some(at(2)));
         tcp.stop().await;
     }
 

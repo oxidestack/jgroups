@@ -48,6 +48,10 @@ pub trait Transport: Send + Sync {
     fn cached_physical<'a>(&'a self, logical: &'a Address) -> BoxFuture<'a, Option<Address>> {
         self.physical_for(logical)
     }
+    /// `TP.clearLogicalAddressCache`: forgets every address recorded.
+    fn clear_logical_address_cache<'a>(&'a self) -> BoxFuture<'a, ()> {
+        Box::pin(std::future::ready(()))
+    }
     /// Who [`physical_for`](Self::physical_for) asks. The discovery protocol names itself each time it looks for the
     /// members.
     fn set_address_finder(&self, _finder: AddressFinder) {}
