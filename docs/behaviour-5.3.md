@@ -101,6 +101,12 @@ ported class needs.
   thread makes the connection itself, and what is for the other members waits for it.
 - A connection that has not said who it is is dropped after `peer_addr_read_timeout` (1 s) for the TLS handshake and
   for the address each as a whole; Java bounds each read.
+- No TLS session is resumed, so the peer's certificate is checked on every connection. JSSE resumes TLS 1.3 sessions,
+  and a resumed one is accepted though its certificate has expired since the full handshake (seen on JDK 17, 21 and
+  25, in either role).
+- A refused inbound connection is a `JGRP000006` warning through the `log` crate, one of a peer address in 60 s and 64
+  addresses at most in that time, and a trace record when the peer only closed; Java warns of each. `TCP`'s
+  `log_accept_error="false"` does not silence it; the application's logger can.
 - A message of another cluster is not dropped by the transport; Java's `TP` drops it.
 - The TCP transport's dial lock is per peer, where Java's is one for the server, and the handshake and the
   acknowledgement are waited for 10 s at most on the dialling side, where Java has no bound.

@@ -33,7 +33,8 @@ y dentro de ese alcance cualquier diferencia con el comportamiento de JGroups es
   certificado del par al que se conecta debe nombrar la dirección marcada o un nombre configurado. `TlsConfig::pinned`
   confía en cambio solo en los certificados dados, incluidos los de versión 1 como el de Keycloak, y no comprueba
   ningún nombre; a diferencia de Java, rechaza uno fuera de su validez y cualquier otro certificado firmado con su
-  clave. Los atributos XML `tls.*` no están portados.
+  clave. A diferencia de Java, no reanuda ninguna sesión TLS, así que el certificado se comprueba en cada conexión. Los
+  atributos XML `tls.*` no están portados. Una conexión entrante rechazada se registra a través del crate `log`.
 - **TLS no cubre el puerto de `FD_SOCK2`**: con mTLS activado, el puerto de detección de fallos sigue sin cifrar y sin
   autenticar, como en JGroups 5.3.16. Quien llegue a él averigua el nombre del clúster y el identificador del miembro, y
   con conexiones falsificadas puede hacer que este sospeche de un miembro vivo; antes de expulsarlo, `VERIFY_SUSPECT2`

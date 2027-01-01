@@ -31,8 +31,9 @@ for, and within that scope a difference from JGroups's behaviour is a bug.
   application gives the certificates (`transport::tcp::tls`) and can replace them while the channel runs; a dialled
   peer's certificate must name the address dialled or a configured name. `TlsConfig::pinned` instead trusts exactly
   the certificates given, version 1 ones such as Keycloak's included, and checks no name; unlike Java it refuses one
-  outside its validity and any other certificate its key signed. The XML `tls.*` attributes
-  are not ported.
+  outside its validity and any other certificate its key signed. Unlike Java it resumes no TLS
+  session, so the certificate is checked on every connection. The XML `tls.*` attributes are not ported. A refused
+  inbound connection is logged through the `log` crate.
 - **`FD_SOCK2`'s port is not covered by TLS**: with mTLS on, the failure-detection port stays unencrypted and
   unauthenticated, as in JGroups 5.3.16. Whoever reaches it learns the cluster's name and the member's id, and with
   forged connections can make the member suspect a live one; `VERIFY_SUSPECT2` asks that member over the transport
