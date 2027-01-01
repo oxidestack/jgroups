@@ -103,11 +103,11 @@ impl PingConnection for Connection {
     }
 }
 
-/// The stack of upstream's `conf/jdbc-pg.xml`, with what the crate does not have left out: `FD_SOCK2` and
-/// `STATE_TRANSFER`, and `FRAG2` for `FRAG3`.
+/// The stack of upstream's `conf/jdbc-pg.xml`, with what the crate does not have left out: `STATE_TRANSFER`, and
+/// `FRAG2` for `FRAG3`.
 fn stack(xml: &str) -> Result<ProtocolStack, Box<dyn std::error::Error>> {
     let mut elements = conf::parse(xml)?;
-    elements.retain(|p| p.name != "FD_SOCK2" && p.name != "pbcast.STATE_TRANSFER");
+    elements.retain(|p| p.name != "pbcast.STATE_TRANSFER");
     for element in &mut elements {
         if element.name == "FRAG3" {
             element.name = "FRAG2".into();
