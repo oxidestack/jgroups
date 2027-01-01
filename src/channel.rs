@@ -186,6 +186,8 @@ pub struct JChannel {
     stack: Arc<RunningStack>,
     live: std::sync::RwLock<Arc<Incarnation>>,
     renewing: Mutex<()>,
+    /// Where [`Drop`] ends what a channel that is dropped still runs.
+    runtime: tokio::runtime::Handle,
 }
 
 /// The ported protocols, the transport and the receive task from one `connect` to the `disconnect` that ends it. A
@@ -264,6 +266,23 @@ impl Incarnation {
             own_listeners,
             ended: Default::default(),
         })
+    }
+
+    /// Stops dead, saying nothing of leaving: what the rest of the cluster sees of a killed process.
+    async fn crash(&self) {
+        // a killed process stops every thread, not just the receive task: these three send of their own accord
+        if let Some(fd) = &self.fd_all3 {
+            fd.stop().await;
+        }
+        if let Some(vs) = &self.verify_suspect2 {
+            vs.stop().await;
+        }
+        if let Some(merge3) = &self.merge3 {
+            merge3.stop().await;
+        }
+        self.shared.tcp.stop().await;
+        self.recv_task.abort();
+        self.shared.stack.kill().await;
     }
 
     /// Stops what [`RunningStack::stop`] does not, once the receive task is gone: timers, and the tasks of the
@@ -637,23 +656,27 @@ impl JChannel {
     /// VerifySuspect2` exist to detect (a graceful [`disconnect`](Self::disconnect) needs no
     /// failure detector — the coordinator learns about it immediately via `LEAVE_REQ`/`LEAVE_RSP`).
     pub async fn kill(&self) {
-        let live = self.live();
-        // A real killed process stops *every* thread, not just the receive loop — without this,
-        // FD_ALL3's/MERGE3's own background senders would keep reaching survivors directly (see
-        // each `stop`'s own doc comment for why). No-op for whichever of the three weren't named in
-        // the stack XML.
-        if let Some(fd) = &live.fd_all3 {
-            fd.stop().await;
+        self.live().crash().await;
+    }
+}
+
+/// [`close`](JChannel::close) is how a channel ends: it leaves the cluster first, and has ended when it returns. A
+/// channel dropped without `close` or [`disconnect`](JChannel::disconnect) cannot do either, as `drop` cannot wait.
+/// It stops as a killed process does, on a task of the runtime it was built on: no leave is sent, its connections
+/// close, and the other members learn of it from their failure detection. Applications' protocols in its stack are
+/// stopped. With no failure detection in the stack (`FD_ALL3`, `FD_SOCK2`) it stays in the others' views.
+impl Drop for JChannel {
+    fn drop(&mut self) {
+        let live = self.live.get_mut().unwrap_or_else(|e| e.into_inner()).clone();
+        if live.ended.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
         }
-        if let Some(vs) = &live.verify_suspect2 {
-            vs.stop().await;
-        }
-        if let Some(m3) = &live.merge3 {
-            m3.stop().await;
-        }
-        live.shared.tcp.stop().await;
-        live.recv_task.abort();
-        live.shared.stack.kill().await;
+        // spawned on a runtime that is gone it is dropped, as every task of the channel has been
+        self.runtime.spawn(async move {
+            live.crash().await;
+            live.shared.policy.destroy();
+            live.retire().await;
+        });
     }
 }
 
@@ -728,6 +751,7 @@ impl JChannelBuilder {
             stack: first.shared.stack.clone(),
             live: std::sync::RwLock::new(Arc::new(first)),
             renewing: Mutex::new(()),
+            runtime: tokio::runtime::Handle::current(),
         })
     }
 }

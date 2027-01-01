@@ -321,6 +321,10 @@ impl TcpServer {
                 return;
             }
             let mut conns = self.conns.lock().await;
+            // read under the lock `stop` drains the table with: nothing goes in after it
+            if self.stopped.load(Ordering::SeqCst) {
+                return;
+            }
             let conn = self.new_conn(peer_addr.clone(), read_half, Arc::new(Mutex::new(write_half)));
             if let Some(old_conn) = conns.insert(peer_addr, conn) {
                 old_conn.read_task.abort();
@@ -420,6 +424,10 @@ impl TcpServer {
             .map_err(handshake_to_io_error)?;
 
         let mut conns = self.conns.lock().await;
+        // as in `handle_accept`: a send under way when the server stopped leaves no connection
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err(std::io::ErrorKind::NotConnected.into());
+        }
         if let Some(existing) = conns.get(dest) {
             // The accept side installed a connection for this peer while this dial was in flight
             // (it saw `conn_exists=true` via `dialing` and decided *not* to replace, i.e. this
