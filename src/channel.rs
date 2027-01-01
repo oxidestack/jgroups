@@ -120,14 +120,19 @@ type Queued = (Address, Vec<u8>, Option<Owed>);
 struct Shared {
     tcp: Arc<dyn Transport>,
     stack: Arc<RunningStack>,
-    app_tx: mpsc::UnboundedSender<Queued>,
-    /// See [`UpHandler`]'s doc comment. `None` (the default) keeps every existing
-    /// caller's behaviour byte-for-byte unchanged — delivery only ever goes to `app_tx`/`receive()`.
-    up_handler: tokio::sync::RwLock<Option<Arc<dyn UpHandler>>>,
+    app: Arc<Application>,
     /// TP's message processing policy: every message handed to the application, received or looped
     /// back, goes through it, so a blocked receiver holds back only that sender's regular messages.
     policy: MaxOneThreadPerSender,
     local_addr: Address,
+}
+
+/// What the application gave the channel: it outlives a `disconnect`, as the fields of a `JChannel` do.
+struct Application {
+    app_tx: mpsc::UnboundedSender<Queued>,
+    /// See [`UpHandler`]'s doc comment. `None` (the default) keeps every existing
+    /// caller's behaviour byte-for-byte unchanged — delivery only ever goes to `app_tx`/`receive()`.
+    up_handler: tokio::sync::RwLock<Option<Arc<dyn UpHandler>>>,
     /// `JChannel.discard_own_messages`.
     discard_own_messages: std::sync::atomic::AtomicBool,
 }
@@ -140,16 +145,16 @@ impl Shared {
     async fn deliver_application_message(&self, msg: Message, owed: &mut Option<Owed>) {
         let Some(src) = msg.src.clone() else { return };
         // `JChannel.up(Message)`, `JChannel.java:729-730`
-        if self.discard_own_messages.load(std::sync::atomic::Ordering::SeqCst) && src == self.local_addr {
+        if self.app.discard_own_messages.load(std::sync::atomic::Ordering::SeqCst) && src == self.local_addr {
             return;
         }
-        if let Some(handler) = self.up_handler.read().await.clone() {
+        if let Some(handler) = self.app.up_handler.read().await.clone() {
             handler.up(src, msg).await;
             return;
         }
         if let Payload::Bytes { array: Some(b), offset, length } = &msg.payload {
             // delivered when `receive` takes it: until then the sender's credits stay spent
-            let _ = self.app_tx.send((src, b[*offset..*offset + *length].to_vec(), owed.take()));
+            let _ = self.app.app_tx.send((src, b[*offset..*offset + *length].to_vec(), owed.take()));
         }
     }
 }
@@ -158,6 +163,23 @@ impl Shared {
 /// a consumer such as infinispan-rs needs (`wire::header::RequestCorrelatorHeader`, re-exported
 /// below).
 pub struct JChannel {
+    /// The stack the channel was made with: a `connect` after a `disconnect` builds it again.
+    config: ProtocolStack,
+    address_generators: Vec<AddressGenerator>,
+    sockets: Arc<dyn SocketFactory>,
+    app: Arc<Application>,
+    /// `JChannel.state`: 0 open (never connected or disconnected), 1 connected, 2 closed, 3 connecting.
+    state: Arc<std::sync::atomic::AtomicU8>,
+    app_rx: Mutex<mpsc::UnboundedReceiver<Queued>>,
+    name: Mutex<Option<String>>,
+    first: Incarnation,
+    renewing: Mutex<()>,
+}
+
+/// The stack from one `connect` to the `disconnect` that ends it: the protocols, the transport and the receive task.
+/// A later `connect` builds the next one. The earlier ones stay, stopped, because [`JChannel::local_address`] and
+/// [`JChannel::stack`] lend what is inside them for as long as the channel is borrowed.
+struct Incarnation {
     shared: Arc<Shared>,
     gms: Arc<Gms>,
     nakack2: Arc<crate::protocols::nakack2::Nakack2>,
@@ -170,11 +192,69 @@ pub struct JChannel {
     merge3: Option<Arc<crate::protocols::merge3::Merge3>>,
     discard: Option<Arc<crate::transport::discard::Discard>>,
     stable: Arc<crate::protocols::stable::Stable>,
-    /// `JChannel.state`: 0 open (never connected or disconnected), 1 connected, 2 closed.
-    state: Arc<std::sync::atomic::AtomicU8>,
-    app_rx: Mutex<mpsc::UnboundedReceiver<Queued>>,
-    name: Mutex<Option<String>>,
     recv_task: JoinHandle<()>,
+    /// How many of `GMS`'s membership listeners are the channel's own; the application's follow them.
+    own_listeners: usize,
+    /// The transport is stopped: a `connect` needs the next one.
+    ended: std::sync::atomic::AtomicBool,
+    next: std::sync::OnceLock<Box<Incarnation>>,
+}
+
+impl Incarnation {
+    async fn build(
+        config: &ProtocolStack,
+        local: Address,
+        name: Option<&str>,
+        sockets: Arc<dyn SocketFactory>,
+        app: Arc<Application>,
+        state: Arc<std::sync::atomic::AtomicU8>,
+    ) -> Result<Incarnation, ChannelError> {
+        let (built, incoming) = stack::build::build_stack(config, local, sockets).await?;
+        if let Some(name) = name {
+            crate::util::name_cache::add(built.gms.local_address(), name);
+        }
+
+        built.gms.add_membership_listener(Arc::new(ConnectedOnFirstView(state)));
+        built.gms.add_membership_listener(Arc::new(NameCacheCleanup(std::sync::Mutex::new(Vec::new()))));
+        let local = built.gms.local_address().clone();
+        let shared = Arc::new_cyclic(|weak: &std::sync::Weak<Shared>| {
+            let weak = weak.clone();
+            let deliver: DeliverOwed = Arc::new(move |msg: Message, mut owed: Option<Owed>| {
+                let weak = weak.clone();
+                Box::pin(async move {
+                    if let Some(shared) = weak.upgrade() {
+                        shared.deliver_application_message(msg, &mut owed).await;
+                    }
+                })
+            });
+            Shared { tcp: built.transport, stack: built.stack, app, policy: MaxOneThreadPerSender::owing(deliver), local_addr: local }
+        });
+        built.gms.add_membership_listener(Arc::new(PolicyViewChange(Arc::downgrade(&shared))));
+        let own_listeners = built.gms.membership_listener_count();
+        let recv_task = tokio::spawn({
+            let shared = shared.clone();
+            shared.stack.clone().run(incoming, move |msg, owed| shared.policy.process_owed(msg, owed))
+        });
+
+        Ok(Incarnation {
+            shared,
+            gms: built.gms,
+            nakack2: built.nakack2,
+            unicast3: built.unicast3,
+            ufc: built.ufc,
+            mfc: built.mfc,
+            frag2: built.frag2,
+            fd_all3: built.fd_all3,
+            verify_suspect2: built.verify_suspect2,
+            merge3: built.merge3,
+            discard: built.discard,
+            stable: built.stable,
+            recv_task,
+            own_listeners,
+            ended: Default::default(),
+            next: std::sync::OnceLock::new(),
+        })
+    }
 }
 
 pub use crate::wire::header::RequestCorrelatorHeader;
@@ -193,134 +273,103 @@ impl JChannel {
         JChannelBuilder { stack: stack.into(), name: None, address_generators: Vec::new(), sockets: Arc::new(PlainSockets) }
     }
 
-    async fn build(
-        stack: &ProtocolStack,
-        local: Address,
-        name: Option<String>,
-        sockets: Arc<dyn SocketFactory>,
-    ) -> Result<JChannel, ChannelError> {
-        let (built, incoming) = stack::build::build_stack(stack, local, sockets).await?;
-        if let Some(name) = &name {
-            crate::util::name_cache::add(built.gms.local_address(), name);
+    /// The stack in use: the last one built.
+    fn live(&self) -> &Incarnation {
+        let mut incarnation = &self.first;
+        while let Some(next) = incarnation.next.get() {
+            incarnation = next;
         }
+        incarnation
+    }
 
-        let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
-        built.gms.add_membership_listener(Arc::new(ConnectedOnFirstView(state.clone())));
-        built.gms.add_membership_listener(Arc::new(NameCacheCleanup(std::sync::Mutex::new(Vec::new()))));
-        let (app_tx, app_rx) = mpsc::unbounded_channel();
-        let local = built.gms.local_address().clone();
-        let shared = Arc::new_cyclic(|weak: &std::sync::Weak<Shared>| {
-            let weak = weak.clone();
-            let deliver: DeliverOwed = Arc::new(move |msg: Message, mut owed: Option<Owed>| {
-                let weak = weak.clone();
-                Box::pin(async move {
-                    if let Some(shared) = weak.upgrade() {
-                        shared.deliver_application_message(msg, &mut owed).await;
-                    }
-                })
-            });
-            Shared {
-                tcp: built.transport,
-                stack: built.stack,
-                app_tx,
-                up_handler: tokio::sync::RwLock::new(None),
-                policy: MaxOneThreadPerSender::owing(deliver),
-                local_addr: local,
-                discard_own_messages: std::sync::atomic::AtomicBool::new(false),
-            }
-        });
-        built.gms.add_membership_listener(Arc::new(PolicyViewChange(Arc::downgrade(&shared))));
-        let recv_task = tokio::spawn({
-            let shared = shared.clone();
-            shared.stack.clone().run(incoming, move |msg, owed| shared.policy.process_owed(msg, owed))
-        });
-
-        Ok(JChannel {
-            shared,
-            gms: built.gms,
-            nakack2: built.nakack2,
-            unicast3: built.unicast3,
-            ufc: built.ufc,
-            mfc: built.mfc,
-            frag2: built.frag2,
-            fd_all3: built.fd_all3,
-            verify_suspect2: built.verify_suspect2,
-            merge3: built.merge3,
-            discard: built.discard,
-            stable: built.stable,
-            state,
-            app_rx: Mutex::new(app_rx),
-            name: Mutex::new(name),
-            recv_task,
-        })
+    /// `JChannel._preConnect` after a `disconnect`: a new address (`setAddress`) and the stack started again. Here the
+    /// protocols are made anew from the channel's configuration; the application's receiver, membership listeners, name
+    /// and settings of the channel itself carry over.
+    async fn renew(&self) -> Result<(), ChannelError> {
+        let _renewing = self.renewing.lock().await;
+        let old = self.live();
+        if !old.ended.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(());
+        }
+        let mut name = self.name.lock().await.clone();
+        let local = new_address(&self.address_generators, &mut name);
+        let (config, sockets) = (&self.config, self.sockets.clone());
+        let next = Incarnation::build(config, local, name.as_deref(), sockets, self.app.clone(), self.state.clone()).await?;
+        for listener in old.gms.membership_listeners_from(old.own_listeners) {
+            next.gms.add_membership_listener(listener);
+        }
+        // only `renew` sets it, and one at a time
+        let _ = old.next.set(Box::new(next));
+        Ok(())
     }
 
     /// `JChannel.getProtocolStack().findProtocol(NAKACK2.class)`.
     pub fn nakack2(&self) -> Arc<crate::protocols::nakack2::Nakack2> {
-        self.nakack2.clone()
+        self.live().nakack2.clone()
     }
 
     /// `JChannel.getProtocolStack().findProtocol(DISCARD.class)`: the message-losing test protocol every
     /// `SHARED_LOOPBACK` stack carries, inactive until configured. `None` on a TCP stack.
     pub fn discard(&self) -> Option<Arc<crate::transport::discard::Discard>> {
-        self.discard.clone()
+        self.live().discard.clone()
     }
 
     /// `JChannel.getProtocolStack().findProtocol(STABLE.class)`.
     pub fn stable(&self) -> Arc<crate::protocols::stable::Stable> {
-        self.stable.clone()
+        self.live().stable.clone()
     }
 
     /// `JChannel.getProtocolStack().findProtocol(UNICAST3.class)`.
     pub fn unicast3(&self) -> Arc<crate::protocols::unicast3::Unicast3> {
-        self.unicast3.clone()
+        self.live().unicast3.clone()
     }
 
     /// `JChannel.getProtocolStack().findProtocol(UFC.class)` — `None` unless the stack XML named a
     /// `<UFC/>` element.
     pub fn ufc(&self) -> Option<Arc<crate::protocols::fc::Ufc>> {
-        self.ufc.clone()
+        self.live().ufc.clone()
     }
 
     /// Same as [`ufc`](Self::ufc), for `MFC`.
     pub fn mfc(&self) -> Option<Arc<crate::protocols::fc::Mfc>> {
-        self.mfc.clone()
+        self.live().mfc.clone()
     }
 
     /// Same as [`ufc`](Self::ufc), for `FRAG2`.
     pub fn frag2(&self) -> Option<Arc<crate::protocols::frag2::Frag2>> {
-        self.frag2.clone()
+        self.live().frag2.clone()
     }
 
     /// Same as [`ufc`](Self::ufc), for `FD_ALL3`.
     pub fn fd_all3(&self) -> Option<Arc<crate::protocols::fd_all3::FdAll3>> {
-        self.fd_all3.clone()
+        self.live().fd_all3.clone()
     }
 
     /// Same as [`ufc`](Self::ufc), for `VERIFY_SUSPECT2`.
     pub fn verify_suspect2(&self) -> Option<Arc<crate::protocols::verify_suspect2::VerifySuspect2>> {
-        self.verify_suspect2.clone()
+        self.live().verify_suspect2.clone()
     }
 
     /// Same as [`ufc`](Self::ufc), for `MERGE3`.
     pub fn merge3(&self) -> Option<Arc<crate::protocols::merge3::Merge3>> {
-        self.merge3.clone()
+        self.live().merge3.clone()
     }
 
     /// `JChannel.getProtocolStack()`: the channel's protocols, to find one by its type, or to put one of the
     /// application's in or take it out while the channel runs.
     pub fn stack(&self) -> &Arc<RunningStack> {
-        &self.shared.stack
+        &self.live().shared.stack
     }
 
     /// `JChannel.getProtocolStack().findProtocol(GMS.class)`.
     pub fn gms(&self) -> Arc<Gms> {
-        self.gms.clone()
+        self.live().gms.clone()
     }
 
-    /// This channel's logical address, the one its members see in the view. Fixed for the channel's life.
+    /// This channel's logical address, the one its members see in the view. A `connect` after a
+    /// [`disconnect`](Self::disconnect) gives the channel a new one, as in JGroups.
     pub fn local_address(&self) -> &Address {
-        self.gms.local_address()
+        self.live().gms.local_address()
     }
 
     /// The transport's own physical bind address (`TP.getLocalPhysicalAddress()`), as opposed to
@@ -329,7 +378,7 @@ impl JChannel {
     /// `crate::channel`'s own tests use the crate-internal `shared` field for this directly, but an
     /// external integration test (`tests/join_delay_test.rs`) needs a public accessor.
     pub fn physical_address(&self) -> &Address {
-        self.shared.tcp.local_address()
+        self.live().shared.tcp.local_address()
     }
 
     /// `JChannel.setName`: the logical name is also the `NameCache` entry of the local address. A connected channel
@@ -349,11 +398,16 @@ impl JChannel {
 
     /// `JChannel.getView()`: the current view of the cluster, `None` unless connected.
     pub async fn view(&self) -> Option<View> {
-        self.gms.view().await
+        self.live().gms.view().await
     }
 
     /// `JChannel.connect(String)` -> `Event.CONNECT` -> `GMS.down` -> `impl.join(...)`. Entirely
     /// `Gms`'s job now; see `protocols::gms::protocol`'s module doc comment for scope.
+    ///
+    /// After a [`disconnect`](Self::disconnect) the channel can connect again, to the same cluster or another one. The
+    /// protocols are then made anew from the configuration: one fetched before (say [`gms`](Self::gms)) is the old
+    /// one, what was set on it does not carry over except `GMS`'s membership listeners, and neither does a protocol
+    /// put in with [`RunningStack::insert`].
     pub async fn connect(&self, cluster_name: &str) -> Result<View, ChannelError> {
         if self.state.load(std::sync::atomic::Ordering::SeqCst) == 2 {
             return Err(ChannelError("IllegalStateException: channel is closed".into())); // JChannel._preConnect
@@ -361,6 +415,7 @@ impl JChannel {
         if self.state.load(std::sync::atomic::Ordering::SeqCst) == 1 {
             return self.connect_inner(cluster_name).await; // already connected: a no-op
         }
+        self.renew().await?;
         // `JChannel.setAddress` (`:931-940`): a channel without a name gets `Util.generateLocalName()`, and the
         // local address is entered in the `NameCache` before the stack starts.
         {
@@ -407,31 +462,30 @@ impl JChannel {
 
     /// `JChannel.getClusterName()`: `None` unless connected.
     pub async fn cluster_name(&self) -> Option<String> {
-        if self.is_connected() { self.gms.cluster_name().await } else { None }
+        if self.is_connected() { self.live().gms.cluster_name().await } else { None }
     }
 
-    /// `JChannel.close()`: disconnects and ends the channel for good. A channel here is single-use once
-    /// disconnected (upstream re-initialises the whole stack with a new address on the next connect), so `close` and
-    /// `disconnect` differ only in the state `connect` checks.
+    /// `JChannel.close()`: disconnects and ends the channel for good.
     pub async fn close(&self) {
         if self.is_closed() {
             return;
         }
-        self.disconnect().await;
+        self.end().await;
         self.state.store(2, std::sync::atomic::Ordering::SeqCst);
     }
 
     async fn connect_inner(&self, cluster_name: &str) -> Result<View, ChannelError> {
         // `JChannel._preConnect` (JChannel.java:788-794): connecting an already connected channel,
         // to whatever cluster name, is a no-op that keeps the current cluster and view.
-        if let Some(view) = self.gms.view().await {
+        let live = self.live();
+        if let Some(view) = live.gms.view().await {
             return Ok(view);
         }
-        self.shared.stack.start(cluster_name).await?;
-        match self.gms.join(cluster_name).await {
+        live.shared.stack.start(cluster_name).await?;
+        match live.gms.join(cluster_name).await {
             Ok(view) => Ok(view),
             Err(e) => {
-                self.shared.stack.stop().await;
+                live.shared.stack.stop().await;
                 Err(e.into())
             }
         }
@@ -449,7 +503,7 @@ impl JChannel {
         if decision.send {
             let mut msg = Message::bytes(dest.clone(), payload.clone());
             msg.src = Some(self.local_address().clone());
-            own = Some(self.shared.stack.send(msg).await?);
+            own = Some(self.live().shared.stack.send(msg).await?);
         }
         if decision.loop_back {
             let mut msg = Message::bytes(dest, payload);
@@ -463,10 +517,10 @@ impl JChannel {
     async fn loop_back(&self, msg: Message, sent: Option<Tally>) {
         let tally = match sent {
             Some(tally) => tally,
-            None => self.shared.stack.count_own_unicast(&msg).await,
+            None => self.live().shared.stack.count_own_unicast(&msg).await,
         };
         let owed = tally.take_for(&msg);
-        self.shared.policy.process_owed(msg, owed);
+        self.live().shared.policy.process_owed(msg, owed);
     }
 
     /// Pulls the next delivered application message (a message with no GMS/discovery header),
@@ -485,17 +539,17 @@ impl JChannel {
     /// to it instead of [`receive`](Self::receive)'s plain byte-payload queue; passing `None`
     /// reverts to the default (`app_tx`/`receive()`) path.
     pub async fn set_up_handler(&self, handler: Option<Arc<dyn UpHandler>>) {
-        *self.shared.up_handler.write().await = handler;
+        *self.app.up_handler.write().await = handler;
     }
 
     /// `JChannel.setDiscardOwnMessages(boolean)`: this channel's own multicasts are not delivered back to it.
     pub fn set_discard_own_messages(&self, flag: bool) {
-        self.shared.discard_own_messages.store(flag, std::sync::atomic::Ordering::SeqCst);
+        self.app.discard_own_messages.store(flag, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// `JChannel.getDiscardOwnMessages()`: whether this channel's own multicasts are kept from it.
     pub fn discard_own_messages(&self) -> bool {
-        self.shared.discard_own_messages.load(std::sync::atomic::Ordering::SeqCst)
+        self.app.discard_own_messages.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// `JChannel.send(Message)`: sends a caller-built [`Message`] through the stack exactly as
@@ -518,7 +572,7 @@ impl JChannel {
             crate::transport::tp::decide_send(dest.as_ref(), Some(self.local_address()), dont_loopback, Some(self.physical_address()));
         let mut own = None;
         if decision.send {
-            own = Some(self.shared.stack.send(msg.clone()).await?);
+            own = Some(self.live().shared.stack.send(msg.clone()).await?);
         }
         if decision.loop_back {
             self.loop_back(msg, own).await;
@@ -527,18 +581,27 @@ impl JChannel {
     }
 
     /// `JChannel.disconnect()` -> `Event.DISCONNECT` -> `impl.leave()` (`Gms::leave`, a graceful
-    /// `LEAVE_REQ`/`LEAVE_RSP`, not a bare socket stop), then tears down the transport.
+    /// `LEAVE_REQ`/`LEAVE_RSP`, not a bare socket stop), then tears down the transport. Nothing happens to a channel
+    /// that is neither connected nor connecting.
     pub async fn disconnect(&self) {
+        if self.state.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+            self.end().await;
+        }
+    }
+
+    async fn end(&self) {
         if self.is_connected() {
             self.state.store(0, std::sync::atomic::Ordering::SeqCst);
         }
-        self.shared.stack.before_leave().await;
-        self.gms.leave().await;
-        self.shared.stack.stop().await;
-        self.shared.tcp.stop().await;
-        self.recv_task.abort();
-        self.shared.policy.destroy();
-        self.gms.clear_view().await;
+        let live = self.live();
+        live.shared.stack.before_leave().await;
+        live.gms.leave().await;
+        live.shared.stack.stop().await;
+        live.shared.tcp.stop().await;
+        live.recv_task.abort();
+        live.shared.policy.destroy();
+        live.gms.clear_view().await;
+        live.ended.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Test/ops hook: simulates a node crashing rather than leaving gracefully — no
@@ -548,22 +611,23 @@ impl JChannel {
     /// VerifySuspect2` exist to detect (a graceful [`disconnect`](Self::disconnect) needs no
     /// failure detector — the coordinator learns about it immediately via `LEAVE_REQ`/`LEAVE_RSP`).
     pub async fn kill(&self) {
+        let live = self.live();
         // A real killed process stops *every* thread, not just the receive loop — without this,
         // FD_ALL3's/MERGE3's own background senders would keep reaching survivors directly (see
         // each `stop`'s own doc comment for why). No-op for whichever of the three weren't named in
         // the stack XML.
-        if let Some(fd) = &self.fd_all3 {
+        if let Some(fd) = &live.fd_all3 {
             fd.stop().await;
         }
-        if let Some(vs) = &self.verify_suspect2 {
+        if let Some(vs) = &live.verify_suspect2 {
             vs.stop().await;
         }
-        if let Some(m3) = &self.merge3 {
+        if let Some(m3) = &live.merge3 {
             m3.stop().await;
         }
-        self.shared.tcp.stop().await;
-        self.recv_task.abort();
-        self.shared.stack.kill().await;
+        live.shared.tcp.stop().await;
+        live.recv_task.abort();
+        live.shared.stack.kill().await;
     }
 }
 
@@ -617,13 +681,37 @@ impl JChannelBuilder {
     /// Creates the protocols and binds the transport.
     pub async fn build(self) -> Result<JChannel, ChannelError> {
         let mut name = self.name.filter(|n| !n.is_empty());
-        if self.address_generators.is_empty() {
-            return JChannel::build(&self.stack, Address::random_uuid(), name, self.sockets).await;
-        }
-        let name = name.get_or_insert_with(crate::util::name_cache::generate_local_name).clone();
-        let addresses = self.address_generators.iter().map(|generate| generate(&name)).collect();
-        JChannel::build(&self.stack, merge_addresses(addresses), Some(name), self.sockets).await
+        let local = new_address(&self.address_generators, &mut name);
+        let (app_tx, app_rx) = mpsc::unbounded_channel();
+        let app = Arc::new(Application {
+            app_tx,
+            up_handler: tokio::sync::RwLock::new(None),
+            discard_own_messages: std::sync::atomic::AtomicBool::new(false),
+        });
+        let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
+        let (sockets, app2) = (self.sockets.clone(), app.clone());
+        let first = Incarnation::build(&self.stack, local, name.as_deref(), sockets, app2, state.clone()).await?;
+        Ok(JChannel {
+            config: self.stack,
+            address_generators: self.address_generators,
+            sockets: self.sockets,
+            app,
+            state,
+            app_rx: Mutex::new(app_rx),
+            name: Mutex::new(name),
+            first,
+            renewing: Mutex::new(()),
+        })
     }
+}
+
+/// `JChannel.setAddress`: a random UUID, or what the generators make of the channel's name (given one if it has none).
+fn new_address(generators: &[AddressGenerator], name: &mut Option<String>) -> Address {
+    if generators.is_empty() {
+        return Address::random_uuid();
+    }
+    let name = name.get_or_insert_with(crate::util::name_cache::generate_local_name);
+    merge_addresses(generators.iter().map(|generate| generate(name)).collect())
 }
 
 /// `JChannel.generateAddress(String)`, given what each generator returned.
@@ -665,7 +753,7 @@ mod tests {
     }
 
     fn physical_port(ch: &JChannel) -> u16 {
-        match ch.shared.tcp.local_address() {
+        match ch.live().shared.tcp.local_address() {
             Address::IpAddress { port, .. } => *port,
             _ => unreachable!(),
         }

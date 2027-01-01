@@ -293,6 +293,25 @@ impl Gms {
         self.membership_listeners.lock().unwrap().push(listener);
     }
 
+    /// How many membership listeners there are.
+    pub(crate) fn membership_listener_count(&self) -> usize {
+        self.membership_listeners.lock().unwrap().len()
+    }
+
+    /// The membership listeners registered after the first `skip`.
+    pub(crate) fn membership_listeners_from(
+        &self,
+        skip: usize,
+    ) -> Vec<Arc<dyn MembershipListener>> {
+        self.membership_listeners
+            .lock()
+            .unwrap()
+            .iter()
+            .skip(skip)
+            .cloned()
+            .collect()
+    }
+
     /// Routes a GMS control message through `Unicast3` instead of
     /// straight to the transport, so upstream's real ordering guarantee applies here too:
     /// `UNICAST3` delivers every message from one sender to one destination in strict FIFO order
