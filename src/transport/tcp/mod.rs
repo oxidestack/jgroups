@@ -13,6 +13,8 @@
 pub mod connection;
 pub mod server;
 pub mod socket;
+#[cfg(feature = "tls")]
+pub mod tls;
 
 use std::collections::HashMap;
 use std::net::IpAddr;

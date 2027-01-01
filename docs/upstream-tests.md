@@ -12,7 +12,7 @@ runs, at least one of them differently (`tests/upstream_map.tsv` says how); `par
 
 ## The tally
 
-`make tally` runs `cargo test`, prints per class the methods in scope, ported, adapted, not yet, passed, failed and
+`make tally` runs `cargo test --all-features`, prints per class the methods in scope, ported, adapted, not yet, passed, failed and
 skipped, with the totals, and fails on a test `tests/upstream_map.tsv` does not name. CI runs it on every push. It
 needs the sources: `git submodule update --init upstream`.
 
@@ -71,7 +71,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/SYM_ENCRYPT_TestCbc` | out | - | ENCRYPT protocols: in no cache-stack value (a custom stack file can name them) |
 | `junit-functional/protocols/TCPPING_Test` | in | not yet | discovery responses and their cache |
 | `junit-functional/protocols/TLSHelper` | out | - | shared base or helper of other classes, no test method of its own |
-| `junit-functional/protocols/TLSTest` | in | not yet | TLS sockets through the socket factory |
+| `junit-functional/protocols/TLSTest` | in | adapted | TLS sockets through the socket factory |
 | `junit-functional/protocols/UFC_Test` | in | partial 1/2 | flow control: UFC, MFC |
 | `junit-functional/protocols/UNBATCH_Test` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/protocols/UNICAST3_Test` | in | adapted | UNICAST3 delivery, connections and retransmission |
@@ -265,7 +265,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit/tests/ReplicatedHashMapTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit/tests/SequencerMergeTest` | out | - | SEQUENCER: in no cache-stack value |
 | `junit/tests/SequencerOrderTest` | out | - | SEQUENCER: in no cache-stack value |
-| `junit/tests/SslContextFactoryTest` | in | not yet | the transport's XML tls.* component (SslContextFactory); whether it is ported is open |
+| `junit/tests/SslContextFactoryTest` | in | not yet | the transport's XML tls.* component (SslContextFactory): not ported with the socket factory, which takes certificates from the application; it belongs to the XML configuration work |
 | `junit/tests/StateTransferTest` | out | - | FLUSH and state transfer: in no cache-stack value |
 | `junit/tests/StateTransferTest2` | out | - | FLUSH and state transfer: in no cache-stack value |
 | `junit/tests/TCPGOSSIP_Test` | out | - | GossipRouter, TUNNEL, TCPGOSSIP: in no cache-stack value |
