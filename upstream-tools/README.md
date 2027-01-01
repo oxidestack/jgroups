@@ -125,6 +125,17 @@ of each implementation, as member and as coordinator.
 upstream-tools/tcp-join/run.sh       # requires Docker only
 ```
 
+## discovery-join
+
+A run, not a fixture: a `jgroups-rs` node and `jgroups-5.3.16.Final` nodes. With `DNS_PING` on the DNS server of a
+container network they reach one view and exchange messages in both start orders and when started at the same moment.
+With `TCPPING`, a member asks for the physical address of one it knows only from the view, and reaches it. Uses
+`tcp-join`'s two node programs.
+
+```sh
+upstream-tools/discovery-join/run.sh          # requires Docker only
+```
+
 ## behaviour-probe
 
 Produces `tests/vectors/behaviour.vectors` from the real JGroups: the flags each protocol puts on its messages, the
