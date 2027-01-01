@@ -51,6 +51,7 @@ use crate::wire::ids::PROT_ID_DNS_PING;
 use crate::wire::message::{Message, Payload};
 
 use super::resolver::{DnsRecordType, DnsResolver, SystemDnsResolver};
+use crate::protocols::MemberAddress;
 use super::{handle_ping, remember_members, send_discovery_requests, wanted, Answers, Discovery, DiscoveryEvent, PingData, Responses};
 
 // ==================================================================================
@@ -199,7 +200,7 @@ pub struct DnsPing {
     port_range: u16,
     config: DnsPingConfig,
     resolver: Arc<dyn DnsResolver>,
-    local_logical: Address,
+    local: MemberAddress,
     cluster_name: Mutex<Option<String>>,
     /// Shared with `protocols::gms::Gms`, same role as `TcpPing::is_coord` — see that type's doc
     /// comment.
@@ -225,7 +226,7 @@ impl DnsPing {
         tcp: Arc<dyn Transport>, bind_port: u16, port_range: u16, config: DnsPingConfig, local_logical: Address, is_coord: Arc<AtomicBool>,
         resolver: Box<dyn DnsResolver>,
     ) -> DnsPing {
-        DnsPing { tcp, bind_port, port_range, config, resolver: resolver.into(), local_logical, cluster_name: Mutex::new(None), is_coord, response_txs: Mutex::new(Vec::new()), members: Default::default() }
+        DnsPing { local: MemberAddress::new(local_logical, tcp.local_address().clone()), tcp, bind_port, port_range, config, resolver: resolver.into(), cluster_name: Mutex::new(None), is_coord, response_txs: Mutex::new(Vec::new()), members: Default::default() }
     }
 
     /// Sets the cluster name its discovery requests carry and incoming ones are filtered on.
@@ -245,7 +246,7 @@ impl DnsPing {
     /// see `protocol.rs`'s `TcpPing::find_members` doc comment, identical shape.
     pub async fn find_members(&self, cluster_name: &str, break_on_coord_rsp: bool, timeout: Duration) -> Responses {
         self.set_cluster_name(cluster_name).await;
-        let local_physical = self.tcp.local_address().clone();
+        let local_physical = self.local.physical();
 
         let (tx, mut rx) = mpsc::unbounded_channel();
         self.response_txs.lock().await.push(tx);
@@ -274,7 +275,7 @@ impl DnsPing {
         let deadline = start + timeout;
         'runs: for run in 0..runs {
             let targets = self.targets();
-            send_discovery_requests(&*self.tcp, &targets, &self.local_logical, &local_physical, cluster_name, break_on_coord_rsp, None, PROT_ID_DNS_PING).await;
+            send_discovery_requests(&*self.tcp, &targets, &self.local.logical(), &local_physical, cluster_name, break_on_coord_rsp, None, PROT_ID_DNS_PING).await;
             let run_end = if run + 1 == runs { deadline } else { start + timeout * (run + 1) / runs };
             while let Ok(Some((pd, overwrite))) = tokio::time::timeout_at(run_end, rx.recv()).await {
                 if responses.add_response(pd, overwrite) {
@@ -290,11 +291,11 @@ impl DnsPing {
     /// `findMembers(members, false)` for the transport: asks every resolved address for those members alone.
     fn address_finder(&self, cluster_name: &str) -> AddressFinder {
         // weak: the transport keeps the finder
-        let (tcp, local) = (Arc::downgrade(&self.tcp), self.local_logical.clone());
+        let (tcp, local, physical) = (Arc::downgrade(&self.tcp), self.local.logical(), self.local.physical());
         let (cluster, config, resolver): (Arc<str>, _, _) = (cluster_name.into(), Arc::new(self.config.clone()), self.resolver.clone());
         let (bind_port, port_range) = (self.bind_port, self.port_range);
         Arc::new(move |mut members| {
-            let (tcp, local, cluster, config, resolver) = (tcp.clone(), local.clone(), cluster.clone(), config.clone(), resolver.clone());
+            let (tcp, local, cluster, config, resolver) = (tcp.clone(), local.clone(), cluster.clone(), config.clone(), resolver.clone()); let physical = physical.clone();
             Box::pin(async move {
                 members.retain(|m| *m != local);
                 if members.is_empty() {
@@ -305,7 +306,7 @@ impl DnsPing {
                 let (Ok(mut targets), Some(tcp)) = (resolved, tcp.upgrade()) else { return };
                 retain_family(&mut targets, tcp.bind_ip());
                 let wanted = wanted(&members);
-                send_discovery_requests(&*tcp, &targets, &local, tcp.local_address(), &cluster, false, wanted, PROT_ID_DNS_PING).await;
+                send_discovery_requests(&*tcp, &targets, &local, &physical, &cluster, false, wanted, PROT_ID_DNS_PING).await;
             })
         })
     }
@@ -328,8 +329,8 @@ impl DnsPing {
             &hdr,
             payload,
             &sender_physical,
-            &self.local_logical,
-            self.tcp.local_address(),
+            &self.local.logical(),
+            &self.local.physical(),
             &cluster_name,
             &answers,
             PROT_ID_DNS_PING,
@@ -360,6 +361,11 @@ impl ViewListener for DnsPing {
 }
 
 impl Protocol for DnsPing {
+    fn set_address(&self, local: &Address, physical: &Address) {
+        self.local.set(local, physical);
+        self.members.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             if let Some(HeaderValue::Ping(hdr)) = msg.get_header(PROT_ID_DNS_PING) {
@@ -578,7 +584,7 @@ mod tests {
 
             let resolver = FixtureDnsResolver::new().add("cluster.local", DnsRecordType::A, "127.0.0.1".parse().unwrap());
             let a_ping = dns_ping_for(a.clone(), "cluster.local", resolver);
-            let a_logical = a_ping.local_logical.clone();
+            let a_logical = a_ping.local.logical();
             let a_physical = a.local_address().clone();
             let b_physical = b.local_address().clone();
 

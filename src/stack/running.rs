@@ -40,16 +40,8 @@ pub(super) struct Entry {
     /// `UFC` or `MFC`, or an application's protocol extending one: it counts the messages passing it.
     flow: bool,
     protocol: Arc<dyn Protocol>,
-    /// How an application's protocol was made.
-    origin: Option<Box<Origin>>,
-}
-
-/// What an application's protocol was made from.
-pub(super) struct Origin {
-    pub(super) class: ProtocolClass,
-    pub(super) config: ProtocolConfig,
-    pub(super) id: i16,
-    pub(super) discovery: Option<Arc<dyn Discovery>>,
+    /// An application's discovery protocol, as the one to ask for the members.
+    discovery: Option<Arc<dyn Discovery>>,
 }
 
 impl Entry {
@@ -57,34 +49,29 @@ impl Entry {
         let silent = !application && name == "SHARED_LOOPBACK_PING";
         let flow = is_flow_control(&*protocol);
         let lifecycle = application || matches!(name, "FD_SOCK2" | "UNICAST3");
-        Entry { key, name: name.into(), application, lifecycle, fans_out: protocol.fans_out(), silent, flow, protocol, origin: None }
+        Entry { key, name: name.into(), application, lifecycle, fans_out: protocol.fans_out(), silent, flow, protocol, discovery: None }
     }
 
-    /// An application's protocol, made by `origin`'s class.
-    pub(super) fn made(key: u64, name: &str, protocol: Arc<dyn Protocol>, origin: Origin) -> Entry {
-        Entry { origin: Some(Box::new(origin)), ..Entry::new(key, name, true, protocol) }
+    /// An application's protocol, which may be a discovery protocol too.
+    pub(super) fn made(key: u64, name: &str, protocol: Arc<dyn Protocol>, discovery: Option<Arc<dyn Discovery>>) -> Entry {
+        Entry { discovery, ..Entry::new(key, name, true, protocol) }
     }
 
     pub(super) fn key(&self) -> u64 {
         self.key
     }
 
-    pub(super) fn discovery(&self) -> Option<Arc<dyn Discovery>> {
-        self.origin.as_ref().and_then(|o| o.discovery.clone())
+    /// [`Protocol::set_address`] for an application's protocol; the ported ones are made with the new address.
+    pub(super) fn set_address(&self, local: &Address, physical: &Address) {
+        if self.application {
+            self.protocol.set_address(local, physical);
+        }
     }
 
-    /// The application's protocol as a renewed stack has it: `None` when it is the same one, as a rule. One that
-    /// extends a ported protocol, or took its address as it was made, is made anew: the ported protocol inside has no
-    /// way to learn the new address.
-    pub(super) fn remade(&self, stack: &Arc<RunningStack>) -> Result<Option<Arc<Entry>>, BuildError> {
-        let Some(origin) = &self.origin else { return Ok(None) };
-        if self.protocol.base().is_none() && !origin.class.keeps_address() {
-            return Ok(None);
-        }
-        let created = origin.class.create(&origin.config, &stack.context(self.key, origin.id))?;
-        let origin = Origin { class: origin.class.clone(), config: origin.config.clone(), id: origin.id, discovery: created.discovery };
-        Ok(Some(Arc::new(Entry::made(self.key, &self.name, created.protocol, origin))))
+    pub(super) fn discovery(&self) -> Option<Arc<dyn Discovery>> {
+        self.discovery.clone()
     }
+
 }
 
 /// The protocols above the transport, bottom first: a stack configuration's own order.
@@ -164,13 +151,12 @@ impl RunningStack {
         });
     }
 
-    /// The chain with each ported protocol replaced by the one of its key in `ported`, and each application's by the
-    /// one in `remade`, if any. What was put in or taken out stays so.
-    pub(super) fn renew_chain(&self, ported: &[Arc<Entry>], remade: &[Arc<Entry>]) {
+    /// The chain with each ported protocol replaced by the one of its key in `ported`. The application's stay, and so
+    /// does what was put in or taken out.
+    pub(super) fn renew_chain(&self, ported: &[Arc<Entry>]) {
         let _ = self.edit(|current| {
-            for entry in current.iter_mut() {
-                let from = if entry.application { remade } else { ported };
-                if let Some(new) = from.iter().find(|new| new.key == entry.key) {
+            for entry in current.iter_mut().filter(|e| !e.application) {
+                if let Some(new) = ported.iter().find(|new| new.key == entry.key) {
                     *entry = new.clone();
                 }
             }
@@ -283,8 +269,7 @@ impl RunningStack {
         let config = ProtocolConfig::new(class.name());
         let context = self.context(key, registry::protocol_id(class.name()));
         let created = class.create(&config, &context)?;
-        let origin = Origin { class: class.clone(), config, id: context.id, discovery: created.discovery };
-        Ok(Arc::new(Entry::made(key, registry::short_name(class.name()), created.protocol, origin)))
+        Ok(Arc::new(Entry::made(key, registry::short_name(class.name()), created.protocol, created.discovery)))
     }
 
     fn edit<T>(&self, change: impl FnOnce(&mut Chain) -> Result<T, BuildError>) -> Result<T, BuildError> {

@@ -21,12 +21,13 @@ use crate::wire::ids::PROT_ID_TCPPING;
 use crate::wire::message::{Message, Payload};
 
 use super::{disseminate, handle_ping, remember_members, send_discovery_requests, tcpping::TcpPingConfig, wanted, Answers, Discovery, DiscoveryEvent, PingData, Responses};
+use crate::protocols::MemberAddress;
 
 /// `TCPPING` (`protocols/TCPPING.java`): discovery by asking a static list of hosts.
 pub struct TcpPing {
     tcp: Arc<dyn Transport>,
     config: TcpPingConfig,
-    local_logical: Address,
+    local: MemberAddress,
     cluster_name: Mutex<Option<String>>,
     /// Shared with `protocols::gms::Gms` (set at construction by `stack::build_stack`): whether
     /// *this* node currently believes itself to be the coordinator, for the `PingData.coord` flag
@@ -51,7 +52,7 @@ const DISSEMINATIONS: usize = 4;
 impl TcpPing {
     /// Builds the protocol over `tcp`.
     pub fn new(tcp: Arc<dyn Transport>, config: TcpPingConfig, local_logical: Address, is_coord: Arc<AtomicBool>) -> TcpPing {
-        TcpPing { tcp, config, local_logical, cluster_name: Mutex::new(None), is_coord, response_txs: Mutex::new(Vec::new()), members: Default::default(), dynamic_hosts: Default::default(), disseminating: Arc::new(Semaphore::new(DISSEMINATIONS)) }
+        TcpPing { local: MemberAddress::new(local_logical, tcp.local_address().clone()), tcp, config, cluster_name: Mutex::new(None), is_coord, response_txs: Mutex::new(Vec::new()), members: Default::default(), dynamic_hosts: Default::default(), disseminating: Arc::new(Semaphore::new(DISSEMINATIONS)) }
     }
 
     /// Sets the cluster name its discovery requests carry and incoming ones are filtered on.
@@ -72,11 +73,11 @@ impl TcpPing {
         };
         self.tcp.set_address_finder(self.address_finder(cluster_name, targets.clone()));
         add_dynamic(&mut targets, &self.dynamic_hosts);
-        let local_physical = self.tcp.local_address().clone();
+        let local_physical = self.local.physical();
 
         let (tx, mut rx) = mpsc::unbounded_channel();
         self.response_txs.lock().await.push(tx);
-        send_discovery_requests(&*self.tcp, &targets, &self.local_logical, &local_physical, cluster_name, break_on_coord_rsp, None, PROT_ID_TCPPING).await;
+        send_discovery_requests(&*self.tcp, &targets, &self.local.logical(), &local_physical, cluster_name, break_on_coord_rsp, None, PROT_ID_TCPPING).await;
 
         let mut responses = Responses::new(0, break_on_coord_rsp);
         let deadline = tokio::time::Instant::now() + timeout;
@@ -93,10 +94,11 @@ impl TcpPing {
     /// `findMembers(members, false)` for the transport: asks every host for those members alone.
     fn address_finder(&self, cluster_name: &str, initial: Vec<SocketAddr>) -> AddressFinder {
         // weak: the transport keeps the finder
-        let (tcp, local) = (Arc::downgrade(&self.tcp), self.local_logical.clone());
+        let (tcp, local, physical) = (Arc::downgrade(&self.tcp), self.local.logical(), self.local.physical());
         let (cluster, initial, dynamic): (Arc<str>, Arc<[SocketAddr]>, _) = (cluster_name.into(), initial.into(), self.dynamic_hosts.clone());
         Arc::new(move |mut members| {
             let (tcp, local, cluster, initial, dynamic) = (tcp.clone(), local.clone(), cluster.clone(), initial.clone(), dynamic.clone());
+            let physical = physical.clone();
             Box::pin(async move {
                 let Some(tcp) = tcp.upgrade() else { return };
                 members.retain(|m| *m != local);
@@ -106,7 +108,7 @@ impl TcpPing {
                 let mut targets = initial.to_vec();
                 add_dynamic(&mut targets, &dynamic);
                 let wanted = wanted(&members);
-                send_discovery_requests(&*tcp, &targets, &local, tcp.local_address(), &cluster, false, wanted, PROT_ID_TCPPING).await;
+                send_discovery_requests(&*tcp, &targets, &local, &physical, &cluster, false, wanted, PROT_ID_TCPPING).await;
             })
         })
     }
@@ -114,14 +116,14 @@ impl TcpPing {
     /// `Discovery.startCacheDissemination`: in a task of its own, for the members `members` has and `old` had not.
     async fn disseminate_to(&self, old: &[Address], members: &[Address]) {
         let old: HashSet<&Address> = old.iter().collect();
-        let new: Vec<Address> = members.iter().filter(|m| !old.contains(m) && **m != self.local_logical).cloned().collect();
+        let new: Vec<Address> = members.iter().filter(|m| !old.contains(m) && !self.local.is(m)).cloned().collect();
         if new.is_empty() {
             return;
         }
         let Ok(turn) = self.disseminating.clone().try_acquire_owned() else { return };
         let cluster_name = self.cluster_name.lock().await.clone().unwrap_or_default();
         let answers = Answers { members: members.to_vec(), is_coord: true, ..Answers::default() };
-        let (tcp, local) = (self.tcp.clone(), self.local_logical.clone());
+        let (tcp, local) = (self.tcp.clone(), self.local.logical());
         tokio::spawn(async move {
             disseminate(&*tcp, &answers, &new, &local, &cluster_name, PROT_ID_TCPPING).await;
             drop(turn);
@@ -161,8 +163,8 @@ impl TcpPing {
             &hdr,
             payload,
             &sender_physical,
-            &self.local_logical,
-            self.tcp.local_address(),
+            &self.local.logical(),
+            &self.local.physical(),
             &cluster_name,
             &answers,
             PROT_ID_TCPPING,
@@ -224,7 +226,7 @@ impl ViewListener for TcpPing {
                 }
             }
             // `TCPPING` is not dynamic (`Discovery.isDynamic`), so its coordinator passes on what it knows
-            if self.config.send_cache_on_join && members.first() == Some(&self.local_logical) {
+            if self.config.send_cache_on_join && members.first().is_some_and(|m| self.local.is(m)) {
                 self.disseminate_to(&old, members).await;
             }
         })
@@ -232,6 +234,11 @@ impl ViewListener for TcpPing {
 }
 
 impl Protocol for TcpPing {
+    fn set_address(&self, local: &Address, physical: &Address) {
+        self.local.set(local, physical);
+        self.members.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             if let Some(HeaderValue::Ping(hdr)) = msg.get_header(PROT_ID_TCPPING) {

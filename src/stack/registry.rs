@@ -102,8 +102,6 @@ type Create = dyn Fn(&ProtocolConfig, &ProtocolContext) -> Result<Created, Build
 pub struct ProtocolClass {
     name: Arc<str>,
     discovery: bool,
-    /// The protocol takes its address as it is made, and a reconnect has to make it anew.
-    keeps_address: bool,
     create: Arc<Create>,
 }
 
@@ -114,7 +112,7 @@ impl ProtocolClass {
         name: &str, create: impl Fn(&ProtocolConfig, &ProtocolContext) -> Result<Arc<P>, BuildError> + Send + Sync + 'static,
     ) -> ProtocolClass {
         let create = move |cfg: &ProtocolConfig, ctx: &ProtocolContext| Ok(Created { protocol: create(cfg, ctx)?, discovery: None });
-        ProtocolClass { name: name.into(), discovery: false, keeps_address: false, create: Arc::new(create) }
+        ProtocolClass { name: name.into(), discovery: false, create: Arc::new(create) }
     }
 
     /// [`new`](Self::new) for a discovery protocol: `GMS` asks it for the cluster's members, as it asks `TCPPING`.
@@ -125,7 +123,7 @@ impl ProtocolClass {
             let protocol = create(cfg, ctx)?;
             Ok(Created { protocol: protocol.clone(), discovery: Some(protocol) })
         };
-        ProtocolClass { name: name.into(), discovery: true, keeps_address: false, create: Arc::new(create) }
+        ProtocolClass { name: name.into(), discovery: true, create: Arc::new(create) }
     }
 
     /// The protocol `name` that `protocol` already is, for one that needs neither attributes nor a
@@ -143,15 +141,6 @@ impl ProtocolClass {
 impl ProtocolClass {
     pub(super) fn is_discovery(&self) -> bool {
         self.discovery
-    }
-
-    pub(crate) fn made_anew(mut self) -> ProtocolClass {
-        self.keeps_address = true;
-        self
-    }
-
-    pub(super) fn keeps_address(&self) -> bool {
-        self.keeps_address
     }
 
     pub(super) fn create(&self, config: &ProtocolConfig, context: &ProtocolContext) -> Result<Created, BuildError> {

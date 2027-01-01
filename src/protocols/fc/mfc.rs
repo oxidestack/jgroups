@@ -11,6 +11,7 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use crate::protocols::gms::ViewListener;
+use crate::protocols::MemberAddress;
 use crate::stack::{BoxFuture, BuildError, Event, Protocol};
 use crate::transport::Transport;
 use crate::util::credit_map::CreditMap;
@@ -23,7 +24,7 @@ use super::flow_control::{credit_request_message, credit_value, replenish_messag
 
 /// `MFC`: multicast flow control. A sender blocks when the slowest member has no credits left for it, until the members replenish them.
 pub struct Mfc {
-    local_logical: Address,
+    local: MemberAddress,
     /// `Arc<dyn Transport>` — see `ufc::Ufc`'s field doc comment for why (it lets
     /// `stack::build`'s `build_shared_loopback_stack` include MFC).
     tcp: Arc<dyn Transport>,
@@ -45,7 +46,7 @@ impl Mfc {
     /// Builds the protocol over `tcp`.
     pub fn new(local_logical: Address, tcp: Arc<dyn Transport>, config: FlowControlConfig) -> Arc<Mfc> {
         let credits = CreditMap::new(config.max_credits);
-        Arc::new(Mfc { local_logical, tcp, config, credits, received: ReceivedCredits::new(), last_credit_request: Mutex::new(None), running: AtomicBool::new(true) })
+        Arc::new(Mfc { local: MemberAddress::new(local_logical, tcp.local_address().clone()), tcp, config, credits, received: ReceivedCredits::new(), last_credit_request: Mutex::new(None), running: AtomicBool::new(true) })
     }
 
     /// `FlowControl.getReceiverCreditsFor(Address)`.
@@ -129,7 +130,7 @@ impl Mfc {
 
     /// Gives `dest` credits. A member is in its own credit map, and there is no self to send them to.
     pub(super) async fn send_credit(&self, dest: Address, credits: i64) {
-        if dest == self.local_logical {
+        if self.local.is(&dest) {
             self.credits.replenish(&dest, credits).await;
             return;
         }
@@ -138,7 +139,7 @@ impl Mfc {
     }
 
     async fn send_credit_request(&self, dest: Address, credits_needed: i64) {
-        if dest == self.local_logical {
+        if self.local.is(&dest) {
             if self.received.handle_credit_request(&dest, credits_needed, self.config.max_credits).await {
                 self.send_credit(dest, credits_needed).await;
             }
@@ -149,7 +150,7 @@ impl Mfc {
     }
 
     async fn send(&self, dest: Address, mut msg: Message) {
-        msg.src = Some(self.local_logical.clone());
+        msg.src = Some(self.local.logical());
         if let Some(physical) = self.tcp.physical_for(&dest).await {
             let _ = self.tcp.send_wire(Some(&physical), &msg).await;
         }
@@ -226,6 +227,11 @@ impl Protocol for Mfc {
                 _ => None,
             }
         })
+    }
+
+    fn set_address(&self, local: &Address, physical: &Address) {
+        self.local.set(local, physical);
+        self.received.clear();
     }
 
     fn event<'a>(&'a self, event: &'a Event) -> BoxFuture<'a, ()> {

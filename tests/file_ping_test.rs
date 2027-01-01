@@ -164,7 +164,7 @@ impl Keycloak {
     /// `learnExistingAddresses()`.
     async fn learn_existing_addresses(&self, ping: &FilePing, cluster: &str) {
         for data in ping.read_from_db(cluster).await.expect("rows") {
-            if let Some(member) = data.sender.as_ref().filter(|m| *m != ping.local_address()) {
+            if let Some(member) = data.sender.as_ref().filter(|m| **m != ping.local_address()) {
                 ping.add_to_caches(member, data.logical_name.as_deref(), data.physical_addr.as_ref()).await;
             }
         }
@@ -227,7 +227,7 @@ impl PingHooks for Keycloak {
                     responses.add_response(data, false);
                 }
                 ping.send_discovery_response(&responses, physical.clone()).await;
-                let name = jgroups::util::name_cache::get(ping.local_address());
+                let name = jgroups::util::name_cache::get(&ping.local_address());
                 let own = PingData::full(Some(ping.local_address().clone()), true, name.as_deref(), Some(physical)).coord(ping.is_coord());
                 self.write(ping, std::slice::from_ref(&own), cluster).await;
             }

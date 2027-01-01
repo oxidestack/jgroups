@@ -93,6 +93,16 @@ pub trait Protocol: Any + Send + Sync {
         None
     }
 
+    /// `Event.SET_LOCAL_ADDRESS`, given to a protocol that stays in the stack over a reconnect: the channel has a new
+    /// address and a new transport, which listens at `physical`. The ported protocols that can be extended take them
+    /// and drop what they knew of the connection before.
+    #[doc(hidden)]
+    fn set_address(&self, local: &Address, physical: &Address) {
+        if let Some(base) = self.base() {
+            base.set_address(local, physical);
+        }
+    }
+
     /// `Protocol.up(Message)`. `sender` is the address the frame came from, the peer's physical one on `TCP`;
     /// `msg.src` is the member.
     fn up_message<'a>(&'a self, sender: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {

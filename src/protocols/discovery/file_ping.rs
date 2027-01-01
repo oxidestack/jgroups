@@ -26,6 +26,7 @@ use super::ping_table::{PingConnection, TableError};
 use super::ping_text::{address_as_string, ip_from_string, ip_to_string, uuid_from_string};
 use super::{handle_ping, Answers, Discovery, DiscoveryEvent, Responses};
 use crate::conf::ProtocolConfig;
+use crate::protocols::MemberAddress;
 use crate::stack::{BoxFuture, BuildError, Event, Protocol, ProtocolClass, ProtocolContext};
 use crate::util::name_cache;
 use crate::wire::address::Address;
@@ -223,7 +224,7 @@ pub struct FilePing {
     config: FilePingConfig,
     pub(super) store: Store,
     pub(super) hooks: Arc<dyn PingHooks>,
-    local: Address,
+    local: MemberAddress,
     state: Mutex<State>,
     /// `JDBC_PING2.lock`: delete and insert of one row must not interleave.
     pub(super) lock: tokio::sync::Mutex<()>,
@@ -244,12 +245,11 @@ pub fn class_with_hooks(name: &str, config: FilePingConfig, hooks: Arc<dyn PingH
         config.apply(attributes)?;
         Ok(FilePing::new(context.clone(), config, Store::Files, hooks.clone()))
     })
-    .made_anew()
 }
 
 impl FilePing {
     pub(super) fn new(context: ProtocolContext, config: FilePingConfig, store: Store, hooks: Arc<dyn PingHooks>) -> Arc<FilePing> {
-        let local = hooks.address(context.local_address());
+        let local = MemberAddress::new(hooks.address(context.local_address()), context.transport().local_address().clone());
         Arc::new_cyclic(|me| FilePing {
             context,
             config,
@@ -279,8 +279,8 @@ impl FilePing {
     }
 
     /// The address the protocol writes as its own.
-    pub fn local_address(&self) -> &Address {
-        &self.local
+    pub fn local_address(&self) -> Address {
+        self.local.logical()
     }
 
     /// The cluster the channel connects to, once it does.
@@ -309,7 +309,7 @@ impl FilePing {
     }
 
     fn physical(&self) -> Address {
-        self.context.transport().local_address().clone()
+        self.local.physical()
     }
 
     /// `addDiscoveryResponseToCaches`: the member's logical name and where it is reached.
@@ -332,7 +332,7 @@ impl FilePing {
     pub async fn handle_view(&self, view: &View, old: Option<&View>, coord_changed: bool) {
         {
             let mut state = self.state();
-            state.is_coord = view.coord() == Some(&self.local);
+            state.is_coord = view.coord() == Some(&self.local.logical());
             state.view = Some(view.clone());
         }
         self.hooks.handle_view(self, view, old, coord_changed).await;
@@ -357,7 +357,7 @@ impl FilePing {
                 }
             }
         } else if coord_changed {
-            self.hooks.remove(self, &cluster, &self.local).await;
+            self.hooks.remove(self, &cluster, &self.local.logical()).await;
         }
     }
 
@@ -368,7 +368,7 @@ impl FilePing {
             (state.cluster.clone(), state.view.clone(), state.learned.clone())
         };
         let Some(cluster) = cluster else { return };
-        for member in view.iter().flat_map(|v| &v.members).chain([&self.local]) {
+        for member in view.iter().flat_map(|v| &v.members).chain([&self.local.logical()]) {
             if !members.contains(member) {
                 members.push(member.clone());
             }
@@ -380,9 +380,9 @@ impl FilePing {
             if out_of_view || excluded.contains(&member) {
                 continue;
             }
-            let physical = if member == self.local { Some(self.physical()) } else { self.context.transport().cached_physical(&member).await };
+            let physical = if self.local.is(&member) { Some(self.physical()) } else { self.context.transport().cached_physical(&member).await };
             let Some(physical) = physical else { continue };
-            let coord = member == self.local;
+            let coord = self.local.is(&member);
             let name = name_cache::get(&member);
             list.push(PingData::full(Some(member), true, name.as_deref(), Some(physical)).coord(coord));
         }
@@ -440,7 +440,7 @@ impl FilePing {
     /// Removes this member's data, as `stop()` and JGroups's shutdown hook do.
     pub async fn remove_own_data(&self) {
         if let Some(cluster) = self.cluster_name() {
-            self.hooks.remove(self, &cluster, &self.local).await;
+            self.hooks.remove(self, &cluster, &self.local.logical()).await;
         }
     }
 
@@ -456,8 +456,8 @@ impl FilePing {
         }
         let physical = self.physical();
         if responses.is_empty() {
-            let name = name_cache::get(&self.local);
-            let data = PingData::full(Some(self.local.clone()), true, name.as_deref(), Some(physical)).coord(self.is_coord());
+            let name = name_cache::get(&self.local.logical());
+            let data = PingData::full(Some(self.local.logical()), true, name.as_deref(), Some(physical)).coord(self.is_coord());
             self.hooks.write(self, std::slice::from_ref(&data), cluster).await;
             return responses;
         }
@@ -471,7 +471,7 @@ impl FilePing {
                 }
             }
         }
-        let own = responses.iter().find(|d| d.sender.as_ref() == Some(&self.local));
+        let own = responses.iter().find(|d| d.sender.as_ref() == Some(&self.local.logical()));
         let own_is_coord = own.is_some_and(PingData::is_coord);
         if own.is_some_and(|d| d.physical_addr.as_ref() == Some(&physical)) {
             if own_is_coord && initial_discovery {
@@ -502,19 +502,19 @@ impl FilePing {
             members.extend(state.view.iter().flat_map(|v| &v.members).cloned());
             (state.is_server, state.is_coord, members)
         };
-        let name = name_cache::get(&self.local);
-        let data = PingData::full(Some(self.local.clone()), is_server, name.as_deref(), Some(physical.clone())).coord(is_coord);
+        let name = name_cache::get(&self.local.logical());
+        let data = PingData::full(Some(self.local.logical()), is_server, name.as_deref(), Some(physical.clone())).coord(is_coord);
         let mut payload = Vec::new();
         marshal(std::slice::from_ref(&data), &mut payload);
         let mut msg = Message::bytes(None, payload);
-        msg.src = Some(self.local.clone());
+        msg.src = Some(self.local.logical());
         msg.set_flag(message::FLAG_OOB);
         msg.set_flag(message::FLAG_DONT_BUNDLE);
         msg.put_header(self.context.id(), HeaderValue::Ping(PingHeader::new(PING_GET_MBRS_RSP)));
 
         let transport = self.context.transport();
         let mut targets: Vec<Address> = found.iter().filter_map(|d| d.physical_addr.clone()).collect();
-        for member in members.iter().filter(|m| **m != self.local) {
+        for member in members.iter().filter(|m| !self.local.is(m)) {
             targets.extend(transport.cached_physical(member).await);
         }
         let mut sent = vec![physical];
@@ -538,13 +538,13 @@ impl FilePing {
     /// members it names where this one is, as `findMembers` does when asked about others.
     async fn find_addresses(&self, members: Vec<Address>) {
         let Some(cluster) = self.cluster_name() else { return };
-        if members.iter().all(|m| *m == self.local) || self.state().leaving {
+        if members.iter().all(|m| self.local.is(m)) || self.state().leaving {
             return;
         }
         let found = self.hooks.find_members(self, &cluster, false).await;
         let physical = self.physical();
         // with no entry of its own, or a stale one, the read has announced this member already
-        let announced = !found.iter().any(|d| d.sender.as_ref() == Some(&self.local) && d.physical_addr.as_ref() == Some(&physical));
+        let announced = !found.iter().any(|d| d.sender.as_ref() == Some(&self.local.logical()) && d.physical_addr.as_ref() == Some(&physical));
         if !announced && found.iter().any(|d| d.sender.as_ref().is_some_and(|s| members.contains(s))) {
             self.send_discovery_response(&found, physical).await;
         }
@@ -607,7 +607,7 @@ impl FilePing {
 
     async fn write_file(&self, list: &[PingData], cluster: &str) {
         let dir = self.config.location.join(cluster);
-        let file = dir.join(filename(&self.local));
+        let file = dir.join(filename(&self.local.logical()));
         let text = write_text(list);
         let written = blocking(move || {
             let _ = fs::create_dir(&dir);
@@ -654,7 +654,7 @@ impl FilePing {
         self.reads.fetch_add(1, Ordering::Relaxed);
         for data in entries {
             let Some(member) = data.sender.clone() else { continue };
-            if member != self.local {
+            if !self.local.is(&member) {
                 self.add_to_caches(&member, data.logical_name.as_deref(), data.physical_addr.as_ref()).await;
             }
             responses.add_response(data, true);
@@ -749,6 +749,11 @@ impl Discovery for FilePing {
 }
 
 impl Protocol for FilePing {
+    fn set_address(&self, local: &Address, physical: &Address) {
+        self.local.set(&self.hooks.address(local.clone()), physical);
+        *self.state() = State::default();
+    }
+
     fn up_message<'a>(&'a self, sender: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         let header = match msg.get_header(self.context.id()) {
             Some(HeaderValue::Ping(header)) => header.clone(),
@@ -757,7 +762,7 @@ impl Protocol for FilePing {
         Box::pin(async move {
             let (cluster, leaving, answers) = {
                 let state = self.state();
-                (state.cluster.clone(), state.leaving, state.answers(&self.local))
+                (state.cluster.clone(), state.leaving, state.answers(&self.local.logical()))
             };
             // a leaving member answers nobody, or it could be merged back
             if leaving || !matches!(header.kind, PING_GET_MBRS_REQ | PING_GET_MBRS_RSP) {
@@ -773,7 +778,7 @@ impl Protocol for FilePing {
                 &header,
                 payload,
                 &sender,
-                &self.local,
+                &self.local.logical(),
                 transport.local_address(),
                 cluster.as_deref().unwrap_or_default(),
                 &answers,
@@ -806,7 +811,7 @@ impl Protocol for FilePing {
                         state.is_server = true;
                         (state.view.clone(), state.is_coord)
                     };
-                    let is_coord = view.coord() == Some(&self.local);
+                    let is_coord = view.coord() == Some(&self.local.logical());
                     self.handle_view(view, old.as_ref(), was_coord != is_coord).await;
                 }
             }
