@@ -33,6 +33,7 @@ use std::time::Duration;
 
 use tokio::sync::Mutex;
 
+use crate::conf::convert::read_duration;
 use crate::conf::ProtocolConfig;
 use crate::protocols::gms::ViewListener;
 use crate::stack::timer::{schedule_with_fixed_delay, TaskHandle};
@@ -124,11 +125,11 @@ impl FdAll3Config {
     /// Reads the `FD_ALL3` element's attributes; an attribute left out keeps its default.
     pub fn from_protocol_config(cfg: &ProtocolConfig) -> FdAll3Config {
         let mut out = FdAll3Config::default();
-        if let Some(v) = cfg.get("timeout").and_then(|v| v.parse().ok()) {
-            out.timeout = Duration::from_millis(v);
+        if let Some(v) = cfg.get("timeout").and_then(read_duration) {
+            out.timeout = v;
         }
-        if let Some(v) = cfg.get("interval").and_then(|v| v.parse().ok()) {
-            out.interval = Duration::from_millis(v);
+        if let Some(v) = cfg.get("interval").and_then(read_duration) {
+            out.interval = v;
         }
         out
     }

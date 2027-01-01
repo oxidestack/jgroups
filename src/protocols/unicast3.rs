@@ -41,6 +41,7 @@ use tokio::sync::Mutex;
 
 use tokio::time::Instant;
 
+use crate::conf::convert::read_duration;
 use crate::conf::ProtocolConfig;
 use crate::protocols::gms::ViewListener;
 use crate::stack::{BoxFuture, Protocol};
@@ -82,17 +83,17 @@ impl Unicast3Config {
     /// Reads the `UNICAST3` element's attributes; an attribute left out keeps its default.
     pub fn from_protocol_config(cfg: &ProtocolConfig) -> Unicast3Config {
         let mut out = Unicast3Config::default();
-        if let Some(v) = cfg.get("xmit_interval").and_then(|v| v.parse().ok()) {
-            out.xmit_interval = Duration::from_millis(v);
+        if let Some(v) = cfg.get("xmit_interval").and_then(read_duration) {
+            out.xmit_interval = v;
         }
         if let Some(v) = cfg.get("max_xmit_req_size").and_then(|v| v.parse().ok()) {
             out.max_xmit_req_size = v;
         }
-        if let Some(v) = cfg.get("conn_expiry_timeout").and_then(|v| v.parse().ok()) {
-            out.conn_expiry_timeout = Duration::from_millis(v);
+        if let Some(v) = cfg.get("conn_expiry_timeout").and_then(read_duration) {
+            out.conn_expiry_timeout = v;
         }
-        if let Some(v) = cfg.get("conn_close_timeout").and_then(|v| v.parse().ok()) {
-            out.conn_close_timeout = Duration::from_millis(v);
+        if let Some(v) = cfg.get("conn_close_timeout").and_then(read_duration) {
+            out.conn_close_timeout = v;
         }
         out
     }

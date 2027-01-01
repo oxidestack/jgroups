@@ -54,6 +54,7 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 
 
+use crate::conf::convert::read_duration;
 use crate::conf::ProtocolConfig;
 use crate::protocols::discovery::{Discovery, PingData, Responses};
 use crate::protocols::fd_all3::SuspectTarget;
@@ -118,23 +119,23 @@ impl GmsConfig {
     /// Reads the `GMS` element's attributes; an attribute left out keeps its default.
     pub fn from_protocol_config(cfg: &ProtocolConfig) -> GmsConfig {
         let mut out = GmsConfig::default();
-        if let Some(v) = cfg.get("join_timeout").and_then(|v| v.parse().ok()) {
-            out.join_timeout = Duration::from_millis(v);
+        if let Some(v) = cfg.get("join_timeout").and_then(read_duration) {
+            out.join_timeout = v;
         }
         if let Some(v) = cfg.get("max_join_attempts").and_then(|v| v.parse().ok()) {
             out.max_join_attempts = v;
         }
-        if let Some(v) = cfg.get("all_clients_retry_timeout").and_then(|v| v.parse().ok()) {
-            out.all_clients_retry_timeout = Duration::from_millis(v);
+        if let Some(v) = cfg.get("all_clients_retry_timeout").and_then(read_duration) {
+            out.all_clients_retry_timeout = v;
         }
-        if let Some(v) = cfg.get("leave_timeout").and_then(|v| v.parse().ok()) {
-            out.leave_timeout = Duration::from_millis(v);
+        if let Some(v) = cfg.get("leave_timeout").and_then(read_duration) {
+            out.leave_timeout = v;
         }
-        if let Some(v) = cfg.get("view_ack_collection_timeout").and_then(|v| v.parse().ok()) {
-            out.view_ack_collection_timeout = Duration::from_millis(v);
+        if let Some(v) = cfg.get("view_ack_collection_timeout").and_then(read_duration) {
+            out.view_ack_collection_timeout = v;
         }
-        if let Some(v) = cfg.get("merge_timeout").and_then(|v| v.parse::<u64>().ok()).filter(|v| *v > 0) {
-            out.merge_timeout = Duration::from_millis(v);
+        if let Some(v) = cfg.get("merge_timeout").and_then(read_duration).filter(|v| !v.is_zero()) {
+            out.merge_timeout = v;
         }
         if let Some(v) = cfg.get("use_delta_views").and_then(|v| v.parse().ok()) {
             out.use_delta_views = v;

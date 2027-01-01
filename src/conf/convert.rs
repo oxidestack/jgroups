@@ -7,6 +7,8 @@
 //! converter class in the file (`NetworkInterfaceList`, `BindInterface`, etc. — used by protocols
 //! this crate does not run).
 
+use std::time::Duration;
+
 /// A property value that does not convert to the type its protocol declares, with JGroups's message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConvertError(pub String);
@@ -61,6 +63,21 @@ fn split_suffix(lower: &str) -> (&str, i64) {
         return (&lower[..idx], 1_000_000_000);
     }
     (lower, 1)
+}
+
+/// `Util.readDurationLong` into milliseconds, which JGroups 5.3 applies to every attribute declared as a time: a
+/// decimal number with an optional `ms`, `s`, `m`, `h` or `d` suffix in either case, milliseconds without one. `None` for
+/// anything else.
+pub fn read_duration(input: &str) -> Option<Duration> {
+    let lower = input.trim().to_ascii_lowercase();
+    // the first suffix found in this order, as `Util.readDuration` searches
+    let suffixes = [("ms", 1.0), ("s", 1e3), ("m", 6e4), ("h", 36e5), ("d", 864e5)];
+    let (number, factor) = suffixes
+        .iter()
+        .find_map(|(suffix, factor)| lower.find(suffix).map(|at| (&lower[..at], *factor)))
+        .unwrap_or((&lower, 1.0));
+    let millis = number.parse::<f64>().ok()? * factor;
+    (millis.is_finite() && millis >= 0.0).then(|| Duration::from_millis(millis as u64))
 }
 
 /// `Util.parseCommaDelimitedStrings` as used by the comma-delimited-hosts and bind_addr

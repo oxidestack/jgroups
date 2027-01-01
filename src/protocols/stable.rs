@@ -31,6 +31,7 @@ use std::time::Duration;
 
 use tokio::sync::Mutex;
 
+use crate::conf::convert::{read_bytes_i64, read_duration};
 use crate::conf::ProtocolConfig;
 use crate::protocols::gms::Gms;
 use crate::protocols::nakack2::Nakack2;
@@ -65,10 +66,10 @@ impl StableConfig {
     /// Reads the `STABLE` element's attributes; an attribute left out keeps its default.
     pub fn from_protocol_config(cfg: &ProtocolConfig) -> StableConfig {
         let mut out = StableConfig::default();
-        if let Some(v) = cfg.get("desired_avg_gossip").and_then(|v| v.parse().ok()) {
-            out.gossip_interval = Duration::from_millis(v);
+        if let Some(v) = cfg.get("desired_avg_gossip").and_then(read_duration) {
+            out.gossip_interval = v;
         }
-        if let Some(v) = cfg.get("max_bytes").and_then(|v| v.parse().ok()) {
+        if let Some(v) = cfg.get("max_bytes").and_then(|v| read_bytes_i64(v).ok()).and_then(|v| v.try_into().ok()) {
             out.max_bytes = v;
         }
         out
