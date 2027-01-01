@@ -112,7 +112,7 @@ impl CreditMap {
     /// `CreditMap.decrement(Message, int, long)`, `CreditMap.java:142-168`: the multicast sender's
     /// blocking decrement against every member's shared `min_credits` floor.
     pub async fn decrement(&self, credits: i64, timeout: Duration) -> bool {
-        {
+        let notified = {
             let mut st = self.state.lock().await;
             if st.done {
                 return false;
@@ -123,8 +123,9 @@ impl CreditMap {
             if timeout.is_zero() {
                 return false;
             }
-        }
-        let notified = self.notify.notified();
+            // made under the lock: a wake-up sent after it is released reaches this future
+            self.notify.notified()
+        };
         tokio::select! {
             _ = notified => {}
             _ = tokio::time::sleep(timeout) => {}
@@ -271,6 +272,24 @@ mod tests {
     async fn add_all(map: &CreditMap, members: &[Address]) {
         for m in members {
             map.put_if_absent(m).await;
+        }
+    }
+
+    // `CreditMap.decrement` awaits its condition under the lock, so no `replenish` can fall between the check and the
+    // wait. A waiter that misses one here sleeps out its whole timeout.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_replenish_right_after_the_check_is_not_missed() {
+        let a = addr(1);
+        let map = Arc::new(CreditMap::new(10));
+        map.put_if_absent(&a).await;
+        assert!(map.decrement(10, Duration::ZERO).await);
+        for round in 0..20_000 {
+            let (map2, a2) = (map.clone(), a.clone());
+            let replenish = tokio::spawn(async move { map2.replenish(&a2, 10).await });
+            let decrement = map.decrement(10, Duration::from_secs(60));
+            let taken = tokio::time::timeout(Duration::from_secs(5), decrement).await;
+            assert!(taken.unwrap_or_else(|_| panic!("missed a wake-up in round {round}")));
+            replenish.await.unwrap();
         }
     }
 
