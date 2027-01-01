@@ -215,6 +215,14 @@ impl ViewListener for Frag2 {
 }
 
 impl Protocol for Frag2 {
+    fn passes_up(&self, msg: &Message) -> bool {
+        msg.get_header(PROT_ID_FRAG2).is_none()
+    }
+
+    fn passes_down(&self, msg: &Message) -> bool {
+        msg.length() <= self.config.frag_size
+    }
+
     fn fans_out(&self) -> bool {
         true
     }

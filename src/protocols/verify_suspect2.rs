@@ -245,6 +245,14 @@ impl ViewListener for VerifySuspect2 {
 }
 
 impl Protocol for VerifySuspect2 {
+    fn passes_up(&self, msg: &Message) -> bool {
+        msg.get_header(PROT_ID_VERIFY_SUSPECT2).is_none()
+    }
+
+    fn passes_down(&self, _msg: &Message) -> bool {
+        true
+    }
+
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             let Some(HeaderValue::Verify(hdr)) = msg.get_header(PROT_ID_VERIFY_SUSPECT2) else {

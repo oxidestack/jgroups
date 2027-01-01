@@ -169,6 +169,14 @@ impl ViewListener for Ufc {
 }
 
 impl Protocol for Ufc {
+    fn passes_up(&self, msg: &Message) -> bool {
+        msg.get_header(PROT_ID_UFC).is_none()
+    }
+
+    fn passes_down(&self, msg: &Message) -> bool {
+        msg.dest.is_none()
+    }
+
     /// `FlowControl.down(Message)`, `FlowControl.java:205-231`, narrowed to UFC's
     /// `handleMulticastMessage()=false` (a multicast message is never processed here).
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {

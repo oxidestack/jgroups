@@ -241,6 +241,14 @@ fn assemble(entry: Entry, original_type: i16) -> Option<Message> {
 }
 
 impl Protocol for Frag4 {
+    fn passes_up(&self, msg: &Message) -> bool {
+        msg.get_header(self.id).is_none()
+    }
+
+    fn passes_down(&self, msg: &Message) -> bool {
+        msg.length() <= self.frag_size
+    }
+
     fn fans_out(&self) -> bool {
         true
     }

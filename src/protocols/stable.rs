@@ -290,6 +290,14 @@ impl Stable {
 }
 
 impl Protocol for Stable {
+    fn passes_up(&self, msg: &Message) -> bool {
+        msg.dest.is_some() && msg.get_header(PROT_ID_STABLE).is_none()
+    }
+
+    fn passes_down(&self, msg: &Message) -> bool {
+        msg.dest.is_some()
+    }
+
     /// `STABLE.down(Message)`, `STABLE.java:249-254`: a multicast sent with `DONT_LOOPBACK` is not
     /// seen by this node's own `up`, so its bytes are counted on the way down; the gossip goes out
     /// after the message has been passed on, which here means a deferred task (this protocol only

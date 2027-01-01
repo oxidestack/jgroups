@@ -539,6 +539,14 @@ impl ViewListener for Nakack2 {
 }
 
 impl Protocol for Nakack2 {
+    fn passes_up(&self, msg: &Message) -> bool {
+        msg.get_header(PROT_ID_NAKACK2).is_none()
+    }
+
+    fn passes_down(&self, msg: &Message) -> bool {
+        msg.dest.is_some()
+    }
+
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {
         Box::pin(async move { self.handle_down(msg).await })
     }

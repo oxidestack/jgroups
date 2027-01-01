@@ -919,8 +919,10 @@ lib::protocols::frag2::tests::compute_frag_offsets_of_two_equal_fragments	adapte
 lib::protocols::gms::protocol::tests::a_silent_discovery_round_does_not_make_a_joiner_a_singleton_at_once	own	-	-
 lib::stack::plan::tests::a_protocol_jgroups_does_not_have_either_is_not_loaded	own	-	-
 lib::stack::running::tests::a_batch_has_one_sender_and_one_destination_and_oob_messages_apart	own	-	-
+lib::stack::running::tests::a_long_queue_goes_up_in_bounded_parts	own	-	-
 lib::stack::running::tests::a_message_passes_up_and_down_until_a_protocol_consumes_it	own	-	-
 lib::stack::running::tests::fragments_pass_the_protocols_below_one_by_one	own	-	-
+lib::stack::running::tests::queued_regular_unicasts_of_one_sender_go_up_together_and_nothing_else_joins_them	own	-	-
 lib::stack::running::tests::what_a_protocol_releases_passes_the_protocols_above_it_only	own	-	-
 lib::util::credit::tests::an_increment_right_after_the_check_is_not_missed	own	-	-
 lib::util::credit_map::tests::a_replenish_right_after_the_check_is_not_missed	own	-	-

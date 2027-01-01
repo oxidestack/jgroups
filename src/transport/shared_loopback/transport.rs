@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, RwLock};
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
@@ -13,6 +13,8 @@ use crate::transport::tcp::server::Received;
 use crate::transport::tp;
 use crate::transport::{BoxFuture, Transport};
 use crate::wire::address::Address;
+use crate::wire::header::{HeaderValue, TpHeader};
+use crate::wire::ids::PROT_ID_TP;
 use crate::wire::message::{self, Message};
 
 /// One channel registered under one cluster name (`SHARED_LOOPBACK.register`'s map value).
@@ -24,11 +26,11 @@ struct RegisteredNode {
 
 /// `SHARED_LOOPBACK.routing_table`: `Map<AsciiString cluster, Map<Address local_addr, SHARED_LOOPBACK>>`,
 /// `static final` (process-wide, shared by every channel in this test binary — upstream's own
-/// `synchronized(routing_table)` design, reproduced here as one `std::sync::Mutex` rather than a
-/// `tokio::sync::Mutex`: every operation on it is a fast, non-blocking `HashMap` lookup/insert, the
+/// `synchronized(routing_table)` design, reproduced here as one `std::sync::RwLock`, read by every send, rather than a
+/// lock of tokio's: every operation on it is a fast, non-blocking `HashMap` lookup/insert, the
 /// same reasoning `SHARED_LOOPBACK` itself uses a plain `synchronized` block for rather than
 /// anything async).
-static ROUTING_TABLE: LazyLock<Mutex<HashMap<String, HashMap<Address, RegisteredNode>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static ROUTING_TABLE: LazyLock<RwLock<HashMap<String, HashMap<Address, RegisteredNode>>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
 
 /// `SHARED_LOOPBACK.getDiscoveryResponsesFor(String)`: every channel currently registered under
 /// `cluster_name`, each read at its own current `is_coord`/`is_server` flags. Used by
@@ -52,7 +54,7 @@ static ROUTING_TABLE: LazyLock<Mutex<HashMap<String, HashMap<Address, Registered
 /// exactly this value (`Transport::physical_for`'s identity mapping, and the parent module's doc
 /// comment, document the same equivalence).
 pub(crate) fn discovery_responses_for(cluster_name: &str) -> Vec<crate::protocols::discovery::PingData> {
-    let table = ROUTING_TABLE.lock().unwrap();
+    let table = ROUTING_TABLE.read().unwrap();
     let Some(members) = table.get(cluster_name) else { return Vec::new() };
     members
         .iter()
@@ -68,7 +70,8 @@ pub(crate) fn discovery_responses_for(cluster_name: &str) -> Vec<crate::protocol
 /// return shape so `stack::build_stack` can treat either transport the same way.
 pub struct SharedLoopback {
     local_logical: Address,
-    cluster_name: Mutex<Option<String>>,
+    /// The name of the cluster, and the header every message to it gets.
+    cluster: RwLock<Option<(String, (i16, HeaderValue))>>,
     up_tx: mpsc::UnboundedSender<Received>,
     is_coord: Arc<AtomicBool>,
     is_server: Arc<AtomicBool>,
@@ -83,7 +86,7 @@ impl SharedLoopback {
         let (up_tx, up_rx) = mpsc::unbounded_channel();
         let sl = SharedLoopback {
             local_logical,
-            cluster_name: Mutex::new(None),
+            cluster: RwLock::new(None),
             up_tx,
             is_coord,
             is_server: Arc::new(AtomicBool::new(false)),
@@ -97,8 +100,8 @@ impl SharedLoopback {
     /// safe to call more than once for the same cluster (not currently done — `Gms::join` calls it
     /// once — but matches upstream's own tolerance of a repeat `CONNECT`).
     fn register(&self, cluster_name: &str) {
-        *self.cluster_name.lock().unwrap() = Some(cluster_name.to_string());
-        let mut table = ROUTING_TABLE.lock().unwrap();
+        *self.cluster.write().unwrap() = Some((cluster_name.to_string(), (PROT_ID_TP, HeaderValue::Tp(TpHeader::new(cluster_name)))));
+        let mut table = ROUTING_TABLE.write().unwrap();
         let map = table.entry(cluster_name.to_string()).or_default();
         if map.is_empty() {
             // "the first member will become coord (may be changed by view changes/merges later)",
@@ -117,8 +120,8 @@ impl SharedLoopback {
     /// removes this channel from its cluster's table, dropping the cluster entry entirely once
     /// empty.
     fn unregister(&self) {
-        let Some(cluster_name) = self.cluster_name.lock().unwrap().clone() else { return };
-        let mut table = ROUTING_TABLE.lock().unwrap();
+        let Some((cluster_name, _)) = self.cluster.read().unwrap().clone() else { return };
+        let mut table = ROUTING_TABLE.write().unwrap();
         if let Some(map) = table.get_mut(&cluster_name) {
             map.remove(&self.local_logical);
             if map.is_empty() {
@@ -135,14 +138,16 @@ impl SharedLoopback {
     /// `dest: Some(_)` not currently registered (including "no cluster joined yet") is silently
     /// dropped, matching `sendTo`'s `log.trace(...); return`.
     fn send(&self, dest: Option<&Address>, msg: &Message) {
-        let Some(cluster_name) = self.cluster_name.lock().unwrap().clone() else { return };
+        let cluster = self.cluster.read().unwrap();
+        let Some((cluster_name, header)) = &*cluster else { return };
         let multicast = msg.dest.is_none();
-        let mut buf = Vec::new();
+        // most messages are short: the headers and a small payload fit without growing
+        let mut buf = Vec::with_capacity(192 + msg.length());
         // `TP.down` puts the `TpHeader` on every message, `SHARED_LOOPBACK`'s too
-        message::write_message(&tp::with_transport_header(msg, Some(&cluster_name)), multicast, &mut buf);
+        message::write_message_with_header(msg, header, multicast, &mut buf);
 
-        let table = ROUTING_TABLE.lock().unwrap();
-        let Some(members) = table.get(&cluster_name) else { return };
+        let table = ROUTING_TABLE.read().unwrap();
+        let Some(members) = table.get(cluster_name) else { return };
         match dest {
             None => {
                 for (addr, node) in members {
@@ -153,7 +158,7 @@ impl SharedLoopback {
             }
             Some(d) => {
                 if let Some(node) = members.get(d) {
-                    let _ = node.sender.send((self.local_logical.clone(), buf.clone()));
+                    let _ = node.sender.send((self.local_logical.clone(), buf));
                 }
             }
         }

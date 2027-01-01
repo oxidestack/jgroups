@@ -49,7 +49,7 @@ impl std::future::Future for Nothing {
 /// transport to the top. Each returns the message to pass it on, changed or not, or `None` to end its way there. What a
 /// protocol sends of its own accord goes through its [`ProtocolContext`](super::ProtocolContext).
 ///
-/// Messages coming up are handled one frame at a time, so a method that waits for another message to arrive never sees
+/// Messages coming up are handled by one task, so a method that waits for another message to arrive never sees
 /// it: spawn a task for that. A message a member sends to itself, and its own copy of a multicast, do not pass the
 /// protocols; they are handed to the application directly.
 ///
@@ -102,7 +102,21 @@ pub trait Protocol: Any + Send + Sync {
         }
     }
 
-    /// What came up in one frame, two or more messages of any sender, destination and kind. Returns what goes on. The
+    /// Whether a message coming up goes on as it is, so that [`up_message`](Self::up_message) need not be called for
+    /// it. Asked of the ported protocols only.
+    #[doc(hidden)]
+    fn passes_up(&self, _msg: &Message) -> bool {
+        false
+    }
+
+    /// Whether a message going down goes on as it is, so that [`down_message`](Self::down_message) or
+    /// [`down_fanout`](Self::down_fanout) need not be called for it. Asked of the ported protocols only.
+    #[doc(hidden)]
+    fn passes_down(&self, _msg: &Message) -> bool {
+        false
+    }
+
+    /// What came up together, two or more messages of any sender, destination and kind. Returns what goes on. The
     /// default hands each message to [`up_message`](Self::up_message). Called on the ported protocols only; an
     /// application's get [`up_batch`](Self::up_batch).
     #[doc(hidden)]
@@ -110,7 +124,11 @@ pub trait Protocol: Any + Send + Sync {
         Box::pin(async move {
             let mut left = Vec::with_capacity(messages.len());
             for (sender, msg) in messages {
-                left.extend(self.up_message(sender, msg).await);
+                if self.passes_up(&msg) {
+                    left.push((sender, msg));
+                } else {
+                    left.extend(self.up_message(sender, msg).await);
+                }
             }
             left
         })
