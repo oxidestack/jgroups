@@ -219,7 +219,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/ViewHandlerTest` | in | partial 22/23 | GMS: join, leave, view change |
 | `junit-functional/tests/ViewIdTest` | in | not yet | type of the membership protocols (view, view id, membership, digest) |
 | `junit-functional/tests/ViewTest` | in | partial 18/21 | type of the membership protocols (view, view id, membership, digest) |
-| `junit-functional/tests/XmlParseTest` | in | not yet | XML configuration and property conversion |
+| `junit-functional/tests/XmlParseTest` | in | adapted | XML configuration and property conversion |
 
 ## junit
 
