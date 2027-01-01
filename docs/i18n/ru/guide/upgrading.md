@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](../../../guide/upgrading.md) · **Русский** · [中文](../../zh/guide/upgrading.md) · [Español](../../es/guide/upgrading.md)
 <!-- languages:end -->
-<!-- translation of docs/guide/upgrading.md: ec4fcb04d2e5 -->
+<!-- translation of docs/guide/upgrading.md: 555734dbc253 -->
 
 Как перевести проект с выпуска jgroups, от которого он зависит, на более новый. Найдите раздел каждого выпуска новее
 вашего и применяйте их от старого к новому: переход с 0.1.0 на более поздний выпуск означает раздел каждого
@@ -35,10 +35,25 @@
    кластер. Выпуск, который портирует другую версию JGroups, говорит об этом в **Action required** и объясняет, что это
    значит для смешанного кластера.
 
-## Обновление до X.Y.Z (первый выпуск, версия и дата ещё не определены)
+## Обновление до 0.1.1
 
-<!-- Placeholder: replace "X.Y.Z" in this heading with the first release's number when it is cut (expected 0.1.0).
-     Every later release gets its own section above this one. -->
+Только исправления. Узлы 0.1.0 и 0.1.1 говорят на одном формате передачи. Изменения в поведении перечислены в
+[журнале изменений](https://github.com/oxidestack/jgroups/blob/main/CHANGELOG.md): групповые сообщения идут участникам
+представления (view), а `send_cache_on_join` у `TCPPING` включён по умолчанию.
+
+### Action required
+
+Ничего.
+
+### Deprecated
+
+Ничего.
+
+### Removed
+
+Ничего.
+
+## Обновление до 0.1.0
 
 Первый выпуск jgroups: порт канала, членства в группе, обнаружения сбоев, надёжной доставки и транспорта TCP из
 JGroups 5.2.28.Final, совместимый на уровне протокола с Java-узлами этой версии. Обновляться не с чего.
