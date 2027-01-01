@@ -1,14 +1,11 @@
 //! Shared pieces of `FlowControl.java` — see `fc`'s module doc comment for what's ported/not.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
-
-use tokio::sync::Mutex;
 
 use crate::conf::convert::read_bytes_i64;
 use crate::conf::ProtocolConfig;
-use crate::util::credit::Credit;
 use crate::wire::address::Address;
 use crate::wire::header::{FcHeader, HeaderValue, FC_CREDIT_REQUEST, FC_REPLENISH};
 use crate::wire::message::{self, Message};
@@ -66,9 +63,10 @@ impl FlowControlConfig {
 
 /// `FlowControl.received`: per-sender receiver-side credit tracking, identical for `UFC`/`MFC`
 /// (`FlowControl.java:76-81, 354-378`). Keyed by the sender's *logical* address (a view member),
-/// matching `handleViewChange`'s membership-driven population.
+/// matching `handleViewChange`'s membership-driven population. Nothing waits on these credits and
+/// the lock is never held across an await, so a message can be charged from a drop.
 pub struct ReceivedCredits {
-    map: Mutex<HashMap<Address, Arc<Credit>>>,
+    map: Mutex<HashMap<Address, i64>>,
 }
 
 impl ReceivedCredits {
@@ -77,14 +75,16 @@ impl ReceivedCredits {
         ReceivedCredits { map: Mutex::new(HashMap::new()) }
     }
 
+    fn lock(&self) -> MutexGuard<'_, HashMap<Address, i64>> {
+        self.map.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// `FlowControl.handleViewChange`'s half that applies to `received` (`FlowControl.java:406-415`):
-    /// add every new member at full credits, drop every member no longer in the view. No blocking
-    /// wait is ever registered against a `received`-side `Credit` (only `decrement_and_get`, which
-    /// never awaits), so a dropped entry needs no `reset()` — unlike `Ufc::sent`.
+    /// add every new member at full credits, drop every member no longer in the view.
     pub async fn on_view_change(&self, members: &[Address], max_credits: i64) {
-        let mut m = self.map.lock().await;
+        let mut m = self.lock();
         for a in members {
-            m.entry(a.clone()).or_insert_with(|| Arc::new(Credit::new(max_credits)));
+            m.entry(a.clone()).or_insert(max_credits);
         }
         m.retain(|k, _| members.contains(k));
     }
@@ -93,14 +93,23 @@ impl ReceivedCredits {
     /// `sender`'s receiver-side credit, returning how much to replenish (0 if none due, e.g.
     /// `sender` isn't a current view member).
     pub async fn adjust_credit(&self, sender: &Address, length: i64, min_credits: i64, max_credits: i64) -> i64 {
+        self.charge(sender, length, min_credits, max_credits)
+    }
+
+    /// [`adjust_credit`](Self::adjust_credit) with `Credit.decrementAndGet`, `Credit.java:81-95`.
+    pub(crate) fn charge(&self, sender: &Address, length: i64, min_credits: i64, max_credits: i64) -> i64 {
         if length == 0 {
             return 0;
         }
-        let cred = { self.map.lock().await.get(sender).cloned() };
-        match cred {
-            Some(c) => c.decrement_and_get(length, min_credits, max_credits).await,
-            None => 0,
+        let mut m = self.lock();
+        let Some(left) = m.get_mut(sender) else { return 0 };
+        *left = (*left - length).max(0);
+        if *left > min_credits {
+            return 0;
         }
+        let grant = max_credits.min(max_credits - *left);
+        *left = max_credits;
+        grant
     }
 
     /// `FlowControl.handleCreditRequest`, `FlowControl.java:368-378`: grants a requested-credits
@@ -111,10 +120,9 @@ impl ReceivedCredits {
         if requested_credits <= 0 {
             return false;
         }
-        let cred = { self.map.lock().await.get(sender).cloned() };
-        match cred {
-            Some(c) => {
-                c.increment(requested_credits, max_credits).await;
+        match self.lock().get_mut(sender) {
+            Some(left) => {
+                *left = max_credits.min(*left + requested_credits);
                 true
             }
             None => false,
@@ -123,11 +131,7 @@ impl ReceivedCredits {
 
     /// The credits `addr` has left to send to this member, if it is tracked.
     pub async fn get(&self, addr: &Address) -> Option<i64> {
-        let cred = { self.map.lock().await.get(addr).cloned() };
-        match cred {
-            Some(c) => Some(c.get().await),
-            None => None,
-        }
+        self.lock().get(addr).copied()
     }
 }
 

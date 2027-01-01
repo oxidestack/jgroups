@@ -56,8 +56,17 @@ cd upstream-tools/mfc-probe
 ./regenerate.sh      # requires Docker only; the JGroups version is the one vector-harness/pom.xml names
 ```
 
-It also prints to stderr what a receiver that blocks in the application does: it throttles the sender in JGroups and not
-yet in `jgroups-rs`, which returns a member's credits when a message arrives.
+## fc-probe
+
+Produces `tests/vectors/flow_control.vectors`: when `UFC` and `MFC` of the real JGroups give credits back, for a receiver
+that blocks, throws or sends from its callback, a protocol above flow control that consumes, a channel that closes and a
+member that leaves, and the two protocols' defaults. `tests/flow_control_test.rs` runs the same scenarios in
+`jgroups-rs`.
+
+```sh
+cd upstream-tools/fc-probe
+./regenerate.sh      # requires Docker only
+```
 
 ## vector-harness/capture
 
