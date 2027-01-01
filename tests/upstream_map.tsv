@@ -1201,7 +1201,7 @@ reliable_delivery_test::fast_properties	adapted	DiscardTest#testFastProperties	S
 reliable_delivery_test::a_dropped_last_message_is_retransmitted	adapted	LastMessageDroppedTest#testLastMessageDropped	SHARED_LOOPBACK instead of udp.xml; the transport's DISCARD
 reliable_delivery_test::a_dropped_last_message_and_last_seqno_are_recovered	adapted	LastMessageDroppedTest#testLastMessageAndLastSeqnoDropped	SHARED_LOOPBACK instead of udp.xml; the transport's DISCARD; LastSeqnoDropper as an application protocol
 reliable_delivery_test::multicast_fifo_ordering	adapted	OrderingTest#testMulticastFIFOOrdering	SHUFFLE as an application protocol
-reliable_delivery_test::unicast_fifo_ordering	adapted	OrderingTest#testUnicastFIFOOrdering	SHUFFLE as an application protocol; a sender stays within 2,000 messages of its receiver
+reliable_delivery_test::unicast_fifo_ordering	adapted	OrderingTest#testUnicastFIFOOrdering	SHUFFLE as an application protocol
 reliable_delivery_test::large_retransmission	adapted	NAKACK_RetransmitTest#testLargeRetransmission	SHARED_LOOPBACK; A's retransmit task is not stopped, its last-seqno announcement is off instead; that every message arrives is asserted too
 lib::protocols::fd_all3::tests::a_heartbeat_is_one_multicast	own	-	-
 lib::transport::tcp::connection::tests::a_frame_goes_to_the_socket_in_one_write	own	-	-
@@ -1209,6 +1209,10 @@ lib::protocols::fc::mfc::tests::a_multicast_that_may_not_block_is_dropped_withou
 lib::util::membership::tests::next_coord_is_the_second_member	ported	MembershipTest#testNextCoord	-
 lib::util::seqno_list::tests::upstream_test_add_last	ported	SeqnoListTest#testAddLast	-
 lib::util::table::tests::remove_many_into_message_batch_stops_at_the_maximum	ported	TableTest#testRemoveManyWithMaxBatchSize	-
+lib::util::table::tests::a_purge_costs_what_it_removes_not_what_stays	own	-	-
+lib::util::table::tests::a_purge_counts_what_was_added_below_a_lowered_mark	own	-	-
+lib::util::table::tests::growing_compacting_and_delivering_clone_no_element	own	-	-
+lib::util::table::tests::the_count_is_the_recount_after_every_operation	own	-	-
 responses_test::add	ported	ResponsesTest#testAdd	-
 responses_test::clear	ported	ResponsesTest#testClear	-
 responses_test::wait_for_on_done	ported	ResponsesTest#testWaitForOnDone	-
