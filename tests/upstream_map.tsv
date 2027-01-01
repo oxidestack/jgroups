@@ -1,6 +1,28 @@
 # Every test of the crate: `ported` or `adapted` with the upstream method(s) it ports, or `own`.
 # tools/tally/tally.py checks it against cargo test and upstream/tests; docs/upstream-tests.md says how to edit it.
 # test	kind	upstream methods	note
+ack_collector_test::ack	adapted	AckCollectorTest#testAck	one ack per member: no varargs form
+ack_collector_test::add_all	adapted	AckCollectorTest#testAddAll	the excluded members as one address, not a collection
+ack_collector_test::add_all_2	ported	AckCollectorTest#testAddAll2	-
+ack_collector_test::constructor	ported	AckCollectorTest#testConstructor	-
+ack_collector_test::destroy	adapted	AckCollectorTest#testDestroy	on tokio's paused clock; also asserts that destroy, not the timeout, ended the wait
+ack_collector_test::null_list	ported	AckCollectorTest#testNullList	-
+ack_collector_test::one_list	ported	AckCollectorTest#testOneList	-
+ack_collector_test::reset	adapted	AckCollectorTest#testReset	on tokio's paused clock; a timeout answers false where Java throws
+ack_collector_test::reset_2	adapted	AckCollectorTest#testReset2	on tokio's paused clock
+ack_collector_test::reset_with_duplicate_members	ported	AckCollectorTest#testResetWithDuplicateMembers	-
+ack_collector_test::retain_all	adapted	AckCollectorTest#testRetainAll	on tokio's paused clock
+ack_collector_test::retain_all_2	adapted	AckCollectorTest#testRetainAll2	on tokio's paused clock
+ack_collector_test::suspect	ported	AckCollectorTest#testSuspect	-
+ack_collector_test::suspect_2	adapted	AckCollectorTest#testSuspect2	on tokio's paused clock
+ack_collector_test::wait_for_all_acks_no_timeout	adapted	AckCollectorTest#testWaitForAllAcksNoTimeout	on tokio's paused clock, with a deadline on the wait
+ack_collector_test::wait_for_all_acks_with_timeout	adapted	AckCollectorTest#testWaitForAllAcksWithTimeout	on tokio's paused clock
+ack_collector_test::wait_for_all_acks_with_timeout_exception	adapted	AckCollectorTest#testWaitForAllAcksWithTimeoutException	on tokio's paused clock; a timeout answers false where Java throws
+ack_collector_test::wait_for_all_acks_with_timeout_exception_2	adapted	AckCollectorTest#testWaitForAllAcksWithTimeoutException2	on tokio's paused clock; a timeout answers false where Java throws
+age_out_cache_test::contains	adapted	AgeOutCacheTest#testContains	on tokio's paused clock; tokio timers in place of the TimeScheduler of the data provider
+age_out_cache_test::expiration	adapted	AgeOutCacheTest#testExpiration	on tokio's paused clock; tokio timers in place of the TimeScheduler of the data provider, and counts the handler calls
+age_out_cache_test::gradual_expiration	adapted	AgeOutCacheTest#testGradualExpiration	on tokio's paused clock; tokio timers in place of the TimeScheduler of the data provider
+age_out_cache_test::remove_and_expiration	adapted	AgeOutCacheTest#testRemoveAndExpiration	on tokio's paused clock; tokio timers in place of the TimeScheduler of the data provider
 behaviour_5_3_test::control_messages_are_marked_dont_block_as_jgroups_marks_them	own	-	-
 bits_test::ascii_string	ported	BitsTest#testAsciiString	-
 bits_test::char	adapted	BitsTest#testChar	through the stream traits instead of a byte[] offset and a ByteBuffer
@@ -62,6 +84,10 @@ delta_view_test::our_coordinator_sends_delta_views_after_its_first_view	own	-	-
 delta_view_test::use_delta_views_false_sends_full_views	own	-	-
 discovery_lookup_test::a_member_known_only_from_the_view_is_reached	own	-	-
 discovery_lookup_test::a_member_looked_up_answers_with_its_external_address	own	-	-
+expiry_cache_test::add	ported	ExpiryCacheTest#testAdd	-
+expiry_cache_test::has_expired	adapted	ExpiryCacheTest#testHasExpired	on tokio's paused clock
+expiry_cache_test::removed_expired_elements	adapted	ExpiryCacheTest#testRemovedExpiredElements	on tokio's paused clock, one sleep in place of the polling loop
+expiry_cache_test::replace_expired_element	adapted	ExpiryCacheTest#testReplaceExpiredElement	on tokio's paused clock, one sleep in place of the polling loop
 failure_detection_test::a_killed_node_is_suspected_and_dropped_from_the_view	own	-	-
 failure_detection_test::are_you_dead_i_am_not_dead_cancels_a_false_suspicion	own	-	-
 failure_detection_test::asymmetric_partitions_a_with_both_and_b_alone_merge	adapted	GMS_MergeTest#testMergeAsymmetricPartitions2	SHARED_LOOPBACK stack; the partitions are made by installing views
@@ -98,6 +124,13 @@ join_delay_test::delayed_join_response_within_the_first_wait_needs_no_retry	own	
 join_delay_test::literal_delayed_join_response_and_response2	adapted	JoinTest#testDelayedJoinResponse,JoinTest#testDelayedJoinResponse2	delays scaled down; one test covers two methods with the same arguments
 join_delay_test::literal_delayed_join_response3	adapted	JoinTest#testDelayedJoinResponse3	delays scaled down
 join_delay_test::literal_delayed_join_response4	adapted	JoinTest#testDelayedJoinResponse4	delays scaled down
+lazy_removal_cache_test::add	ported	LazyRemovalCacheTest#testAdd	-
+lazy_removal_cache_test::removal_on_exceeding_max_size	ported	LazyRemovalCacheTest#testRemovalOnExceedingMaxSize	-
+lazy_removal_cache_test::removal_on_exceeding_max_size_and_max_time	adapted	LazyRemovalCacheTest#testRemovalOnExceedingMaxSizeAndMaxTime	on tokio's paused clock
+lazy_removal_cache_test::remove_all	ported	LazyRemovalCacheTest#testRemoveAll	-
+lazy_removal_cache_test::remove_and_add	ported	LazyRemovalCacheTest#testRemoveAndAdd	-
+lazy_removal_cache_test::retain_all	ported	LazyRemovalCacheTest#testRetainAll	-
+lazy_removal_cache_test::values_iterator	ported	LazyRemovalCacheTest#testValuesIterator	-
 leave_test::concurrent_leaves_of_eight	adapted	BaseLeaveTest#testConcurrentLeaves8	SHARED_LOOPBACK stack without failure detection, leave_timeout raised
 leave_test::concurrent_leaves_of_two	adapted	BaseLeaveTest#testConcurrentLeaves2	SHARED_LOOPBACK stack without failure detection, leave_timeout raised
 leave_test::coordinator_leave_hands_over_to_the_next_member	adapted	BaseLeaveTest#testCoordLeave	SHARED_LOOPBACK stack without failure detection, leave_timeout raised
@@ -613,8 +646,8 @@ lib::util::table::tests::resize_after_purge_reclaims_purged_rows_instead_of_grow
 lib::util::table::tests::resize_with_purge	ported	TableTest#testResizeWithPurge	-
 lib::util::table::tests::resize_with_purge_and_get_of_non_existing_element	ported	TableTest#testResizeWithPurgeAndGetOfNonExistingElement	-
 lib::util::table::tests::resize_with_purge_keeps_purged_seqnos_gone_after_the_resize	ported	TableTest#testResizeWithPurge2	-
-lib::util::table::tests::seqno_overflow_across_zero	own	-	-
-lib::util::table::tests::seqno_overflow_near_i64_max	own	-	-
+lib::util::table::tests::seqno_overflow_across_zero	ported	TableTest#testSeqnoOverflow	-
+lib::util::table::tests::seqno_overflow_near_i64_max	ported	TableTest#testSeqnoOverflow	-
 lib::util::table::tests::stream	ported	TableTest#testStream	-
 lib::wire::address::tests::address_list_roundtrips_and_sizes_exactly	own	-	-
 lib::wire::address::tests::compare_to_is_total_over_every_address_kind	own	-	-
@@ -789,9 +822,25 @@ overlapping_unicast_merge_test::with_everyone_having_a_singleton_view	adapted	Ov
 overlapping_unicast_merge_test::with_view_a	adapted	OverlappingUnicastMergeTest#testWithViewA	SHARED_LOOPBACK; the injected view also replaces the GMS view
 overlapping_unicast_merge_test::with_view_bc	adapted	OverlappingUnicastMergeTest#testWithViewBC	SHARED_LOOPBACK; the injected view also replaces the GMS view
 overlapping_unicast_merge_test::with_view_c	adapted	OverlappingUnicastMergeTest#testWithViewC	SHARED_LOOPBACK; the injected view also replaces the GMS view
+promise_test::get_result_no_timeout	adapted	PromiseTest#testGetResultNoTimeout	on tokio's paused clock, with a deadline on the wait
+promise_test::get_result_no_timeout_result_already_set	adapted	PromiseTest#testGetResultNoTimeout_ResultAlreadySet	on tokio's paused clock, with a deadline on the wait
+promise_test::get_result_with_reset	ported	PromiseTest#testGetResultWithReset	-
+promise_test::get_result_with_timeout	adapted	PromiseTest#testGetResultWithTimeout	a timeout is None where Java throws
+promise_test::get_result_with_timeout_and_result_setter	adapted	PromiseTest#testGetResultWithTimeoutAndResultSetter	on tokio's paused clock
+promise_test::get_result_with_timeout_no_exception	ported	PromiseTest#testGetResultWithTimeoutNoException	-
+promise_test::get_with_result_available	ported	PromiseTest#testGetWithResultAvailable	-
+promise_test::repeated_get	adapted	PromiseTest#testRepeatedGet	asserts the two results upstream only prints
+promise_test::reset	adapted	PromiseTest#testReset	on tokio's paused clock; Java's null result is Some(None)
+promise_test::reset_2	adapted	PromiseTest#testReset2	on tokio's paused clock; Java's null result is Some(None)
 reliability_test::channel_keeps_working_across_several_stable_gossip_rounds	own	-	-
 reliability_test::multicast_delivery_survives_reordering_and_loss	own	-	-
 reliability_test::unicast_delivery_survives_reordering_and_loss	own	-	-
+response_collector_test::add	ported	ResponseCollectorTest#testAdd	-
+response_collector_test::add_non_existent_keys	ported	ResponseCollectorTest#testAddNonExistentKeys	-
+response_collector_test::wait_for_all_responses	adapted	ResponseCollectorTest#testWaitForAllResponses	on tokio's paused clock
+response_collector_test::wait_for_all_responses_and_get_results	adapted	ResponseCollectorTest#testWaitForAllResponsesAndGetResults	on tokio's paused clock
+response_collector_test::wait_for_all_responses_and_reset	adapted	ResponseCollectorTest#testWaitForAllResponsesAndReset	on tokio's paused clock
+response_collector_test::wait_for_all_responses_and_timeout	adapted	ResponseCollectorTest#testWaitForAllResponsesAndTimeout	on tokio's paused clock
 server_unit_test::test_connection_count_on_stop	adapted	ServerUnitTest#testConnectionCountOnStop	the TcpServer half only; there is no NioServer
 server_unit_test::test_reuse_of_connection	adapted	ServerUnitTest#testReuseOfConnection	the TcpServer half only; there is no NioServer
 server_unit_test::test_send_empty_data	adapted	ServerUnitTest#testSendEmptyData	the TcpServer half only; there is no NioServer
@@ -878,6 +927,18 @@ stream_test::utf_with_double_byte_char_2	ported	ByteArrayDataInputOutputStreamTe
 stream_test::write_bytes	ported	ByteArrayDataInputOutputStreamTest#testWriteBytes	-
 stream_test::write_chars	ported	ByteArrayDataInputOutputStreamTest#testWriteChars	-
 tcp_server_test::test_close_on_blocked_send	adapted	TcpServerTest#testCloseOnBlockedSend	asserts that stop() returns while a send is stuck; the blocked writer thread upstream guards against does not exist
+time_scheduler_test::dynamic_task_cancel	adapted	TimeSchedulerTest#testDynamicTaskCancel	a TaskHandle in place of the scheduler's Future; on tokio's paused clock
+time_scheduler_test::dynamic_task_runs_until_stopped	adapted	TimeSchedulerTest#testDynamicTask	a TaskHandle in place of the scheduler's Future; on tokio's paused clock
+time_scheduler_test::dynamic_task_with_exception	adapted	TimeSchedulerTest#testDynamicTaskWithException	a TaskHandle in place of the scheduler's Future; a panic for the exception, and none on the run that ends the task; on tokio's paused clock
+time_scheduler_test::is_done	adapted	TimeSchedulerTest#testIsDone	a TaskHandle in place of the scheduler's Future; on tokio's paused clock
+time_scheduler_test::is_done_2	adapted	TimeSchedulerTest#testIsDone2	a TaskHandle in place of the scheduler's Future; zero for the negative interval; no isCancelled() of a finished task; on tokio's paused clock
+time_scheduler_test::is_done_3	adapted	TimeSchedulerTest#testIsDone3	a TaskHandle in place of the scheduler's Future; zero for the negative interval; no isCancelled() of a finished task; on tokio's paused clock
+time_scheduler_test::repeating_task_with_exception	adapted	TimeSchedulerTest#testRepeatingTaskWithException	a TaskHandle in place of the scheduler's Future; a panic for the exception; on tokio's paused clock
+time_scheduler_test::retransmits	adapted	TimeSchedulerTest#testRetransmits	all four intervals of each task are checked; upstream passes a task at the first one that fits; on tokio's paused clock
+time_scheduler_test::scheduler_with_fixed_delay	adapted	TimeSchedulerTest#testSchedulerWithFixedDelay	a TaskHandle in place of the scheduler's Future, a fresh flag for the second schedule; on tokio's paused clock
+time_scheduler_test::stress	adapted	TimeSchedulerTest#testStress	a TaskHandle in place of the scheduler's Future; the runtime's task count in place of size()
+time_scheduler_test::task_cancellation_after_has_run	adapted	TimeSchedulerTest#testTaskCancellationAfterHasRun	a TaskHandle in place of the scheduler's Future; the runtime's task count in place of size(); on tokio's paused clock
+time_scheduler_test::task_cancellation_before_task_has_run	adapted	TimeSchedulerTest#testTaskCancellationBeforeTaskHasRun	a TaskHandle in place of the scheduler's Future; the runtime's task count in place of size(); on tokio's paused clock
 up_handler_test::a_spliced_protocol_above_the_reliable_layer_sees_both_direct_and_drain_ready_redriven_messages	own	-	-
 up_handler_test::once_an_up_handler_is_installed_receive_never_sees_anything_more	own	-	-
 class_configurator_test::add_protocol_registers_the_id_and_the_class	adapted	ClassConfiguratorTest#testAddProtocol	a class is looked up by its name, and the id's class is answered as its name

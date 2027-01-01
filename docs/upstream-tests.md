@@ -29,7 +29,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/blocks/CacheTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/blocks/CounterTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/blocks/GroupRequestTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
-| `junit-functional/blocks/LazyRemovalCacheTest` | in | not yet | type the transport reaches (timer, physical address cache) |
+| `junit-functional/blocks/LazyRemovalCacheTest` | in | adapted | type the transport reaches (timer, physical address cache) |
 | `junit-functional/blocks/LockServiceDuplicateLockTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/blocks/LockServiceTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/blocks/LockServiceWithCentralLock2Test` | out | - | FORK: in no cache-stack value |
@@ -88,8 +88,8 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/dns/DNS_PINGTest` | in | adapted | DNS_PING (the kubernetes stack) |
 | `junit-functional/protocols/dns/MockDNSResolverBuilder` | out | - | shared base or helper of other classes, no test method of its own |
 | `junit-functional/protocols/dns/MockDirContext` | out | - | shared base or helper of other classes, no test method of its own |
-| `junit-functional/tests/AckCollectorTest` | in | not yet | type of the membership protocols (view, view id, membership, digest) |
-| `junit-functional/tests/AgeOutCacheTest` | in | not yet | type the transport reaches (timer, physical address cache) |
+| `junit-functional/tests/AckCollectorTest` | in | adapted | type of the membership protocols (view, view id, membership, digest) |
+| `junit-functional/tests/AgeOutCacheTest` | in | adapted | type the transport reaches (timer, physical address cache) |
 | `junit-functional/tests/AsciiStringTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/AverageTest` | out | - | JMX and statistics only read through it |
 | `junit-functional/tests/BARRIERTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
@@ -120,7 +120,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/DiscoveryTest` | in | not yet | discovery responses and their cache |
 | `junit-functional/tests/DrainTest` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/DynamicDiscardTest` | in | adapted | failure detection: VERIFY_SUSPECT2, FD_ALL3 |
-| `junit-functional/tests/ExpiryCacheTest` | in | not yet | type the transport reaches (timer, physical address cache) |
+| `junit-functional/tests/ExpiryCacheTest` | in | adapted | type the transport reaches (timer, physical address cache) |
 | `junit-functional/tests/ExtendedUUIDTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/FCTest` | in | not yet | flow control: UFC, MFC |
 | `junit-functional/tests/FalseSuspicionTest` | out | - | `FD_SOCK` and `VERIFY_SUSPECT`, in no cache-stack value (`FD_SOCK2` and `VERIFY_SUSPECT2` are the ones they run) |
@@ -153,7 +153,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/MessageBatchDrainTest` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/MessageBatchDrainTest2` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/MessageBatchTest` | in | adapted | message batches, which the transport passes up the stack |
-| `junit-functional/tests/MessageCacheTest` | in | not yet | window and seqno types of NAKACK2 and UNICAST3 |
+| `junit-functional/tests/MessageCacheTest` | out | - | `MessageCache` only spares `UNICAST3` a retransmission: a message that arrives before its connection stays in the sender's window and is sent again until acknowledged |
 | `junit-functional/tests/MessageDispatcherRSVPTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/tests/MessageFactoryTest` | out | - | application message factory: the ports register headers and protocols, not message types |
 | `junit-functional/tests/MessageSizeTest` | in | ported | wire: marshalled types and headers |
@@ -174,7 +174,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/OwnerTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/PartialOutputStreamTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/ProgrammaticApiTest` | in | adapted | application protocols and headers, programmatic stacks |
-| `junit-functional/tests/PromiseTest` | in | not yet | type the transport reaches (timer, physical address cache) |
+| `junit-functional/tests/PromiseTest` | in | adapted | type the transport reaches (timer, physical address cache) |
 | `junit-functional/tests/PropertyConvertersTest` | in | adapted | XML configuration and property conversion |
 | `junit-functional/tests/ProtocolConfigurationTest` | in | adapted | XML configuration and property conversion |
 | `junit-functional/tests/RSVPTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
@@ -186,7 +186,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/RelayTests` | out | - | RELAY: cross-site replication, in no cache-stack value |
 | `junit-functional/tests/RequestTableTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/ResponseCollectorTaskTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
-| `junit-functional/tests/ResponseCollectorTest` | in | not yet | type of the membership protocols (view, view id, membership, digest) |
+| `junit-functional/tests/ResponseCollectorTest` | in | adapted | type of the membership protocols (view, view id, membership, digest) |
 | `junit-functional/tests/ResponsesTest` | in | adapted | discovery responses and their cache |
 | `junit-functional/tests/RingBufferSeqnoTest` | out | - | RingBuffer and the ring bundlers: no cache stack configures them |
 | `junit-functional/tests/RingBufferTest` | out | - | RingBuffer and the ring bundlers: no cache stack configures them |
@@ -207,10 +207,10 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/SizeTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/StreamableTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/SuppressCacheTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
-| `junit-functional/tests/TableTest` | in | partial 85/86 | window and seqno types of NAKACK2 and UNICAST3 |
+| `junit-functional/tests/TableTest` | in | ported | window and seqno types of NAKACK2 and UNICAST3 |
 | `junit-functional/tests/TcpServerTest` | in | adapted | TCP transport and its connections (BaseServer, TcpServer) |
 | `junit-functional/tests/ThreadPoolIncreaseTest` | out | - | JVM threads and thread pools |
-| `junit-functional/tests/TimeSchedulerTest` | in | not yet | type the transport reaches (timer, physical address cache) |
+| `junit-functional/tests/TimeSchedulerTest` | in | adapted | type the transport reaches (timer, physical address cache) |
 | `junit-functional/tests/TimeServiceTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/TupleTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/UnicastUnitTest` | in | partial 4/8 | UNICAST3 delivery, connections and retransmission |
@@ -504,3 +504,13 @@ needs the sources: `git submodule update --init upstream`.
 | `SizeTest#testFragHeader3` | `Frag3Header` is `FRAG3`'s, which is in no cache-stack value |
 | `HeadersTest#testGetHeaderWithMultipleIDs` | `Headers.getHeader(Header[], short...)` is called by no class of `upstream/src` |
 | `HeadersTest#testResize` | the growth of the Java `Header[]` by `Headers.resize`; the headers here are a `Vec` |
+| `PromiseTest#testGetResultWithTimeoutAndInterrupt` | interrupts the waiting Java thread; a tokio task cannot be interrupted, only dropped |
+| `TimeSchedulerTest#testExecute` | `TimeScheduler.execute` hands a task to the Java thread pool; the port calls `tokio::spawn` |
+| `TimeSchedulerTest#testImmediateExecution` | `TimeScheduler.execute` hands a task to the Java thread pool; the port calls `tokio::spawn` |
+| `TimeSchedulerTest#testCancel` | stopping the scheduler object and counting its queue; the port has none, every task has its own handle |
+| `TimeSchedulerTest#testShutdown` | stopping the scheduler object and counting its queue; the port has none, every task has its own handle |
+| `TimeSchedulerTest#testShutdown2` | stopping the scheduler object and counting its queue; the port has none, every task has its own handle |
+| `TimeSchedulerTest#testSchedulingTasksThenCancellingEverySecondTask` | one-shot `schedule` into the scheduler's queue; the port sleeps in the task that waits (`tokio::time::sleep`) |
+| `TimeSchedulerTest#test2Tasks` | one-shot `schedule` into the scheduler's queue; the port sleeps in the task that waits (`tokio::time::sleep`) |
+| `TimeSchedulerTest#testTasksPreemptingEachOther` | one-shot `schedule` into the scheduler's queue; the port sleeps in the task that waits (`tokio::time::sleep`) |
+| `TimeSchedulerTest#testRepeatingTask` | `scheduleAtFixedRate`: of the protocols only `FD_HOST` calls it, in no cache-stack value |
