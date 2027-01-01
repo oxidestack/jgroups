@@ -102,6 +102,20 @@ pub trait Protocol: Any + Send + Sync {
         }
     }
 
+    /// What came up in one frame, two or more messages of any sender, destination and kind. Returns what goes on. The
+    /// default hands each message to [`up_message`](Self::up_message). Called on the ported protocols only; an
+    /// application's get [`up_batch`](Self::up_batch).
+    #[doc(hidden)]
+    fn up_all<'a>(&'a self, messages: Vec<(Address, Message)>) -> BoxFuture<'a, Vec<(Address, Message)>> {
+        Box::pin(async move {
+            let mut left = Vec::with_capacity(messages.len());
+            for (sender, msg) in messages {
+                left.extend(self.up_message(sender, msg).await);
+            }
+            left
+        })
+    }
+
     /// `Protocol.up(MessageBatch)`: messages of one sender that came up together, two or more. What is left in the
     /// batch goes on. The default hands each message to [`up_message`](Self::up_message). Called on the application's
     /// protocols only.

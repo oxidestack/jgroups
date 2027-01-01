@@ -20,28 +20,74 @@ How jgroups-rs reads the attributes of a stack configuration, and which of them 
 Any `tls.*` attribute of `TCP` other than `tls.enabled="false"` is refused: TLS is given to the channel as a socket
 factory, and a setting that would be ignored is not accepted.
 
-## Attributes of `TCP` that do something
+## Attributes that do something
 
-`bind_addr`, `bind_port`, `port_range`, `external_addr`, `external_port`, `sock_conn_timeout`, `tcp_nodelay`,
-`send_buf_size`, `recv_buf_size`,
-`linger`, `use_acks`, `peer_addr_read_timeout`, `rtt.enabled`, `rtt.oob`, and `bundler.max_size`, which `frag_size` is checked
-against.
+The rest of a protocol's attributes are checked and then ignored.
 
-## Accepted without effect
-
-Every other attribute of a supported protocol is checked and then ignored. Those Infinispan's `tcp` stack sets:
-
-| Attribute | Why it has no effect |
+| Protocol | Attributes that act |
 |---|---|
-| `thread_pool.*`, `use_virtual_threads`, `thread_naming_pattern` | Java threads; the crate's tasks run on tokio |
-| `bundler_type`, `non_blocking_sends` | Java's sender queues; a message is written by the task that sends it. A bundler name JGroups does not know is refused, a class name is accepted |
-| `diag.*` | JGroups's diagnostics server is not ported: nothing listens |
-| `use_mcast_xmit` | `TCP` has no multicast |
-| `xmit_table_num_rows`, `xmit_table_msgs_per_row`, `xmit_table_max_compaction_time` | the layout of Java's retransmission table |
-| `print_local_addr` | Java prints it to standard output |
-
-Other attributes without effect may be behaviour of JGroups that is not ported: read the protocol's settings type (for
-example `GmsConfig`) for what it reads. `FD_SOCK2`'s `linger` is one of them.
+| every protocol | `id` |
+| `TCP` | `bind_addr`, `bind_port`, `port_range`, `external_addr`, `external_port`, `sock_conn_timeout`, `tcp_nodelay`, `send_buf_size`, `recv_buf_size`, `linger`, `use_acks`, `peer_addr_read_timeout`, `rtt.enabled`, `rtt.oob`, and `bundler.max_size`, which `frag_size` is checked against |
+| `SHARED_LOOPBACK` | `bundler.max_size`, as for `TCP` |
+| `TCPPING` | `initial_hosts`, `initial_hosts_file`, `port_range`, `max_dynamic_hosts`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join` |
+| `DNS_PING` | `dns_query`, `dns_record_type`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join` |
+| `FILE_PING` | `location`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join`, `remove_all_data_on_view_change`, `remove_old_coords_on_view_change`, `update_store_on_view_change`, `write_data_on_find`, `register_shutdown_hook`, `info_writer_max_writes_after_view`, `info_writer_sleep_time` |
+| `JDBC_PING2` | those of `FILE_PING`, `connection_driver`, `connection_url`, `connection_username`, `connection_password`, `call_insert_sp`, `insert_sp` and the `*_sql` statements |
+| `MERGE3` | `min_interval`, `max_interval`, `check_interval`, `max_participants_in_merge` |
+| `FD_SOCK2` | `bind_addr`, `external_addr`, `external_port`, `offset`, `port_range`, `min_port`, `max_port`, `client_bind_port`, `connect_timeout`, `suspect_msg_interval` |
+| `FD_ALL3` | `timeout`, `interval` |
+| `VERIFY_SUSPECT2` | `timeout`, `num_msgs`, `use_mcast_rsps` |
+| `NAKACK2` | `xmit_interval`, `max_xmit_req_size`, `resend_last_seqno`, `resend_last_seqno_max_times` |
+| `UNICAST3` | `ack_threshold`, `xmit_interval`, `xmits_enabled`, `max_xmit_req_size`, `max_retransmit_time`, `sync_min_interval`, `conn_expiry_timeout`, `conn_close_timeout` |
+| `STABLE` | `desired_avg_gossip`, `max_bytes` |
+| `GMS` | `join_timeout`, `leave_timeout`, `max_join_attempts`, `all_clients_retry_timeout`, `merge_timeout`, `view_ack_collection_timeout`, `use_delta_views` |
+| `UFC`, `MFC` | `max_credits`, `min_credits`, `min_threshold`, `max_block_time` |
+| `FRAG2`, `FRAG4` | `frag_size` |
+| `RED` | `enabled`, `min_threshold`, `max_threshold`, `weight_factor` |
 
 `FD_SOCK2`'s `external_addr` and `external_port` work as `TCP`'s do: they are what its server tells its peers. Members
 find each other's failure-detection port from the address the transport advertises.
+
+### `UNICAST3.ack_threshold`
+
+As in JGroups, the default is 100: a batch of at least that many messages is acknowledged at once, and fewer, or a message
+on its own, at the next `xmit_interval` tick or when the channel leaves. A sender therefore keeps what it sent for up
+to that long. `ack_threshold="1"` acknowledges everything at once.
+
+## Ignored: no difference to an application
+
+| Attribute | Why it has no effect |
+|---|---|
+| `thread_pool.*`, `async_executor.*`, `use_virtual_threads`, `thread_naming_pattern`, `time_service_interval`, `loopback_separate_thread`, `loopback_copy` | Java threads and copies; the crate's tasks run on tokio |
+| `bundler_type`, `bundler.capacity`, `bundler.drop_when_full`, `non_blocking_sends`, `max_send_queue` | Java's sender queues; a message is written by the task that sends it, and none is dropped for a full queue. A bundler name JGroups does not know is refused, a class name is accepted |
+| `buffered_input_stream_size`, `buffered_output_stream_size` | the buffers of Java's streams |
+| `diag.*` | JGroups's diagnostics server is not ported: nothing listens |
+| `stats`, `msg_stats.enabled`, `rtt.num_reqs`, `rtt.size`, `rtt.timeout`, `num_prev_mbrs`, `num_prev_views` | what JMX shows and starts |
+| `level`, `log_*`, `suppress_time_*`, `print_local_addr`, `print_physical_addrs`, `print_view_details` | what Java logs and prints |
+| `ergonomics`, `policies`, `after_creation_hook`, `local_transport_class`, `msg_factory_class`, `datasource_injecter_class` | Java classes and hooks |
+| `xmit_table_*` | the layout of Java's retransmission table |
+| `NAKACK2.use_mcast_xmit`, `use_mcast_xmit_req` | `TCP` has no multicast |
+| `UNICAST3.loopback` | a message to oneself never goes down the stack here |
+| `max_batch_size` of `NAKACK2` and `UNICAST3` | how many delivered messages Java passes up in one batch; only an application's `up_batch` could tell |
+| `GMS.max_leave_attempts` | JGroups 5.3.16 does not read it either |
+| `GMS.use_flush_if_present` | `FLUSH` is not ported |
+| `async_discovery`, `async_discovery_use_separate_thread_per_request`, `use_disk_cache` | how Java runs a discovery; there is no persistent cache |
+
+## Ignored: behaviour of JGroups that is not ported
+
+| Attribute | What JGroups does with it |
+|---|---|
+| `TCP.max_length` | refuses a frame longer than this |
+| `TCP.conn_expire_time`, `reaper_interval` | closes connections idle for that long |
+| `TCP.client_bind_addr`, `client_bind_port`, `defer_client_bind_addr` | the local address of an outgoing connection |
+| `TCP.message_processing_policy` | a class that decides which thread delivers a message |
+| `TCP.receive_interfaces`, `receive_on_all_interfaces` | for multicast sockets |
+| `TCP.logical_addr_cache_*`, `who_has_cache_timeout` | how long the address of a member is remembered, and how often it is asked for |
+| `FD_SOCK2.linger` | `SO_LINGER` of its sockets |
+| `NAKACK2.become_server_queue_size` | how many multicasts are kept while joining |
+| `NAKACK2.xmit_from_random_member`, `discard_delivered_msgs` | asks any member for a lost message instead of its sender, and keeps delivered ones for that |
+| `NAKACK2.max_rebroadcast_timeout` | how long a flush waits for the missing messages |
+| `GMS.membership_change_policy` | a class that orders the members of a view |
+| `stagger_timeout`, `discovery_rsp_expiry_time`, `max_members_in_discovery_request` | delays, expiry and size of discovery messages |
+| `DNS_PING.dns_address`, `dns_context_factory`, `probe_transport_ports` | the DNS server to ask, and the ports tried besides those of an `SRV` record |
+| `JDBC_PING2.datasource_jndi_name` | a Java data source |

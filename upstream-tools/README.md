@@ -148,6 +148,16 @@ milliseconds time attributes with a unit suffix are read as, and the addresses `
 upstream-tools/behaviour-probe/regenerate.sh   # requires Docker only
 ```
 
+## attribute-probe
+
+Produces `tests/vectors/attributes.vectors` from the real JGroups: what `UNICAST3` sends, and when, for values of
+`ack_threshold`, `xmits_enabled`, `sync_min_interval` and `max_retransmit_time`, and what `VERIFY_SUSPECT2` sends for values
+of `num_msgs` and `use_mcast_rsps`. The tests of `src/protocols/unicast3.rs` and `verify_suspect2.rs` read it.
+
+```sh
+upstream-tools/attribute-probe/regenerate.sh   # requires Docker only
+```
+
 ## frag4-probe and red-probe
 
 Produce `tests/vectors/frag4.vectors` (what `FRAG4` of the real JGroups sends for a message and passes up again, byte for

@@ -211,6 +211,14 @@ pub(super) fn plan_chain(stack: &ProtocolStack) -> Result<(Planned, Vec<Planned>
     }
 
     sanity_check(&order)?;
+    // `UNICAST3.init`
+    let without_xmits = order.iter().find(|p| p.is("UNICAST3")).and_then(|p| p.config.as_ref()?.get("xmits_enabled")) == Some("false");
+    if without_xmits && order.iter().any(|p| p.name == "RED") {
+        return Err(BuildError(
+            "found RED: when retransmission is disabled (xmits_enabled=false), this can lead to message loss. Please remove RED or enable retransmission"
+                .into(),
+        ));
+    }
     Ok((transport, order))
 }
 
@@ -248,6 +256,15 @@ mod tests {
             let e = plan(&format!("<config><TCP/><TCPPING/><{name}/><GMS/></config>")).unwrap_err();
             assert!(e.starts_with(&format!("unsupported protocol {name}: jgroups-rs runs TCP, SHARED_LOOPBACK, TCPPING")), "{e}");
         }
+    }
+
+    // The text is `UNICAST3.init`'s.
+    #[test]
+    fn red_without_retransmission_is_refused() {
+        let stack = |xmits: &str| plan(&format!("<config><TCP/><RED/><TCPPING/><UNICAST3 xmits_enabled=\"{xmits}\"/><GMS/></config>"));
+        let e = stack("false").unwrap_err();
+        assert!(e.starts_with("found RED: when retransmission is disabled (xmits_enabled=false), this can lead to message loss."), "{e}");
+        assert!(stack("true").is_ok());
     }
 
     #[test]

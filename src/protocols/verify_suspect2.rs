@@ -38,13 +38,16 @@ use crate::wire::message::{self, Message};
 pub struct VerifySuspect2Config {
     /// `VERIFY_SUSPECT2.timeout`: how long a suspected member has to answer (default 1000 ms).
     pub timeout: Duration,
-    /// `VERIFY_SUSPECT2.num_msgs`: how many are-you-dead messages are sent (default 1).
+    /// `VERIFY_SUSPECT2.num_msgs`: how many are-you-dead messages are sent, and how many answers to one (default 1).
     pub num_msgs: u32,
+    /// `VERIFY_SUSPECT2.use_mcast_rsps` (default false): whether the answer to an are-you-dead message goes to every
+    /// member instead of the one that asked.
+    pub use_mcast_rsps: bool,
 }
 
 impl Default for VerifySuspect2Config {
     fn default() -> VerifySuspect2Config {
-        VerifySuspect2Config { timeout: Duration::from_millis(1000), num_msgs: 1 }
+        VerifySuspect2Config { timeout: Duration::from_millis(1000), num_msgs: 1, use_mcast_rsps: false }
     }
 }
 
@@ -57,6 +60,9 @@ impl VerifySuspect2Config {
         }
         if let Some(v) = cfg.get("num_msgs").and_then(|v| v.parse().ok()) {
             out.num_msgs = v;
+        }
+        if let Some(v) = cfg.get("use_mcast_rsps").and_then(|v| v.parse().ok()) {
+            out.use_mcast_rsps = v;
         }
         out
     }
@@ -159,9 +165,7 @@ impl VerifySuspect2 {
             self.start_task().await; // start the timer before the ARE_YOU_DEAD messages go out
         }
         for mbr in &mbrs {
-            for _ in 0..self.config.num_msgs.max(1) {
-                self.send_verify(mbr, VERIFY_ARE_YOU_DEAD).await;
-            }
+            self.send_verify(Some(mbr), VERIFY_ARE_YOU_DEAD).await;
         }
     }
 
@@ -203,16 +207,23 @@ impl VerifySuspect2 {
         }
     }
 
-    async fn send_verify(&self, dest: &Address, kind: i16) {
-        let Some(physical) = self.tcp.physical_for(dest).await else { return };
-        let mut msg = Message::empty(Some(dest.clone()));
+    /// Sends `num_msgs` messages of this kind, to every member without a `dest`.
+    async fn send_verify(&self, dest: Option<&Address>, kind: i16) {
+        let physical = match dest {
+            Some(dest) => match self.tcp.physical_for(dest).await {
+                Some(physical) => Some(physical),
+                None => return,
+            },
+            None => None,
+        };
+        let mut msg = Message::empty(dest.cloned());
         msg.src = Some(self.local_logical.clone());
-        msg.set_flag(message::FLAG_OOB);
         msg.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
         msg.put_header(PROT_ID_VERIFY_SUSPECT2, HeaderValue::Verify(VerifyHeader { kind, from: Some(self.local_logical.clone()) }));
-        let _ = self.tcp.send_wire(Some(&physical), &msg).await;
+        for _ in 0..self.config.num_msgs.max(1) {
+            let _ = self.tcp.send_wire(physical.as_ref(), &msg).await;
+        }
     }
-
 }
 
 impl SuspectTarget for VerifySuspect2 {
@@ -247,7 +258,7 @@ impl Protocol for VerifySuspect2 {
             match hdr.kind {
                 VERIFY_ARE_YOU_DEAD => {
                     if let Some(from) = hdr.from {
-                        self.send_verify(&from, VERIFY_I_AM_NOT_DEAD).await;
+                        self.send_verify((!self.config.use_mcast_rsps).then_some(&from), VERIFY_I_AM_NOT_DEAD).await;
                     }
                 }
                 VERIFY_I_AM_NOT_DEAD => {
@@ -288,7 +299,7 @@ mod tests {
         let called = Arc::new(AtomicBool::new(false));
         let reported = Arc::new(Mutex::new(Vec::new()));
         let target: Arc<dyn SuspectTarget> = Arc::new(RecordingTarget(called.clone(), reported.clone()));
-        let config = VerifySuspect2Config { timeout: Duration::from_millis(timeout_ms), num_msgs: 1 };
+        let config = VerifySuspect2Config { timeout: Duration::from_millis(timeout_ms), ..Default::default() };
         let ver = VerifySuspect2::new(local, Arc::new(sl), config);
         ver.set_target(target);
         (ver, called, reported)
@@ -333,6 +344,57 @@ mod tests {
         // test in tests/failure_detection_test.rs instead.
     }
 
+    /// Notes each message sent as `AttributeProbe.verify` prints it.
+    struct Below(Address, std::sync::Mutex<Vec<String>>);
+    impl Transport for Below {
+        fn local_address(&self) -> &Address {
+            &self.0
+        }
+        fn remember_physical<'a>(&'a self, _logical: Address, _physical: Address) -> BoxFuture<'a, ()> {
+            Box::pin(std::future::ready(()))
+        }
+        fn physical_for<'a>(&'a self, logical: &'a Address) -> BoxFuture<'a, Option<Address>> {
+            Box::pin(std::future::ready(Some(logical.clone())))
+        }
+        fn send_wire<'a>(&'a self, physical: Option<&'a Address>, msg: &'a Message) -> BoxFuture<'a, std::io::Result<()>> {
+            let Some(HeaderValue::Verify(h)) = msg.get_header(PROT_ID_VERIFY_SUSPECT2) else { panic!("no header") };
+            let kind = if h.kind == VERIFY_ARE_YOU_DEAD { "ARE_YOU_DEAD" } else { "I_AM_NOT_DEAD" };
+            assert_eq!(physical, msg.dest.as_ref());
+            let to = if msg.dest.is_none() { "all" } else { "peer" };
+            self.1.lock().unwrap().push(format!("[{kind}] to {to} flags={}", msg.flags));
+            Box::pin(std::future::ready(Ok(())))
+        }
+        fn decode_received(&self, _sender: Address, _bytes: &[u8]) -> Option<(Address, Message)> {
+            None
+        }
+        fn stop<'a>(&'a self) -> BoxFuture<'a, ()> {
+            Box::pin(std::future::ready(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn num_msgs_and_use_mcast_rsps_send_what_the_jar_sends() {
+        let vectors: Vec<Vec<&str>> =
+            include_str!("../../tests/vectors/attributes.vectors").lines().filter(|l| l.starts_with("num_msgs=")).map(|l| l.split('\t').collect()).collect();
+        assert!(!vectors.is_empty());
+        for lines in vectors.chunk_by(|a, b| a[0] == b[0]) {
+            let mut attributes = ProtocolConfig::new("VERIFY_SUSPECT2");
+            attributes.attrs.extend(lines[0][0].split(',').map(|a| a.split_once('=').unwrap()).map(|(k, v)| (k.to_string(), v.to_string())));
+            let below = Arc::new(Below(a(1), Default::default()));
+            let ver = VerifySuspect2::new(a(1), below.clone(), VerifySuspect2Config::from_protocol_config(&attributes));
+            let sent = || std::mem::take(&mut *below.1.lock().unwrap());
+            let expected = |step: &str| lines.iter().filter(|l| l[1] == step).map(|l| l[2]).collect::<Vec<_>>();
+
+            let mut msg = Message::empty(Some(a(1)));
+            msg.put_header(PROT_ID_VERIFY_SUSPECT2, HeaderValue::Verify(VerifyHeader { kind: VERIFY_ARE_YOU_DEAD, from: Some(a(9)) }));
+            ver.up_message(a(9), msg).await;
+            assert_eq!(sent(), expected("asked"), "{}", lines[0][0]);
+
+            ver.verify_suspect(vec![a(9)]).await;
+            assert_eq!(sent(), expected("suspect"), "{}", lines[0][0]);
+        }
+    }
+
     #[tokio::test]
     async fn view_change_drops_suspects_no_longer_in_the_view() {
         let (ver, called, _) = harness(20);
@@ -368,7 +430,7 @@ mod tests {
         let local = a(1);
         let (sl, _rx) = SharedLoopback::new(local.clone(), Arc::new(AtomicBool::new(false)));
         let map = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
-        let ver = VerifySuspect2::new(local, Arc::new(sl), VerifySuspect2Config { timeout: Duration::from_millis(timeout_ms), num_msgs: 1 });
+        let ver = VerifySuspect2::new(local, Arc::new(sl), VerifySuspect2Config { timeout: Duration::from_millis(timeout_ms), ..Default::default() });
         ver.set_target(Arc::new(TimingTarget(std::time::Instant::now(), map.clone())));
         (ver, map)
     }
@@ -392,7 +454,7 @@ mod tests {
         let local = a(1);
         let (sl, _rx) = SharedLoopback::new(local.clone(), Arc::new(AtomicBool::new(false)));
         let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let ver = VerifySuspect2::new(local, Arc::new(sl), VerifySuspect2Config { timeout: Duration::from_millis(300), num_msgs: 1 });
+        let ver = VerifySuspect2::new(local, Arc::new(sl), VerifySuspect2Config { timeout: Duration::from_millis(300), ..Default::default() });
         ver.set_target(Arc::new(BatchTarget(calls.clone(), std::time::Instant::now())));
         ver.clone().verify_suspect(vec![a(2)]).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
