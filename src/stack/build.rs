@@ -65,7 +65,7 @@ use crate::transport::bundler::BundlerConfig;
 use crate::transport::discard::Discard;
 use crate::transport::shared_loopback::{SharedLoopback, SharedLoopbackDiscovery};
 use crate::transport::tcp::server::Received;
-use crate::transport::tcp::{Tcp, TcpConfig};
+use crate::transport::tcp::{Tcp, TcpConfig, sock_conn_timeout};
 use crate::transport::Transport;
 use crate::wire::address::Address;
 
@@ -150,7 +150,9 @@ pub async fn build_stack(protocols: &StackConfig, local_logical: Address) -> Res
     let order = plan_chain(protocols, false)?;
 
     let tcp_config = TcpConfig::from_protocol_config(tcp_cfg).map_err(|e| BuildError(e.to_string()))?;
+    let connect_timeout = sock_conn_timeout(tcp_cfg).map_err(|e| BuildError(e.to_string()))?;
     let (tcp, up_rx) = Tcp::bind(&tcp_config).await?;
+    tcp.set_sock_conn_timeout(connect_timeout);
     let tcp = Arc::new(tcp);
 
     let is_coord = Arc::new(AtomicBool::new(false));
