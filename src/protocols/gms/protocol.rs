@@ -1252,8 +1252,12 @@ impl Protocol for Gms {
                     // its own first view forever, having silently dropped a later, valid `VIEW` for
                     // a concurrent joiner because `self.state.view` was still `None` at the moment
                     // it was checked.
-                    self.try_install_join_rsp(&rsp).await;
+                    // A coordinator ignores it (`CoordGmsImpl` does not override `handleJoinResponse`), and a
+                    // client with no view and no join under way installs none (`ClientGmsImpl` only wakes `join`).
                     let slot = self.join_promise.lock().await.clone();
+                    if !self.is_coord().await && (slot.is_some() || self.state.lock().await.view.is_some()) {
+                        self.try_install_join_rsp(&rsp).await;
+                    }
                     if let Some(p) = slot {
                         p.set_result(rsp).await;
                     }
@@ -1518,5 +1522,30 @@ mod tests {
         let (sender, bytes) = peer_rx.recv().await.unwrap();
         let (_, msg) = peer.decode_received(sender, &bytes).unwrap();
         assert_eq!(msg.flags, want);
+    }
+
+    /// `CoordGmsImpl` does not override `GmsImpl.handleJoinResponse`: a coordinator ignores a `JOIN_RSP`, as the late
+    /// one of a join it gave up on.
+    #[tokio::test]
+    async fn a_coordinator_ignores_a_late_join_response() {
+        let (tcp, _rx) = bind().await;
+        let local = Address::random_uuid();
+        let unicast3 = Arc::new(Unicast3::new(local.clone(), tcp.clone(), Unicast3Config::default()));
+        let discovery = Arc::new(OneAnswer { coords: Vec::new(), rounds: AtomicUsize::new(0) });
+        let gms = Arc::new(Gms::new(local.clone(), tcp.clone(), discovery, GmsConfig::default(), Arc::new(AtomicBool::new(false)), Vec::new(), unicast3));
+        let alone = gms.join("late-rsp").await.unwrap();
+
+        let old = Address::random_uuid();
+        let view = View::create(old.clone(), 7, vec![old.clone(), local.clone()]);
+        let digest = Digest { entries: vec![(old.clone(), 0, 0), (local.clone(), 0, 0)] };
+        let mut payload = vec![1u8];
+        JoinRsp::success(view, digest).write_to(&mut payload);
+        let mut msg = Message::bytes(Some(local), payload);
+        msg.src = Some(old);
+        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(GmsHeader::new(GMS_JOIN_RSP)));
+        gms.up_message(tcp.local_address().clone(), msg).await;
+
+        assert_eq!(gms.view().await, Some(alone));
+        assert!(gms.is_coord().await);
     }
 }
