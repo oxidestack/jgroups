@@ -49,7 +49,7 @@ use crate::wire::ids::PROT_ID_DNS_PING;
 use crate::wire::message::{Message, Payload};
 
 use super::resolver::{DnsRecordType, DnsResolver, SystemDnsResolver};
-use super::{handle_ping_message, send_discovery_requests, Discovery, DiscoveryEvent, PingData, Responses};
+use super::{handle_ping_message, remember_member, send_discovery_requests, Discovery, DiscoveryEvent, PingData, Responses};
 
 // ==================================================================================
 // DnsPingConfig: the @Property surface + findMembers's pure target-resolution logic
@@ -265,9 +265,7 @@ impl DnsPing {
             DiscoveryEvent::Response(data) | DiscoveryEvent::RequestAnswered(Some(data)) | DiscoveryEvent::RequestIgnored(Some(data)) => data,
             DiscoveryEvent::RequestAnswered(None) | DiscoveryEvent::RequestIgnored(None) | DiscoveryEvent::ClusterMismatch | DiscoveryEvent::Malformed => return,
         };
-        if let Some(sender) = &data.sender {
-            self.tcp.remember_physical(sender.clone(), sender_physical).await;
-        }
+        remember_member(&self.tcp, &data, msg.src.as_ref(), sender_physical).await;
         if let Some(tx) = &*self.response_tx.lock().await {
             let _ = tx.send(data);
         }
