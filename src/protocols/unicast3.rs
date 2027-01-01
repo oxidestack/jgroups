@@ -457,7 +457,7 @@ impl Unicast3 {
         }
     }
 
-    /// `UNICAST3.expired`, called by `AgeOutCache` in JGroups: closes the connections to addresses that have been
+    /// `UNICAST3.expired`, which JGroups calls from an `AgeOutCache`: closes the connections to addresses that have been
     /// outside the view for `max_retransmit_time`.
     async fn close_non_members(&self) {
         let mut st = self.state.lock().await;

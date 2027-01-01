@@ -19,10 +19,6 @@ ack_collector_test::wait_for_all_acks_no_timeout	adapted	AckCollectorTest#testWa
 ack_collector_test::wait_for_all_acks_with_timeout	adapted	AckCollectorTest#testWaitForAllAcksWithTimeout	on tokio's paused clock
 ack_collector_test::wait_for_all_acks_with_timeout_exception	adapted	AckCollectorTest#testWaitForAllAcksWithTimeoutException	on tokio's paused clock; a timeout answers false where Java throws
 ack_collector_test::wait_for_all_acks_with_timeout_exception_2	adapted	AckCollectorTest#testWaitForAllAcksWithTimeoutException2	on tokio's paused clock; a timeout answers false where Java throws
-age_out_cache_test::contains	adapted	AgeOutCacheTest#testContains	on tokio's paused clock; tokio timers in place of the TimeScheduler of the data provider
-age_out_cache_test::expiration	adapted	AgeOutCacheTest#testExpiration	on tokio's paused clock; tokio timers in place of the TimeScheduler of the data provider, and counts the handler calls
-age_out_cache_test::gradual_expiration	adapted	AgeOutCacheTest#testGradualExpiration	on tokio's paused clock; tokio timers in place of the TimeScheduler of the data provider
-age_out_cache_test::remove_and_expiration	adapted	AgeOutCacheTest#testRemoveAndExpiration	on tokio's paused clock; tokio timers in place of the TimeScheduler of the data provider
 behaviour_5_3_test::control_messages_are_marked_dont_block_as_jgroups_marks_them	own	-	-
 bits_test::ascii_string	ported	BitsTest#testAsciiString	-
 bits_test::char	adapted	BitsTest#testChar	through the stream traits instead of a byte[] offset and a ByteBuffer
