@@ -1,6 +1,9 @@
-//! Adapted port of `upstream/tests/junit-functional/org/jgroups/tests/TcpServerTest.java`
-//! (`testCloseOnBlockedSend`, guarding JGRP-2350: closing a connection whose peer never reads must
-//! not hang forever).
+//! Ports of the `TcpServer` tests of JGroups 5.3.16: `ServerTests` and `ServerTest` (their `NioServer` rows are not
+//! run: `TCP_NIO2` is in no cache-stack value), and `TcpServerTest#testCloseOnBlockedSend`.
+//!
+//! The port's servers always tell each other their address (`use_peer_connections`, which `TCP` sets).
+//!
+//! `testCloseOnBlockedSend` guards JGRP-2350: closing a connection whose peer never reads must not hang forever.
 //!
 //! **Adaptation, and why:** upstream's regression is specific to blocking I/O (`TcpConnection`
 //! wraps a plain `Socket`; a writer *thread* blocks inside `OutputStream.write()` once the kernel
@@ -13,12 +16,183 @@
 //! while a connection to an unresponsive peer has a send stuck against a full socket buffer —
 //! i.e. one slow peer cannot wedge shutdown of the whole server.
 
-use std::io::Read;
-use std::net::{Ipv4Addr, TcpListener as StdTcpListener};
+use std::io::{self, Read};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener as StdTcpListener};
+use std::sync::Arc;
 use std::time::Duration;
 
-use jgroups::transport::tcp::server::TcpServer;
+use jgroups::stack::BoxFuture;
+use jgroups::transport::tcp::server::{Received, TcpServer};
+use jgroups::transport::tcp::socket::{Connection, Listener, PlainSockets, SocketFactory, SocketOptions};
 use jgroups::wire::address::Address;
+use tokio::sync::{mpsc, Barrier};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// A server on loopback and what it received.
+struct Node {
+    server: Arc<TcpServer>,
+    received: mpsc::UnboundedReceiver<Received>,
+}
+
+impl Node {
+    fn address(&self) -> &Address {
+        self.server.local_address()
+    }
+
+    async fn send(&self, message: &str, to: &Node) {
+        self.server.send(Some(to.address()), message.as_bytes()).await.unwrap();
+    }
+
+    async fn next(&mut self) -> String {
+        let (_, bytes) = tokio::time::timeout(WAIT, self.received.recv()).await.expect("nothing received").unwrap();
+        String::from_utf8(bytes).unwrap()
+    }
+}
+
+async fn node(sockets: Arc<dyn SocketFactory>) -> Node {
+    let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let (server, received) = TcpServer::bind_with(sockets, ip, 0, 0, false, true).await.unwrap();
+    Node { server, received }
+}
+
+fn port(address: &Address) -> u16 {
+    match address {
+        Address::IpAddress { port, .. } => *port,
+        other => panic!("not an IpAddress: {other:?}"),
+    }
+}
+
+/// A and B with A the smaller address, as `setup` asserts.
+async fn pair(sockets: Arc<dyn SocketFactory>) -> (Node, Node) {
+    let (a, b) = (node(sockets.clone()).await, node(sockets).await);
+    if port(a.address()) < port(b.address()) { (a, b) } else { (b, a) }
+}
+
+async fn wait_for_open_conns(expected: usize, servers: [&Node; 2]) {
+    let _ = tokio::time::timeout(Duration::from_secs(5), async {
+        for node in servers {
+            while node.server.num_open_connections().await != expected {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        }
+    })
+    .await;
+    for node in servers {
+        assert_eq!(node.server.num_open_connections().await, expected);
+    }
+}
+
+async fn stop(nodes: [&Node; 2]) {
+    for node in nodes {
+        node.server.stop().await;
+    }
+}
+
+// ServerTests#testStart
+#[tokio::test]
+async fn start() {
+    let (a, b) = pair(Arc::new(PlainSockets)).await;
+    assert!(!a.server.connection_established_to(b.address()).await && !b.server.connection_established_to(a.address()).await);
+    assert_eq!((a.server.num_connections().await, b.server.num_connections().await), (0, 0));
+    stop([&a, &b]).await;
+}
+
+// ServerTests#testSimpleSend
+#[tokio::test]
+async fn simple_send() {
+    let (a, mut b) = pair(Arc::new(PlainSockets)).await;
+    a.send("a.req", &b).await;
+    assert_eq!(b.next().await, "a.req");
+    stop([&a, &b]).await;
+}
+
+// ServerTests#testSimpleConnection
+#[tokio::test]
+async fn simple_connection() {
+    let (mut a, mut b) = pair(Arc::new(PlainSockets)).await;
+    a.send("hello", &b).await;
+    wait_for_open_conns(1, [&a, &b]).await;
+    assert_eq!(b.next().await, "hello");
+
+    b.send("hello", &a).await;
+    wait_for_open_conns(1, [&a, &b]).await;
+    assert_eq!(a.next().await, "hello");
+    stop([&a, &b]).await;
+}
+
+// ServerTests#testConcurrentConnect
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_connect() {
+    const NUM_SENDERS: usize = 50;
+    let (a, mut b) = pair(Arc::new(PlainSockets)).await;
+    let latch = Arc::new(Barrier::new(NUM_SENDERS));
+    let senders: Vec<_> = (0..NUM_SENDERS)
+        .map(|i| {
+            let (server, dest, latch) = (a.server.clone(), b.address().clone(), latch.clone());
+            tokio::spawn(async move {
+                latch.wait().await;
+                server.send(Some(&dest), i.to_string().as_bytes()).await.unwrap();
+            })
+        })
+        .collect();
+    for sender in senders {
+        tokio::time::timeout(WAIT, sender).await.unwrap().unwrap();
+    }
+    let mut list = Vec::new();
+    for _ in 0..NUM_SENDERS {
+        list.push(b.next().await);
+    }
+    list.sort();
+    let mut ids: Vec<String> = (0..NUM_SENDERS).map(|i| i.to_string()).collect();
+    ids.sort();
+    assert_eq!(list, ids);
+    stop([&a, &b]).await;
+}
+
+/// `ServerTest.testConcurrentConnect`'s first rendezvous (`conf/scripts/ServerTest`): neither server connects before
+/// both are about to.
+struct Rendezvous(Barrier);
+
+impl SocketFactory for Rendezvous {
+    fn bind(&self, addr: SocketAddr, options: SocketOptions) -> BoxFuture<'_, io::Result<Box<dyn Listener>>> {
+        Box::pin(async move { PlainSockets.bind(addr, options).await })
+    }
+
+    fn connect(&self, addr: SocketAddr, options: SocketOptions) -> BoxFuture<'_, io::Result<Connection>> {
+        Box::pin(async move {
+            self.0.wait().await;
+            PlainSockets.connect(addr, options).await
+        })
+    }
+}
+
+// ServerTest#testConcurrentConnect
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_connect_of_both_peers() {
+    let (mut a, mut b) = pair(Arc::new(Rendezvous(Barrier::new(2)))).await;
+    let sender = |from: &Node, to: &Node, message: &'static str| {
+        let (server, dest) = (from.server.clone(), to.address().clone());
+        // upstream's `send` prints what fails
+        tokio::spawn(async move { drop(server.send(Some(&dest), message.as_bytes()).await) })
+    };
+    let (first, second) = (sender(&a, &b, "a.req"), sender(&b, &a, "b.req"));
+    tokio::time::timeout(WAIT, first).await.expect("A's send hangs").unwrap();
+    tokio::time::timeout(WAIT, second).await.expect("B's send hangs").unwrap();
+    wait_for_open_conns(1, [&a, &b]).await;
+
+    assert_eq!(a.next().await, "b.req");
+    // one more from A arrives behind whatever of its first send survived
+    a.send("last", &b).await;
+    let mut list_b = vec![b.next().await];
+    while list_b.last().is_some_and(|m| m != "last") {
+        list_b.push(b.next().await);
+    }
+    assert!(list_b == ["last"] || list_b == ["a.req", "last"], "list B={list_b:?}");
+    assert!(a.received.try_recv().is_err());
+    wait_for_open_conns(1, [&a, &b]).await;
+    stop([&a, &b]).await;
+}
 
 #[tokio::test]
 async fn test_close_on_blocked_send() {

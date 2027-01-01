@@ -244,3 +244,67 @@ impl Protocol for TcpPing {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::channel::JChannel;
+
+    async fn channel(initial_hosts: &str) -> JChannel {
+        let xml = format!(
+            "<config><TCP bind_addr=\"127.0.0.1\" bind_port=\"0\" port_range=\"0\"/>\
+             <TCPPING initial_hosts=\"{initial_hosts}\" port_range=\"0\"/><pbcast.NAKACK2/><UNICAST3/><pbcast.STABLE/>\
+             <pbcast.GMS join_timeout=\"1000\"/></config>"
+        );
+        let channel = JChannel::new(&xml).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), channel.connect("cluster")).await.unwrap().unwrap();
+        channel
+    }
+
+    /// `DiscoveryTest.testLeak` (JGRP-1983): no discovery stays in the table of running ones.
+    async fn leak_from(initiator: usize) {
+        let a = channel("").await;
+        let Address::IpAddress { port, .. } = *a.physical_address() else { panic!("no port") };
+        let hosts = format!("127.0.0.1[{port}]");
+        let channels = [a, channel(&hosts).await, channel(&hosts).await, channel(&hosts).await];
+        tokio::time::timeout(Duration::from_secs(10), async {
+            for c in &channels {
+                while c.view().await.is_none_or(|v| v.size() != 4) {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }
+        })
+        .await
+        .expect("no view of four");
+
+        let ping = channels[initiator].stack().find::<TcpPing>().unwrap();
+        let discoveries: Vec<_> = (0..10)
+            .map(|_| {
+                let ping = ping.clone();
+                tokio::spawn(async move { ping.find_members("cluster", false, Duration::from_secs(1)).await })
+            })
+            .collect();
+        for discovery in discoveries {
+            tokio::time::timeout(Duration::from_secs(10), discovery).await.unwrap().unwrap();
+        }
+        let running = ping.response_txs.lock().await.len();
+        assert_eq!(running, 0, "the table of running discoveries has {running} elements");
+        for c in channels.iter().rev() {
+            c.close().await;
+        }
+    }
+
+    // DiscoveryTest#testLeakFromCoord
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn leak_from_coord() {
+        leak_from(0).await;
+    }
+
+    // DiscoveryTest#testLeakFromParticipant
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn leak_from_participant() {
+        leak_from(3).await;
+    }
+}
