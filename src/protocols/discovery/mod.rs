@@ -48,6 +48,11 @@ pub trait Discovery: Send + Sync {
     fn find_members<'a>(&'a self, cluster_name: &'a str, break_on_coord_rsp: bool, timeout: Duration) -> BoxFuture<'a, Responses>;
 }
 
+/// `Discovery.max_members_in_discovery_request`: a request names the members it is for only up to this many.
+pub(crate) fn wanted(members: &[Address]) -> Option<&[Address]> {
+    (members.len() <= 500).then_some(members)
+}
+
 /// `TCPPING.findMembers`, `protocols/TCPPING.java:180-211`, restricted to the parts discovery
 /// uses here: build one `PingData` describing this node (logical address, physical address, and —
 /// when given — the known membership, matching `data.mbrs(members)`), wrap it in a `GET_MBRS_REQ`

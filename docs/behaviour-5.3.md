@@ -39,8 +39,16 @@ jar.
 
 ## Differences found on the way, present before 5.3
 
+- A multicast to a member whose connection is being made waits in a queue of that member's own; JGroups' bundler
+  thread makes the connection itself, and what is for the other members waits for it.
 - `TCPPING` resolves a host to every address of it; Java keeps the family of the bind address.
 - A heartbeat of `FD_ALL3` goes to each member as a unicast message; Java multicasts it.
 - The TCP transport's dial lock is per peer, where Java's is one for the server, and the handshake and the
   acknowledgement are waited for 10 s at most on the dialling side, where Java has no bound.
 
+## The same as JGroups, worth knowing
+
+With the default `TCP.sock_conn_timeout` of 2 s, members of JGroups can stop hearing each other for many seconds after
+another member is killed, long enough to suspect one another: the bundler thread is connecting to the dead one. A
+`jgroups-rs` member keeps sending meanwhile, but does not receive from a JGroups member that stalls. Infinispan's
+stacks use 300 ms. `upstream-tools/kill-survivors` measures it.

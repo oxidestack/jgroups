@@ -530,6 +530,9 @@ impl Transport for TransportBelow {
     fn set_address_finder(&self, finder: AddressFinder) {
         self.transport.set_address_finder(finder)
     }
+    fn set_view_members<'a>(&'a self, members: &'a [Address]) -> BoxFuture<'a, ()> {
+        self.transport.set_view_members(members)
+    }
     fn send_wire<'a>(&'a self, physical_dest: Option<&'a Address>, msg: &'a Message) -> BoxFuture<'a, std::io::Result<()>> {
         let Some((chain, at)) = self.chain_below() else { return self.transport.send_wire(physical_dest, msg) };
         Box::pin(async move {

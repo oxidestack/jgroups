@@ -533,18 +533,18 @@ impl FilePing {
         }
     }
 
-    /// `findMembers([member], false)` for the transport: reads the store, and if it has `member` tells the members it
-    /// names where this one is, as `findMembers` does when asked about others.
-    async fn find_address(&self, member: Address) {
+    /// `findMembers(members, false)` for the transport: reads the store, and if it has one of `members` tells the
+    /// members it names where this one is, as `findMembers` does when asked about others.
+    async fn find_addresses(&self, members: Vec<Address>) {
         let Some(cluster) = self.cluster_name() else { return };
-        if member == self.local || self.state().leaving {
+        if members.iter().all(|m| *m == self.local) || self.state().leaving {
             return;
         }
         let found = self.hooks.find_members(self, &cluster, false).await;
         let physical = self.physical();
         // with no entry of its own, or a stale one, the read has announced this member already
         let announced = !found.iter().any(|d| d.sender.as_ref() == Some(&self.local) && d.physical_addr.as_ref() == Some(&physical));
-        if !announced && found.iter().any(|d| d.sender.as_ref() == Some(&member)) {
+        if !announced && found.iter().any(|d| d.sender.as_ref().is_some_and(|s| members.contains(s))) {
             self.send_discovery_response(&found, physical).await;
         }
     }
@@ -733,11 +733,11 @@ impl Discovery for FilePing {
     fn find_members<'a>(&'a self, cluster_name: &'a str, break_on_coord_rsp: bool, _timeout: Duration) -> BoxFuture<'a, Responses> {
         // weak: the transport keeps the finder
         let me = self.me.clone();
-        self.context.transport().set_address_finder(Arc::new(move |member| {
+        self.context.transport().set_address_finder(Arc::new(move |members| {
             let me = me.clone();
             Box::pin(async move {
                 if let Some(ping) = me.upgrade() {
-                    ping.find_address(member).await;
+                    ping.find_addresses(members).await;
                 }
             })
         }));

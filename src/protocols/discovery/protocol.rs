@@ -20,7 +20,7 @@ use crate::wire::header::HeaderValue;
 use crate::wire::ids::PROT_ID_TCPPING;
 use crate::wire::message::{Message, Payload};
 
-use super::{disseminate, handle_ping, remember_members, send_discovery_requests, tcpping::TcpPingConfig, Answers, Discovery, DiscoveryEvent, PingData, Responses};
+use super::{disseminate, handle_ping, remember_members, send_discovery_requests, tcpping::TcpPingConfig, wanted, Answers, Discovery, DiscoveryEvent, PingData, Responses};
 
 /// `TCPPING` (`protocols/TCPPING.java`): discovery by asking a static list of hosts.
 pub struct TcpPing {
@@ -87,21 +87,22 @@ impl TcpPing {
         responses
     }
 
-    /// `findMembers([member], false)` for the transport: asks every host for `member` alone.
+    /// `findMembers(members, false)` for the transport: asks every host for those members alone.
     fn address_finder(&self, cluster_name: &str, initial: Vec<SocketAddr>) -> AddressFinder {
         // weak: the transport keeps the finder
         let (tcp, local) = (Arc::downgrade(&self.tcp), self.local_logical.clone());
         let (cluster, initial, dynamic): (Arc<str>, Arc<[SocketAddr]>, _) = (cluster_name.into(), initial.into(), self.dynamic_hosts.clone());
-        Arc::new(move |member| {
+        Arc::new(move |mut members| {
             let (tcp, local, cluster, initial, dynamic) = (tcp.clone(), local.clone(), cluster.clone(), initial.clone(), dynamic.clone());
             Box::pin(async move {
                 let Some(tcp) = tcp.upgrade() else { return };
-                if member == local {
+                members.retain(|m| *m != local);
+                if members.is_empty() {
                     return;
                 }
                 let mut targets = initial.to_vec();
                 add_dynamic(&mut targets, &dynamic);
-                let wanted = Some(std::slice::from_ref(&member));
+                let wanted = wanted(&members);
                 send_discovery_requests(&*tcp, &targets, &local, tcp.local_address(), &cluster, false, wanted, PROT_ID_TCPPING).await;
             })
         })

@@ -10,7 +10,7 @@
 //! transport), the `Reaper` (`conn_expire_time`/`reaperInterval`) and non-blocking bounded send queues
 //! (`TcpConnectionNonBlocking`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -41,6 +41,33 @@ struct Conn {
 /// own thread).
 pub type Received = (Address, Vec<u8>);
 
+/// The frames waiting for one peer's connection, at most [`WAITING_FRAMES`] and [`WAITING_BYTES`]: what does not fit
+/// is dropped, as retransmission brings it again.
+#[derive(Default)]
+struct Waiting {
+    frames: VecDeque<Vec<u8>>,
+    bytes: usize,
+}
+
+const WAITING_FRAMES: usize = 2048;
+const WAITING_BYTES: usize = 4 * 1024 * 1024;
+
+impl Waiting {
+    fn push(&mut self, data: &[u8]) {
+        // one frame is always taken, whatever its size
+        if self.frames.len() < WAITING_FRAMES && (self.bytes == 0 || self.bytes + data.len() <= WAITING_BYTES) {
+            self.bytes += data.len();
+            self.frames.push_back(data.to_vec());
+        }
+    }
+
+    fn pop(&mut self) -> Option<Vec<u8>> {
+        let frame = self.frames.pop_front()?;
+        self.bytes -= frame.len();
+        Some(frame)
+    }
+}
+
 /// The turn to dial one peer, holding how the last dial ended if it failed.
 type DialSlot = Arc<Mutex<Option<std::io::ErrorKind>>>;
 
@@ -59,6 +86,8 @@ pub struct TcpServer {
     sockets: Arc<dyn SocketFactory>,
     options: SocketOptions,
     stopped: AtomicBool,
+    /// What multicasts have for a peer whose connection is being made, one queue a peer, each drained by a task.
+    waiting: std::sync::Mutex<HashMap<Address, Waiting>>,
     /// `sock_conn_timeout` in milliseconds, `0` for none.
     sock_conn_timeout: AtomicU64,
     next_id: AtomicU64,
@@ -121,6 +150,7 @@ impl TcpServer {
             sockets,
             options,
             stopped: AtomicBool::new(false),
+            waiting: std::sync::Mutex::default(),
             sock_conn_timeout: AtomicU64::new(SOCK_CONN_TIMEOUT.as_millis() as u64),
             next_id: AtomicU64::new(0),
         });
@@ -362,6 +392,64 @@ impl TcpServer {
             }
         }
         Err(last_err.unwrap_or_else(|| std::io::Error::other("send failed with no recorded error")))
+    }
+
+    fn waiting(&self) -> std::sync::MutexGuard<'_, HashMap<Address, Waiting>> {
+        self.waiting.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// One peer's share of a multicast, without waiting for a dial: written to the open connection, or else queued for
+    /// a task that dials and sends. A dial that fails drops what waited for it.
+    pub(crate) async fn post(self: &Arc<Self>, dest: &Address, data: &[u8]) {
+        // behind what already waits for this peer
+        if let Some(waiting) = self.waiting().get_mut(dest) {
+            waiting.push(data);
+            return;
+        }
+        let open = self.conns.lock().await.get(dest).map(|c| (c.id, c.write.clone()));
+        if let Some((id, write)) = open {
+            let mut w = write.lock().await;
+            if connection::write_frame(&mut *w, data).await.is_ok() {
+                return;
+            }
+            drop(w);
+            self.remove_connection(dest, id).await;
+        }
+        let mut waiting = self.waiting();
+        let first = !waiting.contains_key(dest);
+        waiting.entry(dest.clone()).or_default().push(data);
+        if first {
+            let (server, dest) = (self.clone(), dest.clone());
+            tokio::spawn(async move { server.drain(dest).await });
+        }
+    }
+
+    async fn drain(self: Arc<Self>, dest: Address) {
+        loop {
+            let frame = {
+                let mut waiting = self.waiting();
+                let Some(frame) = waiting.get_mut(&dest).and_then(Waiting::pop).filter(|_| !self.stopped.load(Ordering::SeqCst)) else {
+                    waiting.remove(&dest);
+                    return;
+                };
+                frame
+            };
+            if self.send_unicast(&dest, &frame).await.is_err() {
+                self.waiting().remove(&dest);
+                return;
+            }
+        }
+    }
+
+    /// `BaseServer.retainAll`: closes the connections to peers not in `peers`.
+    pub(crate) async fn retain(&self, peers: &HashSet<Address>) {
+        self.conns.lock().await.retain(|peer, conn| {
+            let stays = peers.contains(peer);
+            if !stays {
+                conn.read_task.abort();
+            }
+            stays
+        });
     }
 
     /// `BaseServer.sendToAll(byte[], int, int)`, `:504-516` — `BasicTCP`'s multicast-as-N-unicasts
