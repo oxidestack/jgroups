@@ -722,7 +722,9 @@ fn read_text(bytes: &[u8]) -> Vec<PingData> {
     let mut list = Vec::new();
     while let (Some(name), Some(uuid), Some(address), Some(coord)) = (tokens.next(), tokens.next(), tokens.next(), tokens.next()) {
         let member = uuid.parse::<i64>().ok().map(|low| Address::uuid(0, low)).or_else(|| uuid_from_string(&uuid));
-        let (Some(member), Some(physical)) = (member, ip_from_string(&address)) else { continue };
+        // `SHARED_LOOPBACK` is addressed by UUID here, where Java gives it an IP address and port
+        let physical = ip_from_string(&address).or_else(|| uuid_from_string(&address));
+        let (Some(member), Some(physical)) = (member, physical) else { continue };
         list.push(PingData::full(Some(member), true, Some(&name), Some(physical)).coord(coord.eq_ignore_ascii_case("t")));
     }
     list

@@ -188,7 +188,7 @@ fn build_protocols(
             protocols[at] = Some(p.clone());
             discovery = Some(p);
         } else if planned.is("SHARED_LOOPBACK_PING") {
-            let p = Arc::new(SharedLoopbackDiscovery::new());
+            let p = Arc::new(SharedLoopbackDiscovery::below(discard.clone()));
             protocols[at] = Some(p.clone());
             discovery = Some(p);
         }
@@ -281,6 +281,10 @@ fn build_protocols(
     let gms = Arc::new(Gms::new(local.clone(), below(at), discovery, gms_config, is_coord, view_listeners, unicast3.clone()));
     gms.set_nakack2(nakack2.clone());
     Gms::init_self_ref(&gms);
+    // `FD_ALL3`'s SUSPECT goes up the stack: to `VERIFY_SUSPECT2` if the stack has one, to `GMS` otherwise
+    if let (Some(fd), None) = (&fd_all3, &verify_suspect2) {
+        fd.set_suspect_target(gms.clone() as Arc<dyn SuspectTarget>);
+    }
     if let Some(vs) = &verify_suspect2 {
         match &fd_sock2 {
             Some(fd) => vs.set_target(Arc::new(GmsAndFdSock2 {

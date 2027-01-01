@@ -7,22 +7,31 @@
 //! SHARED_LOOPBACK"). It has its place in the stack, so that a protocol can be put next to it, but no message ever
 //! visits it; what `protocols::gms::protocol::Gms` uses is its `Discovery`.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::protocols::discovery::{Discovery, Responses};
 use crate::stack::{BoxFuture, Protocol};
+use crate::transport::discard::Discard;
 
 use super::transport::discovery_responses_for;
 
 /// Stateless: `find_members` takes `cluster_name` as a plain argument (`Gms::join_internal` already
 /// has it), so there is nothing to cache between calls — contrast `TcpPing`, which must remember its
 /// own cluster name to answer an *incoming* wire request asynchronously.
-pub struct SharedLoopbackDiscovery;
+pub struct SharedLoopbackDiscovery {
+    /// The stack's `DISCARD`: while it drops everything, nobody is found (`DISCARD.down(GET_PING_DATA)`, `:193-196`).
+    discard: Option<Arc<Discard>>,
+}
 
 impl SharedLoopbackDiscovery {
     /// The discovery of `SHARED_LOOPBACK_PING`.
     pub fn new() -> SharedLoopbackDiscovery {
-        SharedLoopbackDiscovery
+        SharedLoopbackDiscovery { discard: None }
+    }
+
+    pub(crate) fn below(discard: Option<Arc<Discard>>) -> SharedLoopbackDiscovery {
+        SharedLoopbackDiscovery { discard }
     }
 }
 
@@ -45,6 +54,9 @@ impl Discovery for SharedLoopbackDiscovery {
     fn find_members<'a>(&'a self, cluster_name: &'a str, break_on_coord_rsp: bool, _timeout: Duration) -> BoxFuture<'a, Responses> {
         Box::pin(async move {
             let mut responses = Responses::new(0, break_on_coord_rsp);
+            if self.discard.as_ref().is_some_and(|d| d.is_discard_all()) {
+                return responses;
+            }
             for pd in discovery_responses_for(cluster_name) {
                 responses.add_response(pd, false);
             }
