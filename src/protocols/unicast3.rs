@@ -363,6 +363,7 @@ impl Unicast3 {
         let mut msg = Message::empty(Some(sender.clone()));
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
+        msg.set_flag(message::FLAG_NO_FC);
         msg.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_send_first_seqno_header(0)));
         let _ = self.tcp.send_wire(Some(&physical), &msg).await;
     }
@@ -371,6 +372,7 @@ impl Unicast3 {
         let Some(physical) = self.tcp.physical_for(dest).await else { return };
         let mut msg = Message::empty(Some(dest.clone()));
         msg.src = Some(self.local_logical.clone());
+        msg.set_flag(message::FLAG_NO_FC);
         msg.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_ack_header(seqno, conn_id, 0)));
         let _ = self.tcp.send_wire(Some(&physical), &msg).await;
     }
@@ -380,6 +382,7 @@ impl Unicast3 {
         let mut msg = Message::object(Some(sender.clone()), ObjectPayload::SeqnoList(list));
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
+        msg.set_flag(message::FLAG_NO_FC);
         msg.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_xmit_req_header()));
         let _ = self.tcp.send_wire(Some(&physical), &msg).await;
     }
@@ -492,6 +495,7 @@ impl Unicast3 {
         let Some(physical) = self.tcp.physical_for(dest).await else { return };
         let mut msg = Message::empty(Some(dest.clone()));
         msg.src = Some(self.local_logical.clone());
+        msg.set_flag(message::FLAG_NO_FC);
         msg.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_close_header(conn_id)));
         let _ = self.tcp.send_wire(Some(&physical), &msg).await;
     }
