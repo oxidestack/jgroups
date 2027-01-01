@@ -193,12 +193,20 @@ impl MergeView {
         let view = View::try_read_from(inp)?;
         let len = inp.try_read_i16()?;
         let mut subgroups = Vec::new();
+        // an index of two bytes copies a member's address, whatever its size
+        let mut copied = 0usize;
         for _ in 0..len.max(0) {
-            let get = |inp: &mut WireReader<'_>, view: &View| -> WireResult<Option<Address>> {
+            let mut get = |inp: &mut WireReader<'_>, view: &View| -> WireResult<Option<Address>> {
                 let index = inp.try_read_i16()?;
                 if index >= 0 {
                     match view.members.get(index as usize) {
-                        Some(a) => Ok(Some(a.clone())),
+                        Some(a) => {
+                            copied += address::copied_len(Some(a));
+                            if copied > address::MAX_COPIED {
+                                return Err(WireError::Invalid("MergeView subgroups copy too much member address data".into()));
+                            }
+                            Ok(Some(a.clone()))
+                        }
                         None => Err(WireError::Invalid(format!("MergeView member index {index} out of range ({} members)", view.members.len()))),
                     }
                 } else {
