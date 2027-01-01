@@ -18,6 +18,7 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
 
+use crate::transport::tcp::socket::{PlainSockets, SocketFactory};
 use crate::conf;
 use crate::protocols::fc::receipt::{Owed, Tally};
 use crate::protocols::gms::Gms;
@@ -189,11 +190,16 @@ impl JChannel {
     /// A channel with this stack: a [`ProtocolStack`], or the configurations of its protocols
     /// ([`StackConfig`](crate::conf::StackConfig)).
     pub fn builder(stack: impl Into<ProtocolStack>) -> JChannelBuilder {
-        JChannelBuilder { stack: stack.into(), name: None, address_generators: Vec::new() }
+        JChannelBuilder { stack: stack.into(), name: None, address_generators: Vec::new(), sockets: Arc::new(PlainSockets) }
     }
 
-    async fn build(stack: &ProtocolStack, local: Address, name: Option<String>) -> Result<JChannel, ChannelError> {
-        let (built, incoming) = stack::build::build_stack(stack, local).await?;
+    async fn build(
+        stack: &ProtocolStack,
+        local: Address,
+        name: Option<String>,
+        sockets: Arc<dyn SocketFactory>,
+    ) -> Result<JChannel, ChannelError> {
+        let (built, incoming) = stack::build::build_stack(stack, local, sockets).await?;
         if let Some(name) = &name {
             crate::util::name_cache::add(built.gms.local_address(), name);
         }
@@ -578,6 +584,7 @@ pub struct JChannelBuilder {
     stack: ProtocolStack,
     name: Option<String>,
     address_generators: Vec<AddressGenerator>,
+    sockets: Arc<dyn SocketFactory>,
 }
 
 impl JChannelBuilder {
@@ -595,15 +602,23 @@ impl JChannelBuilder {
         self
     }
 
+    /// `TP.setSocketFactory(SocketFactory)`: where `TCP` gets its server socket and connections from, plain TCP
+    /// without one. The application keeps its own `Arc` to change the factory's settings while the channel runs. A
+    /// stack without `TCP` opens no socket and ignores it.
+    pub fn socket_factory(mut self, factory: Arc<dyn SocketFactory>) -> JChannelBuilder {
+        self.sockets = factory;
+        self
+    }
+
     /// Creates the protocols and binds the transport.
     pub async fn build(self) -> Result<JChannel, ChannelError> {
         let mut name = self.name.filter(|n| !n.is_empty());
         if self.address_generators.is_empty() {
-            return JChannel::build(&self.stack, Address::random_uuid(), name).await;
+            return JChannel::build(&self.stack, Address::random_uuid(), name, self.sockets).await;
         }
         let name = name.get_or_insert_with(crate::util::name_cache::generate_local_name).clone();
         let addresses = self.address_generators.iter().map(|generate| generate(&name)).collect();
-        JChannel::build(&self.stack, merge_addresses(addresses), Some(name)).await
+        JChannel::build(&self.stack, merge_addresses(addresses), Some(name), self.sockets).await
     }
 }
 

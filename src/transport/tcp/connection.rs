@@ -3,8 +3,7 @@
 //! (`connect`), `:218-272` (`sendLocalAddress`/`readPeerAddress`) and `:131-175`
 //! (`send`/`doSend`, the length-prefixed frame).
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::wire::address::{self, Address};
 use crate::wire::version;
@@ -54,7 +53,7 @@ impl std::error::Error for HandshakeError {}
 /// `TcpConnection.sendLocalAddress`, `:222-238`: cookie, then `short version`, `short addr_size`,
 /// then the local `IpAddress` body (no flags byte — `local_addr.writeTo(os)` calls the concrete
 /// type's own `writeTo`, not the generic flags-byte dispatch every other address goes through).
-pub async fn write_handshake(out: &mut OwnedWriteHalf, local_addr: &Address) -> Result<(), HandshakeError> {
+pub async fn write_handshake<W: AsyncWrite + Unpin>(out: &mut W, local_addr: &Address) -> Result<(), HandshakeError> {
     let mut body = Vec::new();
     local_addr.write_to(&mut body);
 
@@ -72,7 +71,7 @@ pub async fn write_handshake(out: &mut OwnedWriteHalf, local_addr: &Address) -> 
 /// (major/minor only — `version_check_micro=false`, matching upstream's own default), reads (and
 /// discards, per upstream's own comment "only needed by NioConnection") the address-size short,
 /// then the peer's `IpAddress` body.
-pub async fn read_handshake(input: &mut OwnedReadHalf) -> Result<Address, HandshakeError> {
+pub async fn read_handshake<R: AsyncRead + Unpin>(input: &mut R) -> Result<Address, HandshakeError> {
     let mut cookie = [0u8; 4];
     input.read_exact(&mut cookie).await?;
     if cookie != COOKIE {
@@ -97,7 +96,7 @@ pub async fn read_handshake(input: &mut OwnedReadHalf) -> Result<Address, Handsh
 /// `TcpConnection.doSend`, `:168-175`: a 4-byte big-endian length, then the payload. Used both for
 /// ordinary messages and for the OK/FAIL ack bytes (`TcpServer.Acceptor.handleAccept`,
 /// `:126-135`, sends the ack through the very same `conn.send()`).
-pub async fn write_frame(out: &mut OwnedWriteHalf, data: &[u8]) -> std::io::Result<()> {
+pub async fn write_frame<W: AsyncWrite + Unpin>(out: &mut W, data: &[u8]) -> std::io::Result<()> {
     out.write_all(&(data.len() as i32).to_be_bytes()).await?;
     out.write_all(data).await?;
     out.flush().await
@@ -110,7 +109,7 @@ const MAX_UPFRONT: usize = 64 * 1024;
 ///
 /// The length is the peer's claim. A negative one is an error, which ends the connection: it leaves no frame boundary
 /// to go on from. A large one reserves no more than `MAX_UPFRONT` and grows only as its bytes arrive.
-pub async fn read_frame(input: &mut OwnedReadHalf) -> std::io::Result<Vec<u8>> {
+pub async fn read_frame<R: AsyncRead + Unpin>(input: &mut R) -> std::io::Result<Vec<u8>> {
     let len = input.read_i32().await?;
     let len = usize::try_from(len)
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("negative frame length {len}")))?;
@@ -128,7 +127,7 @@ pub async fn read_frame(input: &mut OwnedReadHalf) -> std::io::Result<Vec<u8>> {
 }
 
 /// Reads and interprets a 4-byte-framed OK/FAIL ack (`TcpConnection.connect`, `:103-113`).
-pub async fn read_ack(input: &mut OwnedReadHalf) -> Result<(), HandshakeError> {
+pub async fn read_ack<R: AsyncRead + Unpin>(input: &mut R) -> Result<(), HandshakeError> {
     let bytes = read_frame(input).await?;
     if bytes == ACK_OK {
         Ok(())
