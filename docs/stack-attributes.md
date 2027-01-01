@@ -100,3 +100,11 @@ to that long. `ack_threshold="1"` acknowledges everything at once.
 | `stagger_timeout`, `discovery_rsp_expiry_time`, `max_members_in_discovery_request` | delays, expiry and size of discovery messages |
 | `DNS_PING.dns_context_factory` | the Java class that does the DNS queries |
 | `JDBC_PING2.datasource_jndi_name` | a Java data source |
+
+## What a protocol sends itself
+
+A message that a ported protocol sends on its own, such as a retransmission or an acknowledgement of `NAKACK2` or
+`UNICAST3`, goes to the transport. In JGroups it goes down through the protocols below the one that sends it, so a
+`UFC` or `MFC` below `NAKACK2` or `UNICAST3` charges a retransmission to the sender's credits there and not here.
+No stack that Infinispan 15.0.19 or Keycloak 26.5.3 ships is ordered that way: in all of them `UFC` and `MFC` are
+above `NAKACK2`, `UNICAST3`, `STABLE` and `GMS`.
