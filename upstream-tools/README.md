@@ -81,6 +81,16 @@ cd upstream-tools/vector-harness/capture
 The run fails unless every node received the other's multicasts, fragmented message and unicast. Addresses, ports and
 UUIDs differ from run to run, so this file is re-recorded as a whole and never compared byte for byte.
 
+## tls-join
+
+A run, not a fixture: a `jgroups-rs` node and a `jgroups-5.3.16.Final` node over mTLS, the Java one with the socket
+factory Keycloak 26.5.3 builds. With certificates of one CA they join in either order; with a certificate of another CA
+they refuse each other in either order. Keys and certificates are made on every run.
+
+```sh
+upstream-tools/tls-join/run.sh               # requires Docker
+```
+
 ## jdbc-ping-join
 
 A run, not a fixture: a `jgroups-rs` node and a `jgroups-5.3.16.Final` node discover each other through one
