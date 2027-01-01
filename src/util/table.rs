@@ -48,8 +48,14 @@ const DEFAULT_RESIZE_FACTOR: f64 = 1.2;
 /// The highest seqno dropped is remembered, and the range up to it asked for as the window moves.
 const MAX_AHEAD: i64 = 1 << 20;
 
-/// The most seqnos one request for the range past the highest received asks for.
-const MAX_BEYOND_REQUEST: usize = 8192;
+/// The most seqnos one retransmission request asks for, whatever the configured size: a single seqno off the network
+/// can put a window's worth of them in front of it. JGroups caps a request too, at what fits in one bundle.
+const MAX_REQUEST: usize = 1 << 16;
+
+/// `max_xmit_req_size` as used: 0 means no limit of its own.
+pub(crate) fn request_size(configured: usize) -> usize {
+    if configured == 0 { MAX_REQUEST } else { configured.min(MAX_REQUEST) }
+}
 
 /// How many requests for that range may go unanswered before the remembered seqno is forgotten: no message may exist
 /// there. The wait doubles after each, so the last is sent some 500 retransmission rounds after the first.
@@ -299,10 +305,9 @@ impl<T: Clone> Table<T> {
             beyond.seqno = hr;
             return None;
         }
-        let max = if max_msgs == 0 { MAX_BEYOND_REQUEST } else { max_msgs.min(MAX_BEYOND_REQUEST) };
         let from = hr.wrapping_add(1);
         let room = self.hd.wrapping_add(self.window).wrapping_sub(hr);
-        let len = beyond.seqno.wrapping_sub(hr).min(room).min(max as i64);
+        let len = beyond.seqno.wrapping_sub(hr).min(room).min(request_size(max_msgs) as i64);
         if len <= 0 {
             return None;
         }
