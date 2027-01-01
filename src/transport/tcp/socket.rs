@@ -9,6 +9,7 @@
 
 use std::io;
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
@@ -34,12 +35,18 @@ pub struct Connection {
 pub struct SocketOptions {
     /// `TCP.tcp_nodelay`: disable Nagle's algorithm.
     pub tcp_nodelay: bool,
+    /// `TCP.sock_conn_timeout`: how long a connect may take before it is given up on, without limit when `None`. A
+    /// factory of your own applies it to its TCP connect.
+    pub connect_timeout: Option<Duration>,
 }
 
+/// `BasicTCP.sock_conn_timeout`'s default (`BasicTCP.java:39`).
+pub(crate) const SOCK_CONN_TIMEOUT: Duration = Duration::from_millis(2000);
+
 impl SocketOptions {
-    /// The options with this `tcp_nodelay`.
+    /// The options with this `tcp_nodelay`, and `TCP`'s default `sock_conn_timeout`.
     pub fn new(tcp_nodelay: bool) -> SocketOptions {
-        SocketOptions { tcp_nodelay }
+        SocketOptions { tcp_nodelay, connect_timeout: Some(SOCK_CONN_TIMEOUT) }
     }
 }
 
@@ -99,9 +106,18 @@ impl Listener for PlainListener {
 }
 
 pub(crate) async fn connect_tcp(addr: SocketAddr, options: SocketOptions) -> io::Result<TcpStream> {
-    let stream = TcpStream::connect(addr).await?;
+    let connect = TcpStream::connect(addr);
+    // `Util.connect(sock, dest, sock_conn_timeout)`, `Util.java`: Java's `Socket.connect` with a timeout
+    let stream = match options.connect_timeout {
+        Some(limit) => tokio::time::timeout(limit, connect).await.map_err(|_| timed_out("connect timed out"))??,
+        None => connect.await?,
+    };
     let _ = stream.set_nodelay(options.tcp_nodelay);
     Ok(stream)
+}
+
+pub(crate) fn timed_out(what: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::TimedOut, what)
 }
 
 pub(crate) async fn accept_tcp(listener: &TcpListener, options: SocketOptions) -> io::Result<TcpStream> {
