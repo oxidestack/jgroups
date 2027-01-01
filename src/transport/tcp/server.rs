@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::io::BufReader;
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -101,6 +102,10 @@ struct Conn {
     write: Arc<Mutex<SocketWriter>>,
     read_task: JoinHandle<()>,
 }
+
+/// What a connection reads ahead. A small frame is a length and a body, two reads of the socket without this; a frame
+/// larger than it goes past it into its own buffer.
+const READ_BUFFER: usize = 64 * 1024;
 
 /// A received frame, delivered in the order each connection's reader task decoded it (no
 /// cross-connection ordering guarantee, matching upstream: each `TcpConnection.Receiver` is its
@@ -364,7 +369,9 @@ impl TcpServer {
     /// A connection with its reader (`TcpConnection.Receiver.run`). However the reading ends, the reader removes its
     /// own connection from the table, as the `finally` there does through `BaseServer.connectionClosed`. Call it with
     /// `self.conns` locked and insert the result before unlocking: a peer that closes at once must find it there.
-    fn new_conn(self: &Arc<Self>, peer: Address, mut read_half: SocketReader, write: Arc<Mutex<SocketWriter>>) -> Conn {
+    fn new_conn(self: &Arc<Self>, peer: Address, read_half: SocketReader, write: Arc<Mutex<SocketWriter>>) -> Conn {
+        // wrapped only now: the handshake is read unbuffered, so no byte of it is held here
+        let mut read_half = BufReader::with_capacity(READ_BUFFER, read_half);
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let server = self.clone();
         let read_task = tokio::spawn(async move {
