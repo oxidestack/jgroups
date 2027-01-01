@@ -10,11 +10,12 @@ use std::time::Duration;
 use jgroups::channel::JChannel;
 use jgroups::stack::ProtocolStack;
 use jgroups::transport::tcp::socket::{Connection, PlainSockets, SocketFactory, SocketOptions};
+use jgroups::transport::tcp::tls::rustls::pki_types::pem::PemObject;
 use jgroups::transport::tcp::tls::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
 use jgroups::transport::tcp::tls::rustls::{self, CertificateError, Error, RootCertStore};
 use jgroups::transport::tcp::tls::{TlsConfig, TlsSockets};
 use jgroups::wire::address::Address;
-use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
+use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, PublicKeyData};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -414,4 +415,465 @@ async fn a_peer_silent_in_the_tls_handshake_is_given_up_on() {
     let dial = client.connect(addr, SocketOptions::new(true));
     let result = tokio::time::timeout(Duration::from_secs(20), dial).await.expect("the TLS handshake is not bounded");
     assert_eq!(result.err().expect("no handshake").kind(), io::ErrorKind::TimedOut);
+}
+
+// --- pinned certificates: version 1, as Keycloak's database holds it ---
+
+const HOUR: u64 = 3600;
+
+/// One DER value.
+fn der(tag: u8, content: &[&[u8]]) -> Vec<u8> {
+    let body = content.concat();
+    let mut out = vec![tag];
+    match body.len() {
+        n @ ..0x80 => out.push(n as u8),
+        n @ ..0x100 => out.extend([0x81, n as u8]),
+        n => out.extend([0x82, (n >> 8) as u8, n as u8]),
+    }
+    out.extend(body);
+    out
+}
+
+fn name(cn: &str) -> Vec<u8> {
+    let common_name = der(0x06, &[&[0x55, 0x04, 0x03]]);
+    der(0x30, &[&der(0x31, &[&der(0x30, &[&common_name, &der(0x0c, &[cn.as_bytes()])])])])
+}
+
+/// `GeneralizedTime`, from 2001 on (all these tests need).
+fn time(unix: u64) -> Vec<u8> {
+    let at = rcgen::date_time_ymd(2001, 1, 1) + Duration::from_secs(unix - 978_307_200);
+    let text = format!("{:04}{:02}{:02}{:02}{:02}{:02}Z", at.year(), u8::from(at.month()), at.day(), at.hour(), at.minute(), at.second());
+    der(0x18, &[text.as_bytes()])
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+}
+
+/// A certificate without version or extensions field, so version 1, signed with SHA-256: `subject`'s key under the name
+/// `CN=<cn>`, issued by `signer` under the name `CN=<issuer>`. `rcgen` only writes version 3.
+fn version_1(cn: &str, issuer: &str, serial: u8, valid: (u64, u64), subject: &KeyPair, signer: &KeyPair) -> CertificateDer<'static> {
+    let algorithm = if signer.algorithm() == &rcgen::PKCS_RSA_SHA256 {
+        // sha256WithRSAEncryption, with its NULL parameters
+        der(0x30, &[&der(0x06, &[&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b]]), &der(0x05, &[])])
+    } else {
+        // ecdsa-with-SHA256
+        der(0x30, &[&der(0x06, &[&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02]])])
+    };
+    let tbs = der(
+        0x30,
+        &[
+            &der(0x02, &[&[serial]]),
+            &algorithm,
+            &name(issuer),
+            &der(0x30, &[&time(valid.0), &time(valid.1)]),
+            &name(cn),
+            &subject.subject_public_key_info(),
+        ],
+    );
+    let signature = rcgen::SigningKey::sign(signer, &tbs).unwrap();
+    der(0x30, &[&tbs, &algorithm, &der(0x03, &[&[0], &signature])]).into()
+}
+
+fn current_validity() -> (u64, u64) {
+    (now() - HOUR, now() + HOUR)
+}
+
+/// The certificate Keycloak generates, but for the key type: `CN=jgroups`, self-signed, version 1, no extensions.
+fn keycloak_like(valid: (u64, u64)) -> (Identity, KeyPair) {
+    let key = KeyPair::generate().unwrap();
+    let cert = version_1("jgroups", "jgroups", 1, valid, &key, &key);
+    (Identity { cert, key: key.serialize_der() }, key)
+}
+
+fn pinned(identity: &Identity, trusted: &[&Identity]) -> TlsConfig {
+    let trusted = trusted.iter().map(|i| i.cert.clone()).collect();
+    TlsConfig::pinned(identity.cert.clone(), identity.key(), trusted).unwrap()
+}
+
+#[tokio::test]
+async fn a_pinned_version_1_certificate_connects_both_ways_without_a_name() {
+    let (one, _) = keycloak_like(current_validity());
+    let (server, client) = exchange(&*tls(pinned(&one, &[&one])), &*tls(pinned(&one, &[&one]))).await;
+    server.unwrap();
+    client.unwrap();
+}
+
+/// What is presented instead of a certificate and its key; the peer's certificate is not looked at.
+#[derive(Debug)]
+struct Presents(Arc<rustls::sign::CertifiedKey>);
+
+impl Presents {
+    fn new(chain: Vec<CertificateDer<'static>>, key: PrivateKeyDer<'static>) -> Arc<Presents> {
+        #[allow(deprecated)] // `ring` as the crate uses it
+        let provider = rustls::crypto::ring::default_provider();
+        let key = provider.key_provider.load_private_key(key).unwrap();
+        Arc::new(Presents(Arc::new(rustls::sign::CertifiedKey::new(chain, key))))
+    }
+}
+
+impl rustls::client::ResolvesClientCert for Presents {
+    fn resolve(&self, _: &[&[u8]], _: &[rustls::SignatureScheme]) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        Some(self.0.clone())
+    }
+
+    fn has_certs(&self) -> bool {
+        true
+    }
+}
+
+impl rustls::server::ResolvesServerCert for Presents {
+    fn resolve(&self, _: rustls::server::ClientHello<'_>) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        Some(self.0.clone())
+    }
+}
+
+/// A client or server that takes any peer and presents [`Presents`]: what a peer that does not follow the rules sends.
+#[derive(Debug)]
+struct Impostor(Arc<Presents>);
+
+#[derive(Debug)]
+struct AnyServer;
+
+impl rustls::client::danger::ServerCertVerifier for AnyServer {
+    fn verify_server_cert(
+        &self,
+        _: &CertificateDer<'_>,
+        _: &[CertificateDer<'_>],
+        _: &ServerName<'_>,
+        _: &[u8],
+        _: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _: &[u8],
+        _: &CertificateDer<'_>,
+        _: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _: &[u8],
+        _: &CertificateDer<'_>,
+        _: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        #[allow(deprecated)] // `ring` as the crate uses it
+        let provider = rustls::crypto::ring::default_provider();
+        provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+impl SocketFactory for Impostor {
+    fn bind(
+        &self,
+        addr: SocketAddr,
+        _: SocketOptions,
+    ) -> jgroups::transport::BoxFuture<'_, io::Result<Box<dyn jgroups::transport::tcp::socket::Listener>>> {
+        Box::pin(async move {
+            #[allow(deprecated)] // `ring` as the crate uses it
+            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            // a server that asks for no client certificate
+            let config = rustls::ServerConfig::builder_with_provider(provider)
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .unwrap()
+                .with_no_client_auth()
+                .with_cert_resolver(self.0.clone());
+            let listener = tokio::net::TcpListener::bind(addr).await?;
+            Ok(Box::new(ImpostorListener(listener, Arc::new(config))) as Box<dyn jgroups::transport::tcp::socket::Listener>)
+        })
+    }
+
+    fn connect(&self, addr: SocketAddr, _: SocketOptions) -> jgroups::transport::BoxFuture<'_, io::Result<Connection>> {
+        let config = client_config(&[&rustls::version::TLS13], RootCertStore::empty());
+        let presents = self.0.clone();
+        Box::pin(async move {
+            let mut config = config.with_client_cert_resolver(presents);
+            config.dangerous().set_certificate_verifier(Arc::new(AnyServer));
+            connect_with(config, addr).await
+        })
+    }
+}
+
+struct ImpostorListener(tokio::net::TcpListener, Arc<rustls::ServerConfig>);
+
+impl jgroups::transport::tcp::socket::Listener for ImpostorListener {
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.0.local_addr()
+    }
+
+    fn accept(&self) -> jgroups::transport::BoxFuture<'_, io::Result<jgroups::transport::tcp::socket::Accepting>> {
+        Box::pin(async move {
+            let (stream, _) = self.0.accept().await?;
+            let acceptor = tokio_rustls::TlsAcceptor::from(self.1.clone());
+            Ok(Box::pin(async move {
+                let (read, write) = tokio::io::split(acceptor.accept(stream).await?);
+                Ok(Connection { read: Box::new(read), write: Box::new(write) })
+            }) as jgroups::transport::tcp::socket::Accepting)
+        })
+    }
+}
+
+/// A node that pins `good` and holds it refuses `chain` with `key`, in both roles, with an error that `expected` takes.
+async fn pinned_refuses(good: &Identity, chain: Vec<CertificateDer<'static>>, key: &[u8], expected: fn(&Error) -> bool) {
+    let node = tls(pinned(good, &[good]));
+    let bad = || Impostor(Presents::new(chain.clone(), PrivatePkcs8KeyDer::from(key.to_vec()).into()));
+
+    let (server, client) = exchange(&*node, &bad()).await;
+    assert!(expected(tls_error(&server)), "the server: {server:?}");
+    client.expect_err("the server closes on it");
+
+    let (server, client) = exchange(&bad(), &*node).await;
+    assert!(expected(tls_error(&client)), "the client: {client:?}");
+    server.expect_err("the client closes on it");
+}
+
+fn unknown_issuer(error: &Error) -> bool {
+    matches!(error, Error::InvalidCertificate(CertificateError::UnknownIssuer))
+}
+
+#[tokio::test]
+async fn pinned_takes_the_certificate_from_a_peer_that_checks_nothing() {
+    let (good, _) = keycloak_like(current_validity());
+    let node = tls(pinned(&good, &[&good]));
+    let peer = || Impostor(Presents::new(vec![good.cert.clone()], good.key()));
+    let (server, client) = exchange(&*node, &peer()).await;
+    server.unwrap();
+    client.unwrap();
+    let (server, client) = exchange(&peer(), &*node).await;
+    server.unwrap();
+    client.unwrap();
+}
+
+#[tokio::test]
+async fn pinned_refuses_the_same_subject_with_another_key() {
+    let (good, _) = keycloak_like(current_validity());
+    let (other, _) = keycloak_like(current_validity());
+    pinned_refuses(&good, vec![other.cert.clone()], &other.key, unknown_issuer).await;
+}
+
+#[tokio::test]
+async fn pinned_refuses_a_certificate_with_one_byte_changed() {
+    let (good, _) = keycloak_like(current_validity());
+    // the serial number: subject, key and validity stay, and the JDK accepts such a certificate when its key signed it
+    let mut changed = good.cert.to_vec();
+    let serial = changed.windows(3).position(|w| w == [0x02, 0x01, 0x01]).unwrap() + 2;
+    changed[serial] = 2;
+    pinned_refuses(&good, vec![changed.into()], &good.key, unknown_issuer).await;
+}
+
+#[tokio::test]
+async fn pinned_refuses_the_pinned_certificate_when_it_has_expired_or_is_not_yet_valid() {
+    let (expired, _) = keycloak_like((now() - 2 * HOUR, now() - HOUR));
+    pinned_refuses(&expired, vec![expired.cert.clone()], &expired.key, |e| {
+        matches!(e, Error::InvalidCertificate(CertificateError::ExpiredContext { .. }))
+    })
+    .await;
+    let (early, _) = keycloak_like((now() + HOUR, now() + 2 * HOUR));
+    pinned_refuses(&early, vec![early.cert.clone()], &early.key, |e| {
+        matches!(e, Error::InvalidCertificate(CertificateError::NotValidYetContext { .. }))
+    })
+    .await;
+}
+
+/// The pinned certificate's key issues another, which comes alone or with its issuer behind it.
+#[tokio::test]
+async fn pinned_refuses_a_certificate_the_pinned_one_issued() {
+    let (good, signer) = keycloak_like(current_validity());
+    let key = KeyPair::generate().unwrap();
+    let issued = version_1("jgroups", "jgroups", 2, current_validity(), &key, &signer);
+    pinned_refuses(&good, vec![issued.clone()], &key.serialize_der(), unknown_issuer).await;
+    pinned_refuses(&good, vec![issued, good.cert.clone()], &key.serialize_der(), unknown_issuer).await;
+}
+
+#[tokio::test]
+async fn pinned_refuses_a_peer_without_the_certificates_private_key() {
+    let (good, _) = keycloak_like(current_validity());
+    let other = KeyPair::generate().unwrap();
+    pinned_refuses(&good, vec![good.cert.clone()], &other.serialize_der(), |e| {
+        matches!(e, Error::InvalidCertificate(CertificateError::BadSignature))
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn pinned_refuses_a_certificate_it_cannot_parse() {
+    let (good, _) = keycloak_like(current_validity());
+    let mut trailing = good.cert.to_vec();
+    trailing.push(0);
+    for unreadable in [b"not a certificate".to_vec(), trailing] {
+        pinned_refuses(&good, vec![unreadable.clone().into()], &good.key, unknown_issuer).await;
+        // nor can one be configured
+        let unreadable = CertificateDer::from(unreadable);
+        let config = TlsConfig::pinned(good.cert.clone(), good.key(), vec![good.cert.clone(), unreadable.clone()]);
+        assert!(matches!(config, Err(Error::InvalidCertificate(CertificateError::BadEncoding))), "{config:?}");
+        TlsConfig::pinned(unreadable, good.key(), vec![good.cert.clone()]).expect_err("as its own");
+    }
+}
+
+#[tokio::test]
+async fn pinned_refuses_a_client_without_a_certificate() {
+    let (good, _) = keycloak_like(current_validity());
+    let server = tls(pinned(&good, &[&good]));
+    // trusts the server by pinning nothing it checks: the client that asks no questions, with no certificate
+    let (server, client) = exchange(&*server, &NoCertificateAnyServer).await;
+    assert!(matches!(tls_error(&server), Error::NoCertificatesPresented), "{server:?}");
+    client.expect_err("the server closes on it");
+}
+
+struct NoCertificateAnyServer;
+
+impl SocketFactory for NoCertificateAnyServer {
+    fn bind(
+        &self,
+        addr: SocketAddr,
+        options: SocketOptions,
+    ) -> jgroups::transport::BoxFuture<'_, io::Result<Box<dyn jgroups::transport::tcp::socket::Listener>>> {
+        Box::pin(async move { PlainSockets.bind(addr, options).await })
+    }
+
+    fn connect(&self, addr: SocketAddr, _: SocketOptions) -> jgroups::transport::BoxFuture<'_, io::Result<Connection>> {
+        let config = client_config(&[&rustls::version::TLS13], RootCertStore::empty());
+        Box::pin(async move {
+            let mut config = config.with_no_client_auth();
+            config.dangerous().set_certificate_verifier(Arc::new(AnyServer));
+            connect_with(config, addr).await
+        })
+    }
+}
+
+/// A key of Keycloak's type, RSA 2048, made by `openssl`: `ring` makes none.
+fn rsa_key() -> KeyPair {
+    let out = std::process::Command::new("openssl")
+        .args(["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"])
+        .output()
+        .expect("openssl on the PATH");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let pkcs8 = PrivateKeyDer::from_pem_slice(&out.stdout).unwrap();
+    KeyPair::from_der_and_sign_algo(&pkcs8, &rcgen::PKCS_RSA_SHA256).unwrap()
+}
+
+fn keycloak_rsa(key: &KeyPair) -> Identity {
+    let cert = version_1("jgroups", "jgroups", 1, current_validity(), key, key);
+    Identity { cert, key: key.serialize_der() }
+}
+
+/// The key in PKCS#1, as Keycloak's database holds it: what the octet string of the PKCS#8 form contains.
+fn pkcs1(identity: &Identity) -> PrivateKeyDer<'static> {
+    // SEQUENCE, version, rsaEncryption, and the header of the OCTET STRING
+    assert_eq!(identity.key[22], 0x04);
+    rustls::pki_types::PrivatePkcs1KeyDer::from(identity.key[26..].to_vec()).into()
+}
+
+#[tokio::test]
+async fn a_pinned_rsa_certificate_connects_with_its_pkcs1_key() {
+    let good = keycloak_rsa(&rsa_key());
+    let node = || tls(TlsConfig::pinned(good.cert.clone(), pkcs1(&good), vec![good.cert.clone()]).unwrap());
+    let (server, client) = exchange(&*node(), &*node()).await;
+    server.unwrap();
+    client.unwrap();
+}
+
+#[tokio::test]
+async fn pinned_refuses_a_peer_without_the_rsa_certificates_private_key() {
+    let good = keycloak_rsa(&rsa_key());
+    pinned_refuses(&good, vec![good.cert.clone()], &rsa_key().serialize_der(), |e| {
+        matches!(e, Error::InvalidCertificate(CertificateError::BadSignature))
+    })
+    .await;
+}
+
+#[test]
+fn pinned_says_that_the_own_key_is_not_the_certificates() {
+    let ecdsa = keycloak_like(current_validity()).0;
+    let rsa = keycloak_rsa(&rsa_key());
+    let other_rsa = keycloak_rsa(&rsa_key());
+    let other_ecdsa = keycloak_like(current_validity()).0;
+    // another key of the same type, and one of another type
+    for (own, key) in [(&ecdsa, &other_ecdsa), (&rsa, &other_rsa), (&rsa, &ecdsa), (&ecdsa, &rsa)] {
+        let error = TlsConfig::pinned(own.cert.clone(), key.key(), vec![own.cert.clone()]).expect_err("the key does not fit");
+        assert!(matches!(error, Error::InconsistentKeys(rustls::InconsistentKeys::KeyMismatch)), "{error:?}");
+        assert_eq!(error.to_string(), "keys may not be consistent: KeyMismatch");
+    }
+}
+
+#[test]
+fn pinned_needs_a_trusted_certificate_and_the_key_of_its_own() {
+    let (good, _) = keycloak_like(current_validity());
+    let (other, _) = keycloak_like(current_validity());
+    TlsConfig::pinned(good.cert.clone(), good.key(), Vec::new()).expect_err("nothing to trust");
+    TlsConfig::pinned(good.cert.clone(), other.key(), vec![good.cert.clone()]).expect_err("the key does not fit");
+}
+
+/// A session is not resumed: resuming would accept the peer again without looking at its certificate.
+#[tokio::test]
+async fn pinned_checks_the_validity_again_on_the_next_connection() {
+    let (short, _) = keycloak_like((now() - HOUR, now() + 2));
+    let server = tls(pinned(&short, &[&short]));
+    let client = tls(pinned(&short, &[&short]));
+    // one listener and one configuration for both connections, so that a session could be resumed
+    let options = SocketOptions::new(true);
+    let listener = server.bind("127.0.0.1:0".parse().unwrap(), options).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    for expired in [false, true] {
+        let accept = async { byte_each_way(listener.accept().await?.await?, b's').await };
+        let connect = async { byte_each_way(client.connect(addr, options).await?, b'c').await };
+        let (accepted, connected) = tokio::join!(accept, connect);
+        if expired {
+            let error = tls_error(&connected);
+            assert!(matches!(error, Error::InvalidCertificate(CertificateError::ExpiredContext { .. })), "{error:?}");
+            accepted.expect_err("the client closes on it");
+        } else {
+            accepted.unwrap();
+            connected.unwrap();
+            tokio::time::sleep(Duration::from_secs(4)).await;
+        }
+    }
+}
+
+/// Without pinning, a version 1 certificate is refused as it was, even one a trusted authority issued.
+#[tokio::test]
+async fn a_version_1_certificate_is_refused_unless_pinned() {
+    let ca = ca();
+    let key = KeyPair::generate().unwrap();
+    let cert = version_1("node", "CA", 3, current_validity(), &key, ca.issuer.key());
+    TlsConfig::new(vec![cert.clone()], PrivatePkcs8KeyDer::from(key.serialize_der()).into(), ca.roots()).expect_err("as the node's own");
+    let (server, client) =
+        exchange(&*tls(ca.config(&ca.node("s"))), &Impostor(Presents::new(vec![cert], PrivatePkcs8KeyDer::from(key.serialize_der()).into()))).await;
+    assert!(format!("{:?}", tls_error(&server)).contains("UnsupportedCertVersion"), "{server:?}");
+    client.expect_err("the server closes on it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pinned_certificates_rotate_on_a_running_channel() {
+    let (old, _) = keycloak_like(current_validity());
+    let (new, _) = keycloak_like(current_validity());
+    let sockets_a = tls(pinned(&old, &[&old]));
+    let sockets_b = tls(pinned(&old, &[&old]));
+    let a = node("A", sockets_a.clone(), "").await;
+    let hosts = hosts(&a);
+    let b = node("B", sockets_b.clone(), &hosts).await;
+    wait_for_view(&[&a, &b]).await;
+
+    sockets_a.replace(pinned(&new, &[&new]));
+    sockets_b.replace(pinned(&new, &[&new]));
+    receives(&a, &b, b"after the rotation, b to a").await;
+    receives(&b, &a, b"after the rotation, a to b").await;
+
+    let c = node("C", tls(pinned(&new, &[&new])), &hosts).await;
+    wait_for_view(&[&a, &b, &c]).await;
+    let d = node("D", tls(pinned(&old, &[&old])), &hosts).await;
+    assert_refused(&[&a, &b, &c], &d).await;
+
+    for channel in [d, c, b, a] {
+        channel.close().await;
+    }
 }
