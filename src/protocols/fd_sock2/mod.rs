@@ -17,6 +17,7 @@
 
 mod server;
 
+use crate::conf::bind_addr::StackType;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
@@ -85,6 +86,12 @@ impl Default for FdSock2Config {
 impl FdSock2Config {
     /// Reads the `FD_SOCK2` element's attributes; an attribute left out keeps its default.
     pub fn from_protocol_config(cfg: &ProtocolConfig) -> Result<FdSock2Config, BuildError> {
+        FdSock2Config::from_protocol_config_in(cfg, StackType::Dual)
+    }
+
+    /// [`from_protocol_config`](Self::from_protocol_config) with `bind_addr` looked up in the family of `stack`, the
+    /// transport's; one of the other family is left out, as JGroups leaves it out.
+    pub(crate) fn from_protocol_config_in(cfg: &ProtocolConfig, stack: StackType) -> Result<FdSock2Config, BuildError> {
         fn read<T: std::str::FromStr>(cfg: &ProtocolConfig, name: &str, into: &mut T) -> Result<(), BuildError> {
             if let Some(v) = cfg.get(name) {
                 *into = v.parse().map_err(|_| BuildError(format!("FD_SOCK2: invalid {name}: {v:?}")))?;
@@ -93,8 +100,8 @@ impl FdSock2Config {
         }
         let mut out = FdSock2Config::default();
         if let Some(v) = cfg.get("bind_addr") {
-            let resolved = crate::conf::bind_addr::resolve_bind_addr(v);
-            out.bind_addr = Some(resolved.map_err(|e| BuildError(format!("FD_SOCK2: {e}")))?);
+            let resolved = crate::conf::bind_addr::resolve_in(v, stack);
+            out.bind_addr = resolved.map_err(|e| BuildError(format!("FD_SOCK2: {e}")))?;
         }
         if let Some(v) = cfg.get("external_addr") {
             let resolved = crate::conf::bind_addr::resolve_bind_addr(v);

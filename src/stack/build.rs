@@ -16,6 +16,7 @@
 //! its own ([`RunningStack::transport_below`]), through which what it sends of its own accord passes the application's
 //! protocols below it.
 
+use crate::conf::bind_addr::{stack_of, StackType};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -105,7 +106,7 @@ pub(crate) async fn build_stack(
 
     let default_config = ProtocolConfig::new("TCP");
     let transport_config = transport_plan.config.as_ref().unwrap_or(&default_config);
-    let config = TcpConfig::from_protocol_config(transport_config).map_err(invalid)?;
+    let config = TcpConfig::from_protocol_config_in(transport_config, stack_of(stack.properties())).map_err(invalid)?;
     let connect_timeout = sock_conn_timeout(transport_config).map_err(invalid)?;
     let settings = SocketSettings::from_protocol_config(transport_config).map_err(invalid)?;
     let (tcp, frames) = Tcp::bind_configured(&config, &settings, sockets).await?;
@@ -233,11 +234,14 @@ fn build_protocols(
                 "FD_SOCK2 needs TCP: SHARED_LOOPBACK has no IP address to listen on".into(),
             ));
         }
+        // its `bind_addr` is looked up in the family the transport is bound to
+        let family = if ports.bind_addr.is_some_and(|ip| ip.is_ipv6()) { StackType::IPv6 } else { StackType::IPv4 };
         let mut config = config(at)
-            .map(FdSock2Config::from_protocol_config)
+            .map(|c| FdSock2Config::from_protocol_config_in(c, family))
             .transpose()?
             .unwrap_or_default();
-        // `FD_SOCK2.start()`: without a `bind_addr` of its own it takes the transport's, not its external address
+        // without a `bind_addr` of its own it listens on the transport's, not on its external address (JGroups listens
+        // on every address)
         config.bind_addr = config.bind_addr.or(ports.bind_addr);
         let p = FdSock2::new(local.clone(), below(at), config);
         view_listeners.push(p.clone());

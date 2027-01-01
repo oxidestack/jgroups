@@ -57,6 +57,13 @@ leen de otra forma:
 - `jgroups.bind_addr`, `jgroups.bind_port`, `jgroups.external_addr` y `jgroups.external_port` del entorno ahora
   sustituyen los atributos del transporte, como en JGroups.
 - `FdSock2Config` tiene dos campos nuevos, `external_addr` y `external_port`; constrúyalo con `..Default::default()`.
+- `TCP` sin `bind_addr` escucha en una dirección del host que no es de loopback, como JGroups; antes escuchaba en
+  `127.0.0.1`. El puerto del transporte y el de `FD_SOCK2` son ahora accesibles desde la red: revise su cortafuegos o
+  ponga `bind_addr="127.0.0.1"` para que el nodo siga siendo local. Si el host tiene varias direcciones así, indique
+  una. Un `TcpConfig` leído de una configuración tiene el mismo valor por defecto.
+- `java.net.preferIPv4Stack=true` y `java.net.preferIPv6Addresses=true`, dados como propiedades de la pila o en el
+  entorno, deciden ahora la familia de direcciones como en JGroups: un `bind_addr` de `TCP` o `FD_SOCK2` de la otra
+  familia se ignora. Sin ellos, un nombre de host con direcciones de ambos tipos da su dirección IPv4.
 
 El código que usa el módulo `wire` o los tipos de descubrimiento cambia con él:
 

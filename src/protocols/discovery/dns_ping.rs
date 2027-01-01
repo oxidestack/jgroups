@@ -184,6 +184,13 @@ pub fn get_members<R: DnsResolver + ?Sized>(dns_query: &str, resolver: &R, recor
 // DnsPing: the Protocol + Discovery face (mirrors protocol.rs's TcpPing)
 // ==================================================================================
 
+/// Keeps the targets of the family of `local`, the transport's address.
+fn retain_family(targets: &mut Vec<SocketAddr>, local: &Address) {
+    if let Address::IpAddress { ip, .. } = *local {
+        targets.retain(|target| target.is_ipv4() == ip.is_ipv4());
+    }
+}
+
 /// `dns.DNS_PING` (`protocols/dns/DNS_PING.java`): discovery that finds the members' addresses by resolving DNS A records.
 pub struct DnsPing {
     tcp: Arc<dyn Transport>,
@@ -226,6 +233,14 @@ impl DnsPing {
         *self.cluster_name.lock().await = Some(name.to_string());
     }
 
+    /// What the query resolves to in the family the transport is bound to: a JGroups `TCP` cannot connect to the other,
+    /// and under `java.net.preferIPv4Stack` does not resolve it.
+    fn targets(&self) -> Vec<SocketAddr> {
+        let mut targets = self.config.resolve_targets(self.resolver.as_ref(), self.bind_port, self.port_range);
+        retain_family(&mut targets, self.tcp.local_address());
+        targets
+    }
+
     /// `DNS_PING.findMembers` + the blocking half of `Discovery.findMembers`/`Responses.waitFor` —
     /// see `protocol.rs`'s `TcpPing::find_members` doc comment, identical shape.
     pub async fn find_members(&self, cluster_name: &str, break_on_coord_rsp: bool, timeout: Duration) -> Responses {
@@ -247,7 +262,7 @@ impl DnsPing {
         // the query resolves to nothing, keep resolving for one more `timeout` before the runs start.
         let settle_until = tokio::time::Instant::now() + timeout;
         while tokio::time::Instant::now() < settle_until
-            && self.config.resolve_targets(self.resolver.as_ref(), self.bind_port, self.port_range).is_empty()
+            && self.targets().is_empty()
         {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
@@ -256,7 +271,7 @@ impl DnsPing {
         let start = tokio::time::Instant::now();
         let deadline = start + timeout;
         'runs: for run in 0..runs {
-            let targets = self.config.resolve_targets(self.resolver.as_ref(), self.bind_port, self.port_range);
+            let targets = self.targets();
             send_discovery_requests(&*self.tcp, &targets, &self.local_logical, &local_physical, cluster_name, break_on_coord_rsp, None, PROT_ID_DNS_PING).await;
             let run_end = if run + 1 == runs { deadline } else { start + timeout * (run + 1) / runs };
             while let Ok(Some((pd, overwrite))) = tokio::time::timeout_at(run_end, rx.recv()).await {
@@ -285,7 +300,8 @@ impl DnsPing {
                 }
                 // the system resolver blocks
                 let resolved = tokio::task::spawn_blocking(move || config.resolve_targets(resolver.as_ref(), bind_port, port_range)).await;
-                let (Ok(targets), Some(tcp)) = (resolved, tcp.upgrade()) else { return };
+                let (Ok(mut targets), Some(tcp)) = (resolved, tcp.upgrade()) else { return };
+                retain_family(&mut targets, tcp.local_address());
                 let wanted = wanted(&members);
                 send_discovery_requests(&*tcp, &targets, &local, tcp.local_address(), &cluster, false, wanted, PROT_ID_DNS_PING).await;
             })
@@ -625,5 +641,20 @@ mod tests {
         // scenario this test actually names true to its title.
         send_discovery_requests(&*a, &targets, &Address::random_uuid(), a.local_address(), "cluster", true, None, PROT_ID_DNS_PING).await;
         a.stop().await;
+    }
+
+    // `DNS_PING` of a transport bound to an IPv4 address reaches the IPv4 addresses of a name alone
+    #[tokio::test]
+    async fn addresses_of_the_other_family_are_not_asked() {
+        let other = std::net::TcpListener::bind("[::1]:0").unwrap();
+        other.set_nonblocking(true).unwrap();
+        let (tcp, _rx) = bound(0, 0).await.unwrap();
+        let resolver = FixtureDnsResolver::new().add("both", DnsRecordType::A, "::1".parse().unwrap());
+        let config = DnsPingConfig { dns_query: "both".into(), ..Default::default() };
+        let port = other.local_addr().unwrap().port();
+        let ping = DnsPing::with_resolver(tcp.clone(), port, 0, config, Address::random_uuid(), Arc::new(AtomicBool::new(false)), Box::new(resolver));
+        ping.find_members("cluster", false, Duration::from_millis(100)).await;
+        assert_eq!(other.accept().map(|(_, from)| from).map_err(|e| e.kind()), Err(std::io::ErrorKind::WouldBlock));
+        tcp.stop().await;
     }
 }

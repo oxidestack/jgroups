@@ -16,6 +16,7 @@ pub mod socket;
 #[cfg(feature = "tls")]
 pub mod tls;
 
+use crate::conf::bind_addr::StackType;
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -48,7 +49,8 @@ impl std::error::Error for TcpConfigError {}
 /// transport need. Defaults match upstream.
 #[derive(Debug, Clone)]
 pub struct TcpConfig {
-    /// `TP.bind_addr`: the interface to listen on; a name such as `SITE_LOCAL` or `match-interface:` is resolved (default loopback).
+    /// `TP.bind_addr`: the interface to listen on; a name such as `SITE_LOCAL` or `match-interface:` is resolved (default a non-loopback
+    /// address of the host, loopback when it has none).
     pub bind_addr: IpAddr,
     /// `TP.bind_port`: the port to listen on; `0` picks a free one.
     pub bind_port: u16,
@@ -63,6 +65,11 @@ pub struct TcpConfig {
 impl TcpConfig {
     /// Reads the `TCP` element's attributes; an attribute left out keeps its default.
     pub fn from_protocol_config(cfg: &ProtocolConfig) -> Result<TcpConfig, TcpConfigError> {
+        TcpConfig::from_protocol_config_in(cfg, crate::conf::bind_addr::stack_of(&Default::default()))
+    }
+
+    /// [`from_protocol_config`](Self::from_protocol_config) with `bind_addr` looked up in the family of `stack`.
+    pub(crate) fn from_protocol_config_in(cfg: &ProtocolConfig, stack: StackType) -> Result<TcpConfig, TcpConfigError> {
         // upstream's `<TCP tls.enabled="true" .../>` component is not ported: starting in the clear instead would be
         // silent, so the configuration is refused
         if cfg.get("tls.enabled").is_some_and(crate::conf::convert::parse_bool) {
@@ -71,9 +78,10 @@ impl TcpConfig {
             ));
         }
         let bind_addr = match cfg.get("bind_addr") {
-            Some(v) => crate::conf::bind_addr::resolve_bind_addr(v).map_err(|e| TcpConfigError(e.to_string()))?,
-            None => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            Some(v) => crate::conf::bind_addr::resolve_in(v, stack).map_err(|e| TcpConfigError(e.to_string()))?,
+            None => None,
         };
+        let bind_addr = bind_addr.unwrap_or_else(|| crate::conf::bind_addr::default_address(stack));
         let bind_port = match cfg.get("bind_port") {
             Some(v) => v.parse().map_err(|_| TcpConfigError(format!("invalid bind_port: {v:?}")))?,
             None => 0,
@@ -744,6 +752,53 @@ mod tests {
 
         a.stop().await;
         b.stop().await;
+    }
+
+    /// The address a channel's `TCP` listens on, for a stack with these `TCP` attributes and application properties.
+    async fn listening_on(tcp: &str, properties: &[(&str, &str)]) -> std::net::IpAddr {
+        let xml = format!(
+            r#"<config><TCP bind_port="0" port_range="0" {tcp}/><TCPPING initial_hosts="127.0.0.1[7800]"/>
+               <pbcast.NAKACK2/><UNICAST3/><pbcast.GMS/></config>"#
+        );
+        let properties = properties.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let stack = crate::stack::ProtocolStack::from_xml_with_properties(&xml, properties).unwrap();
+        let (built, _frames) = crate::stack::build::build_stack(&stack, Address::random_uuid(), Arc::new(PlainSockets)).await.unwrap();
+        let Address::IpAddress { ip, .. } = *built.transport.local_address() else { panic!("TCP has an IP address") };
+        built.transport.stop().await;
+        ip
+    }
+
+    /// `Util.getNonLoopbackAddress`, loopback when the host has no other.
+    fn non_loopback_or_loopback() -> std::net::IpAddr {
+        use crate::conf::bind_addr::{get_non_loopback_address, StackType};
+        get_non_loopback_address(StackType::IPv4).unwrap_or(std::net::Ipv4Addr::LOCALHOST.into())
+    }
+
+    #[test]
+    fn tcp_without_bind_addr_takes_a_non_loopback_address() {
+        let cfg = crate::conf::parse("<config><TCP/></config>").unwrap();
+        assert_eq!(TcpConfig::from_protocol_config(&cfg[0]).unwrap().bind_addr, non_loopback_or_loopback());
+    }
+
+    #[tokio::test]
+    async fn an_ipv6_bind_addr_has_no_effect_under_prefer_ipv4_stack() {
+        let v4 = [("java.net.preferIPv4Stack", "true")];
+        assert_eq!(listening_on(r#"bind_addr="::1""#, &v4).await, non_loopback_or_loopback());
+        // in a list the next address is taken
+        assert_eq!(listening_on(r#"bind_addr="::1,127.0.0.1""#, &v4).await, std::net::Ipv4Addr::LOCALHOST);
+        assert_eq!(listening_on(r#"bind_addr="::1""#, &[]).await, std::net::Ipv6Addr::LOCALHOST);
+    }
+
+    #[tokio::test]
+    async fn an_ipv4_bind_addr_has_no_effect_under_prefer_ipv6_addresses() {
+        let v6 = [("java.net.preferIPv6Addresses", "true")];
+        assert!(listening_on(r#"bind_addr="127.0.0.1""#, &v6).await.is_ipv6());
+        assert_eq!(listening_on(r#"bind_addr="localhost""#, &v6).await, std::net::Ipv6Addr::LOCALHOST);
+    }
+
+    #[tokio::test]
+    async fn a_host_name_with_both_kinds_of_address_is_taken_as_ipv4() {
+        assert_eq!(listening_on(r#"bind_addr="localhost""#, &[]).await, std::net::Ipv4Addr::LOCALHOST);
     }
 }
 
