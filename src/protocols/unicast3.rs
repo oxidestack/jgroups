@@ -260,7 +260,7 @@ impl Unicast3 {
             _ if first => {
                 // `getReceiverEntry`, `UNICAST3.java:952-962`: a fresh (or freshly-restarted)
                 // connection always wins, even over an existing different conn_id.
-                st.recv_conns.insert(sender.clone(), RecvConn::new(conn_id, Table::new(seqno - 1)));
+                st.recv_conns.insert(sender.clone(), RecvConn::new(conn_id, Table::new(seqno.wrapping_sub(1))));
                 true
             }
             _ => false,
@@ -281,7 +281,7 @@ impl Unicast3 {
         // `addMessage`, `UNICAST3.java:811-826`: an OOB message is stored as `DUMMY_OOB_MSG` and, when added, passed
         // up at once, ahead of any gap before it (JGRP-377); `removeAndDeliver`'s filter drops the dummy later.
         let oob = msg.is_flag_set(message::FLAG_OOB);
-        let added = conn.table.add(seqno, if oob { Message::dummy_oob() } else { msg.clone() });
+        let added = conn.table.accepts(seqno) && conn.table.add(seqno, if oob { Message::dummy_oob() } else { msg.clone() });
         if added && oob {
             st.ready.push_back((sender_physical.clone(), msg));
         }
@@ -1091,5 +1091,33 @@ mod tests {
         a.unicast3.trigger_xmit().await;
         b.recv_one().await;
         assert!(b.unicast3.drain_ready().await.is_empty(), "the resend is a duplicate for B");
+    }
+
+    // No JGroups vector: JGroups has no limit and runs out of memory on such a seqno.
+    #[tokio::test]
+    async fn a_seqno_far_past_the_window_is_not_stored() {
+        let (a, _b) = new_pair().await;
+        let peer = Address::random_uuid();
+        let data = |seqno, first| {
+            let mut msg = Message::bytes(Some(Address::random_uuid()), b"x".to_vec());
+            msg.src = Some(peer.clone());
+            msg.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_data_header(seqno, 1, first)));
+            msg
+        };
+        let from = a.tcp.local_address().clone();
+        a.unicast3.up_message(from.clone(), data(1, true)).await;
+        for seqno in [1 << 24, 1 << 60, i64::MAX] {
+            a.unicast3.up_message(from.clone(), data(seqno, false)).await;
+            assert_eq!(a.unicast3.state.lock().await.recv_conns[&peer].table.highest_received(), 1, "seqno {seqno}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_opened_at_the_smallest_seqno_does_not_panic() {
+        let (a, _b) = new_pair().await;
+        let mut msg = Message::bytes(Some(Address::random_uuid()), b"x".to_vec());
+        msg.src = Some(Address::random_uuid());
+        msg.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_data_header(i64::MIN, 1, true)));
+        a.unicast3.up_message(a.tcp.local_address().clone(), msg).await;
     }
 }

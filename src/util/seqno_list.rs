@@ -28,7 +28,7 @@ impl SeqnoList {
     }
 
     fn seqno(&self, index: usize) -> i64 {
-        self.offset + index as i64
+        self.offset.wrapping_add(index as i64)
     }
 
     /// `add(long)`, `SeqnoList.java:44-47`.
@@ -493,5 +493,16 @@ mod tests {
         }
         assert_eq!(l.size(), n);
         assert!(l.serialized_size() <= max_bundle_size);
+    }
+
+    // Java's long addition wraps.
+    #[test]
+    fn an_offset_at_the_largest_seqno_does_not_panic() {
+        let mut out = Vec::new();
+        out.extend_from_slice(&64i32.to_be_bytes());
+        out.extend_from_slice(&i64::MAX.to_be_bytes());
+        out.extend_from_slice(&u64::MAX.to_be_bytes());
+        let list = SeqnoList::try_read_from(&mut WireReader::new(&out)).unwrap();
+        assert_eq!(list.to_vec().len(), 64);
     }
 }

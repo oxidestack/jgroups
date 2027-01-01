@@ -42,6 +42,11 @@ fn find_highest_seqno(seqnos: impl Iterator<Item = i64>) -> i64 {
 
 const DEFAULT_RESIZE_FACTOR: f64 = 1.2;
 
+/// How far past the highest delivered seqno a received message may be and still be stored. The matrix grows up to the
+/// row of a stored seqno, and every scan for gaps walks up to it, so a seqno read off the network needs a limit;
+/// JGroups has none. A dropped message is one not received yet: its sender keeps it until it is acknowledged or stable.
+const MAX_AHEAD: i64 = 1 << 20;
+
 fn next_power_of_two(n: usize) -> usize {
     n.next_power_of_two().max(1)
 }
@@ -223,6 +228,11 @@ impl<T: Clone> Table<T> {
             }
         }
         true
+    }
+
+    /// Whether `seqno`, read off the network, is near enough to the window to be stored; see [`MAX_AHEAD`].
+    pub(crate) fn accepts(&self, seqno: i64) -> bool {
+        seqno.wrapping_sub(self.hd) <= MAX_AHEAD
     }
 
     /// `Table.add`: stores `element` at `seqno`; false if it was already delivered, already there or below the window.
