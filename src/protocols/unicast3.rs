@@ -49,6 +49,7 @@ use crate::conf::ProtocolConfig;
 use crate::protocols::gms::ViewListener;
 use crate::stack::{BoxFuture, Protocol};
 use crate::transport::Transport;
+use crate::util::message_cache::MessageCache;
 use crate::util::seqno_list::SeqnoList;
 use crate::util::table::{Table, request_size};
 use crate::wire::address::Address;
@@ -221,7 +222,7 @@ struct State {
     ready: VecDeque<(Address, Message)>,
     /// `UNICAST3.msg_cache`: `DATA` that came before the first message of its connection, per sender, in the order it
     /// came. It goes into the window when the connection is made.
-    msg_cache: HashMap<Address, Vec<Message>>,
+    msg_cache: MessageCache,
     /// `UNICAST3.last_sync_sent`: when each peer was last asked for its first message.
     last_sync_sent: HashMap<Address, Instant>,
     /// `UNICAST3.members`, `UNICAST3.java`'s own field, set from every `Event.VIEW_CHANGE` —
@@ -260,7 +261,7 @@ impl Unicast3 {
                 recv_conns: HashMap::new(),
                 xmit_task_map: HashMap::new(),
                 ready: VecDeque::new(),
-                msg_cache: HashMap::new(),
+                msg_cache: MessageCache::new(),
                 last_sync_sent: HashMap::new(),
                 members: Vec::new(),
             }),
@@ -802,7 +803,7 @@ fn add_data(
             if !touched.unknown.contains(sender) {
                 touched.unknown.push(sender.clone());
             }
-            st.msg_cache.entry(sender.clone()).or_default().push(msg);
+            st.msg_cache.add(sender.clone(), msg);
             return;
         }
         // a fresh (or freshly restarted) connection always wins, even over an existing different conn_id
@@ -822,7 +823,7 @@ fn add_data(
     }
     // `addQueuedMessages`: what waited for this connection goes in before the message that found it
     if !st.msg_cache.is_empty()
-        && let Some(queued) = st.msg_cache.remove(sender)
+        && let Some(queued) = st.msg_cache.drain(sender)
     {
         for queued in queued {
             if let Some(HeaderValue::Unicast(h)) = queued.get_header(PROT_ID_UNICAST3)
@@ -919,7 +920,7 @@ impl ViewListener for Unicast3 {
             }
             st.xmit_task_map.retain(|k, _| members.contains(k));
             // JGroups keeps these until it stops; those of a member that left would never be used
-            st.msg_cache.retain(|k, _| members.contains(k));
+            st.msg_cache.retain(|sender| members.contains(sender));
             let interval = self.config.sync_min_interval;
             st.last_sync_sent.retain(|_, sent| sent.elapsed() < interval);
         })

@@ -153,7 +153,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/MessageBatchDrainTest` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/MessageBatchDrainTest2` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/MessageBatchTest` | in | adapted | message batches, which the transport passes up the stack |
-| `junit-functional/tests/MessageCacheTest` | out | - | `MessageCache` only spares `UNICAST3` a retransmission: a message that arrives before its connection stays in the sender's window and is sent again until acknowledged |
+| `junit-functional/tests/MessageCacheTest` | in | adapted | UNICAST3 delivery, connections and retransmission |
 | `junit-functional/tests/MessageDispatcherRSVPTest` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
 | `junit-functional/tests/MessageFactoryTest` | out | - | application message factory: the ports register headers and protocols, not message types |
 | `junit-functional/tests/MessageSizeTest` | in | ported | wire: marshalled types and headers |
