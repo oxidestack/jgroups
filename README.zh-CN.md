@@ -22,12 +22,15 @@ JGroups 并未全部移植：范围是本 crate 所针对的协议栈中的协�
 
 - **传输**：`TCP`，以及用于测试的进程内传输 `SHARED_LOOPBACK`。
 - **发现（discovery）**：`TCPPING`、`DNS_PING`、`FILE_PING`，以及由应用程序提供表访问的 `JDBC_PING2`。
-- **成员管理与故障检测**：`GMS`、`MERGE3`、`FD_ALL3`、`VERIFY_SUSPECT2`。
+- **成员管理与故障检测**：`GMS`、`MERGE3`、`FD_SOCK2`、`FD_ALL3`、`VERIFY_SUSPECT2`。
 - **可靠投递、流量控制、分片**：`NAKACK2`、`UNICAST3`、`STABLE`、`UFC`、`MFC`、`FRAG2`。
 - **配置**：JGroups 协议栈 XML，并按 JGroups 的方式进行 `${VAR:default}` 替换。
 - **TLS**：启用 cargo 特性 `tls` 后，`TCP` 的套接字使用基于 rustls 的 TLS 1.3，并要求客户端认证。证书由应用提供
   （`transport::tcp::tls`），可在通道运行时替换；被拨号节点的证书必须包含所拨地址或配置的名称。XML 中的 `tls.*`
   属性尚未移植。
+- **TLS 不覆盖 `FD_SOCK2` 的端口**：启用 mTLS 后，故障检测端口仍然不加密、不认证，与 JGroups 5.3.16 一致。能访问该端口的人
+  可以得知集群名称和成员标识，并能用伪造的连接让该成员怀疑一个存活的成员；在移除之前，`VERIFY_SUSPECT2` 会通过传输层向对方
+  确认。请只允许集群成员访问该端口（默认是传输端口加 100）。
 
 如果配置中包含此列表之外的协议，会被拒绝，并给出指明该协议的消息。应用可以添加自己的协议、发现协议和消息头：实现 `stack::Protocol`，
 并用 `stack::add_protocol` 注册。

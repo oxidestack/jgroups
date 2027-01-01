@@ -50,7 +50,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/ENCRYPTKeystoreTest` | out | - | ENCRYPT protocols: in no cache-stack value (a custom stack file can name them) |
 | `junit-functional/protocols/ENCRYPTKeystoreTestCbc` | out | - | ENCRYPT protocols: in no cache-stack value (a custom stack file can name them) |
 | `junit-functional/protocols/EncryptTest` | out | - | ENCRYPT protocols: in no cache-stack value (a custom stack file can name them) |
-| `junit-functional/protocols/FD_SOCK2_Test` | in | not yet | FD_SOCK2 |
+| `junit-functional/protocols/FD_SOCK2_Test` | in | adapted | FD_SOCK2 |
 | `junit-functional/protocols/FILE_PING_Test` | in | adapted | FILE_PING, the base of JDBC_PING2 |
 | `junit-functional/protocols/FlowControlUnitTest` | in | partial 1/8 | flow control: UFC, MFC |
 | `junit-functional/protocols/GMS_MergeTest` | in | partial 3/6 | merge: MERGE3 and GMS |
@@ -204,7 +204,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/SiteStatusTest` | out | - | RELAY: cross-site replication, in no cache-stack value |
 | `junit-functional/tests/SiteUUIDTest` | out | - | RELAY: cross-site replication, in no cache-stack value |
 | `junit-functional/tests/SizeBoundedQueueTest` | out | - | JVM threads and thread pools |
-| `junit-functional/tests/SizeTest` | in | partial 32/37 | wire: marshalled types and headers |
+| `junit-functional/tests/SizeTest` | in | partial 33/37 | wire: marshalled types and headers |
 | `junit-functional/tests/StreamableTest` | in | adapted | wire: marshalled types and headers |
 | `junit-functional/tests/SuppressCacheTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/TableTest` | in | partial 84/86 | window and seqno types of NAKACK2 and UNICAST3 |
@@ -253,7 +253,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit/tests/LargeStateTransferTest` | out | - | FLUSH and state transfer: in no cache-stack value |
 | `junit/tests/LastMessageDroppedTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
 | `junit/tests/LoopbackTest` | in | not yet | channel life cycle (JChannel), every stack |
-| `junit/tests/MergeTest` | in | not yet | merge: MERGE3 and GMS |
+| `junit/tests/MergeTest` | in | adapted | merge: MERGE3 and GMS |
 | `junit/tests/MessageBundlingTest` | out | - | logical name and message bundling measurement |
 | `junit/tests/MessageDispatcherUnitTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit/tests/NAKACK_Test` | in | not yet | NAKACK2 delivery, retransmission and digests |

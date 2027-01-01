@@ -53,7 +53,7 @@ El código que usa el módulo `wire` o los tipos de descubrimiento cambia con é
   lleva todas sus cabeceras.
 - Un mensaje de descubrimiento lleva una lista: `PingData::write_streamable` y `read_streamable` dejan paso a
   `discovery::marshal` y `discovery::unmarshal`, y las variantes de `DiscoveryEvent` contienen un `Vec<PingData>`.
-- `HeaderValue` tiene una variante nueva, `Application`, para las cabeceras que registra una aplicación.
+- `HeaderValue` tiene dos variantes nuevas: `Application`, para las cabeceras que registra una aplicación, y `FdSock2`.
 
 La pila de protocolos está abierta a los protocolos de una aplicación, y sus tipos han cambiado para ello:
 

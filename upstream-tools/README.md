@@ -91,6 +91,18 @@ they refuse each other in either order. Keys and certificates are made on every 
 upstream-tools/tls-join/run.sh               # requires Docker
 ```
 
+## fd-sock2-join
+
+Three members of one cluster, jgroups-rs and JGroups 5.3.16.Final mixed, with `FD_SOCK2`; one is killed and the others
+must drop it long before `FD_ALL3` could. With the transport in the clear and over mTLS, the Java nodes' socket factory
+being the one Keycloak 26.5.3 builds. `FD_SOCK2`'s own sockets are plain in both: `NioServer` asks the factory for
+channels, which `DefaultSocketFactory` does not override. Prints how long each removal took from the moment the
+container ended, and checks that without `FD_SOCK2` nothing is removed. `CASES` picks who is what and who dies.
+
+```sh
+RUNS=5 upstream-tools/fd-sock2-join/run.sh    # requires Docker
+```
+
 ## jdbc-ping-join
 
 A run, not a fixture: a `jgroups-rs` node and a `jgroups-5.3.16.Final` node discover each other through one

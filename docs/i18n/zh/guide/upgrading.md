@@ -43,7 +43,7 @@ JGroups 5.3 的线路格式与 5.2 不兼容：`0.2.0` 使用新格式，因此�
 - `write_message_list` 和 `Message::write_to_no_addrs` 不再接收要省略的头：批次中的每条消息都携带它的全部头。
 - 发现消息携带一个列表：`PingData::write_streamable` 和 `read_streamable` 由 `discovery::marshal` 和
   `discovery::unmarshal` 取代，`DiscoveryEvent` 的各变体持有 `Vec<PingData>`。
-- `HeaderValue` 新增变体 `Application`，用于应用注册的消息头。
+- `HeaderValue` 新增两个变体：用于应用注册的消息头的 `Application`，以及 `FdSock2`。
 
 协议栈现在可以加入应用自己的协议，相关类型随之改变：
 

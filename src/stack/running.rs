@@ -30,6 +30,8 @@ pub(super) struct Entry {
     name: Box<str>,
     /// Not one of the ported protocols: it gets batches and events.
     application: bool,
+    /// Is started, stopped and told of `CONNECT` and `DISCONNECT`: the application's protocols, and `FD_SOCK2`.
+    lifecycle: bool,
     fans_out: bool,
     /// Has nothing to do with messages (`SHARED_LOOPBACK_PING`): the passes skip it.
     silent: bool,
@@ -42,7 +44,8 @@ impl Entry {
     pub(super) fn new(key: u64, name: &str, application: bool, protocol: Arc<dyn Protocol>) -> Entry {
         let silent = !application && name == "SHARED_LOOPBACK_PING";
         let flow = is_flow_control(&*protocol);
-        Entry { key, name: name.into(), application, fans_out: protocol.fans_out(), silent, flow, protocol }
+        let lifecycle = application || name == "FD_SOCK2";
+        Entry { key, name: name.into(), application, lifecycle, fans_out: protocol.fans_out(), silent, flow, protocol }
     }
 }
 
@@ -209,9 +212,9 @@ impl RunningStack {
     /// `ProtocolStack.startStack()`, then `Event.CONNECT`. A protocol that cannot start stops the ones below it.
     pub(crate) async fn start(&self, cluster_name: &str) -> Result<(), BuildError> {
         let chain = self.chain();
-        for (i, e) in chain.iter().enumerate().filter(|(_, e)| e.application || e.flow) {
+        for (i, e) in chain.iter().enumerate().filter(|(_, e)| e.lifecycle || e.flow) {
             if let Err(error) = e.protocol.start().await {
-                for started in chain[..i].iter().rev().filter(|e| e.application || e.flow) {
+                for started in chain[..i].iter().rev().filter(|e| e.lifecycle || e.flow) {
                     started.protocol.stop().await;
                 }
                 return Err(error);
@@ -358,16 +361,16 @@ fn is_wired(name: &str) -> BuildError {
     BuildError(format!("{name} is wired into the running stack; change the ProtocolStack the channel is built from"))
 }
 
-/// Stops the application's protocols, and flow control: a sender waiting for credits goes on.
+/// Stops the application's protocols, `FD_SOCK2`, and flow control: a sender waiting for credits goes on.
 async fn stop_all(chain: &Chain) {
-    for e in chain.iter().rev().filter(|e| e.application || e.flow) {
+    for e in chain.iter().rev().filter(|e| e.lifecycle || e.flow) {
         e.protocol.stop().await;
     }
 }
 
 /// Tells the application's protocols, in this order. The ported ones learn of these events from the channel and `GMS`.
 async fn tell<'a>(entries: impl Iterator<Item = &'a Arc<Entry>>, event: &Event) {
-    for e in entries.filter(|e| e.application) {
+    for e in entries.filter(|e| e.lifecycle) {
         e.protocol.event(event).await;
     }
 }

@@ -886,3 +886,30 @@ tls_test::a_server_with_an_expired_certificate_is_refused	own	-	-
 tls_test::a_dialled_certificate_must_name_the_address_or_the_configured_name	own	-	-
 tls_test::a_key_that_is_not_the_certificates_is_refused	own	-	-
 tls_test::a_replaced_configuration_applies_to_the_next_connection_and_keeps_the_view	own	-	-
+lib::protocols::fd_sock2::tests::a_frame_of_the_jars_is_read	own	-	-
+lib::protocols::fd_sock2::tests::a_frame_that_is_cut_or_carries_another_protocols_header_is_an_error	own	-	-
+lib::protocols::fd_sock2::tests::the_attributes_are_read_and_a_bad_one_is_refused	own	-	-
+lib::protocols::fd_sock2::tests::the_ports_are_computed_as_compute_bind_ports_does	own	-	-
+lib::protocols::fd_sock2::tests::the_ring_goes_round_the_view	own	-	-
+lib::protocols::fd_sock2::server::tests::a_frame_that_is_negative_oversized_or_cut_short_is_an_error	own	-	-
+lib::protocols::fd_sock2::server::tests::a_hostile_peer_is_cut_off_and_the_others_are_served	own	-	-
+lib::protocols::fd_sock2::server::tests::an_opening_that_is_not_jgroups_is_an_error	own	-	-
+lib::protocols::fd_sock2::server::tests::the_opening_and_the_frames_are_the_jars	own	-	-
+lib::protocols::fd_sock2::server::tests::the_port_is_free_when_stop_returns	own	-	-
+lib::protocols::fd_sock2::server::tests::two_ends_share_one_connection_and_only_the_peers_close_is_told	own	-	-
+lib::protocols::fd_sock2::server::tests::two_ends_that_dial_at_once_keep_the_same_connection	own	-	-
+lib::wire::header::tests::an_fd_sock2_header_that_claims_more_than_it_carries_is_an_error	own	-	-
+lib::wire::header::tests::fd_sock2_headers_match_the_jar	own	-	-
+fd_sock2_socket_closing_test::socket_closing	adapted	FD_SOCK2_Test#testSocketClosing	a disconnected channel cannot connect again, so each of the 1000 runs is a new channel; the port is asked for back after each
+fd_sock2_test::a_killed_coordinator_is_suspected_and_removed	own	-	-
+fd_sock2_test::a_killed_last_member_is_suspected_and_removed	own	-	-
+fd_sock2_test::a_killed_member_is_suspected_and_removed	own	-	-
+fd_sock2_test::a_member_of_unknown_address_is_not_suspected	own	-	-
+fd_sock2_test::a_suspect_sent_to_the_port_removes_nobody	own	-	-
+fd_sock2_test::anyone_who_reaches_the_port_is_told_the_cluster_and_the_member	own	-	-
+fd_sock2_test::verify_suspect2_keeps_the_member_an_impersonator_reports_dead	own	-	-
+fd_sock2_test::without_fd_sock2_a_killed_member_stays_in_the_view	own	-	-
+fd_sock2_test::without_verify_suspect2_an_impersonator_gets_a_live_member_removed	own	-	-
+fd_sock2_test::merging_2_members	adapted	MergeTest#testMerging2Members	TCP, TCPPING and FD_SOCK2 on loopback; the merge is asked of the leader once, without the repeats every ten seconds
+fd_sock2_test::merging_4_members	adapted	MergeTest#testMerging4Members	TCP, TCPPING and FD_SOCK2 on loopback; the merge is asked of the leader once, without the repeats every ten seconds
+size_test::fd_sock2_headers	adapted	SizeTest#testFdHeaders	the FD_SOCK2 half: FD_SOCK is not ported

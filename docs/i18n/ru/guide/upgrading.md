@@ -51,7 +51,7 @@
   сообщение пакета несёт все свои заголовки.
 - Сообщение обнаружения несёт список: вместо `PingData::write_streamable` и `read_streamable` — `discovery::marshal` и
   `discovery::unmarshal`, а варианты `DiscoveryEvent` содержат `Vec<PingData>`.
-- У `HeaderValue` новый вариант, `Application`, — для заголовков, которые регистрирует приложение.
+- У `HeaderValue` два новых варианта: `Application` — для заголовков, которые регистрирует приложение, — и `FdSock2`.
 
 Стек протоколов открыт для протоколов приложения, и его типы изменились:
 

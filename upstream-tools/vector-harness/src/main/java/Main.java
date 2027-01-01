@@ -125,6 +125,10 @@ public class Main {
             writeHeader("hdr.fd_sock.who_has", new FD_SOCK.FdHeader(FD_SOCK.FdHeader.WHO_HAS_SOCK, fu2));
             writeHeader("hdr.fd_sock2.suspect", new FD_SOCK2.FdHeader(FD_SOCK2.FdHeader.SUSPECT).mbrs(java.util.Arrays.asList(fu1, fu2)));
             writeHeader("hdr.fd_sock2.connect_rsp", new FD_SOCK2.FdHeader(FD_SOCK2.FdHeader.CONNECT_RSP).cluster("cl").serverAddress(fu1));
+            writeHeader("hdr.fd_sock2.unsuspect", new FD_SOCK2.FdHeader(FD_SOCK2.FdHeader.UNSUSPECT).mbrs(java.util.Collections.singleton((Address) fu2)));
+            writeHeader("hdr.fd_sock2.connect", new FD_SOCK2.FdHeader(FD_SOCK2.FdHeader.CONNECT).serverAddress(fu2));
+            writeHeader("hdr.fd_sock2.connect_rsp.nocluster", new FD_SOCK2.FdHeader(FD_SOCK2.FdHeader.CONNECT_RSP).serverAddress(fu1));
+            writeFdSock2Wire(fu1, fu2);
             java.lang.reflect.Constructor<?> vc = Class.forName("org.jgroups.protocols.VERIFY_SUSPECT$VerifyHeader").getDeclaredConstructor(short.class, Address.class);
             vc.setAccessible(true);
             writeHeader("hdr.verify_suspect.i_am_not_dead", (Header) vc.newInstance((short) 2, fu1));
@@ -435,6 +439,34 @@ public class Main {
         DataOutputStream dos = new DataOutputStream(bos);
         Util.writeAddress(addr, dos);
         line(name, Util.size(addr), bos.toByteArray());
+    }
+
+    // What FD_SOCK2's connection carries, read off it: a real NioServer, used as FD_SOCK2 uses it (peer connections),
+    // dials a plain ServerSocket and sends one CONNECT and one CONNECT_RSP.
+    static void writeFdSock2Wire(Address from, Address to) throws Exception {
+        InetAddress loopback = InetAddress.getByAddress(new byte[]{127, 0, 0, 1});
+        org.jgroups.blocks.cs.NioServer srv = new org.jgroups.blocks.cs.NioServer(new DefaultThreadFactory("nio", false),
+                new DefaultSocketFactory(), loopback, 47801, 47801, null, 0, 0);
+        srv.usePeerConnections(true);
+        srv.start();
+        try (java.net.ServerSocket plain = new java.net.ServerSocket(47802, 1, loopback)) {
+            Message connect = new EmptyMessage().setSrc(from).putHeader((short) 71, new FD_SOCK2.FdHeader(FD_SOCK2.FdHeader.CONNECT).serverAddress(to));
+            Message rsp = new EmptyMessage().setSrc(to).putHeader((short) 71, new FD_SOCK2.FdHeader(FD_SOCK2.FdHeader.CONNECT_RSP).cluster("cl").serverAddress(to));
+            IpAddress dest = new IpAddress(loopback, 47802);
+            ByteArray first = FD_SOCK2.messageToBuffer(connect);
+            srv.send(dest, first.getArray(), first.getOffset(), first.getLength());
+            ByteArray second = FD_SOCK2.messageToBuffer(rsp);
+            srv.send(dest, second.getArray(), second.getOffset(), second.getLength());
+            try (java.net.Socket accepted = plain.accept()) {
+                // cookie, version, address size, IPv4 address; then each message behind its length
+                int expected = 4 + 2 + 2 + srv.localAddress().serializedSize() + 4 + first.getLength() + 4 + second.getLength();
+                line("fd_sock2.wire.stream", -1, accepted.getInputStream().readNBytes(expected));
+            }
+            line("fd_sock2.msg.connect", -1, java.util.Arrays.copyOfRange(first.getArray(), first.getOffset(), first.getOffset() + first.getLength()));
+            line("fd_sock2.msg.connect_rsp", -1, java.util.Arrays.copyOfRange(second.getArray(), second.getOffset(), second.getOffset() + second.getLength()));
+        } finally {
+            srv.stop();
+        }
     }
 
     static void writeHeader(String name, Header hdr) throws Exception {
