@@ -158,6 +158,34 @@ async fn a_member_of_unknown_address_is_not_suspected() {
     }
 }
 
+/// The address of an interface that is not loopback, or loopback on a host without one.
+fn outward() -> std::net::IpAddr {
+    let cfg = jgroups::conf::parse(r#"<config><TCP/></config>"#).unwrap();
+    jgroups::transport::tcp::TcpConfig::from_protocol_config(&cfg[0]).unwrap().bind_addr
+}
+
+/// Whether the `FD_SOCK2` of a node whose `TCP` is on loopback takes a connection on another of the host's addresses.
+async fn reached_from_outside(name: &str, fd_sock2: &str) -> bool {
+    let channels = cluster(name, 1, fd_sock2).await;
+    let port = fd(&channels[0]).actual_bind_port();
+    let reached = TcpStream::connect((outward(), port)).await.is_ok();
+    assert!(TcpStream::connect(("127.0.0.1", port)).await.is_ok() || reached);
+    channels[0].disconnect().await;
+    reached
+}
+
+// JGroups opens `FD_SOCK2`'s server on every address when it has no `bind_addr`, whatever `TCP`'s is
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_bind_addr_of_its_own_it_listens_on_every_address() {
+    assert!(reached_from_outside("fd-sock2-wildcard", r#"<FD_SOCK2 offset="1000" port_range="20"/>"#).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_a_bind_addr_it_listens_there_alone() {
+    let reached = reached_from_outside("fd-sock2-own", r#"<FD_SOCK2 bind_addr="127.0.0.1" offset="1000" port_range="20"/>"#).await;
+    assert_eq!(reached, outward().is_loopback());
+}
+
 async fn merge(size: usize) {
     let stack = r#"<FD_SOCK2 offset="1000" port_range="20"/><VERIFY_SUSPECT2/>"#;
     let channels = cluster(&format!("fd-sock2-merge-{size}"), size, stack).await;

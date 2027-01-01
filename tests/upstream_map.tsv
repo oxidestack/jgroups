@@ -1272,6 +1272,8 @@ fd_sock2_test::a_member_of_unknown_address_is_not_suspected	own	-	-
 fd_sock2_test::a_suspect_sent_to_the_port_removes_nobody	own	-	-
 fd_sock2_test::anyone_who_reaches_the_port_is_told_the_cluster_and_the_member	own	-	-
 fd_sock2_test::verify_suspect2_keeps_the_member_an_impersonator_reports_dead	own	-	-
+fd_sock2_test::with_a_bind_addr_it_listens_there_alone	own	-	-
+fd_sock2_test::without_a_bind_addr_of_its_own_it_listens_on_every_address	own	-	-
 fd_sock2_test::without_fd_sock2_a_killed_member_stays_in_the_view	own	-	-
 fd_sock2_test::without_verify_suspect2_an_impersonator_gets_a_live_member_removed	own	-	-
 fd_sock2_test::merging_2_members	adapted	MergeTest#testMerging2Members	TCP, TCPPING and FD_SOCK2 on loopback; the merge is asked of the leader once, without the repeats every ten seconds
