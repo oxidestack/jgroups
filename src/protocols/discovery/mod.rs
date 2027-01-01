@@ -44,7 +44,8 @@ use crate::wire::message::{self, Message};
 /// hold a ported one or the application's own ([`ProtocolClass::discovery`](crate::stack::ProtocolClass::discovery)) behind one
 /// `Arc<dyn Discovery>`. Mirrors `transport::Transport`'s shape/reasoning exactly.
 pub trait Discovery: Send + Sync {
-    /// `Discovery.findMembers`: asks the cluster `cluster_name` for its members and collects the answers until `timeout`, or the first coordinator's answer if `break_on_coord_rsp`.
+    /// `Discovery.findMembers`: asks the cluster `cluster_name` for its members and collects the answers until `timeout`, or the first coordinator's answer if `break_on_coord_rsp`,
+    /// which also says this is the initial discovery of a join (a request's `initial_discovery`).
     fn find_members<'a>(&'a self, cluster_name: &'a str, break_on_coord_rsp: bool, timeout: Duration) -> BoxFuture<'a, Responses>;
 }
 
@@ -499,5 +500,32 @@ mod tests {
         // handle_ping_message sent no reply, so nothing ever lands on b_rx.
         assert!(b_rx.try_recv().is_err());
         b.stop().await;
+    }
+
+    /// The `initial_discovery` of the request `peer` receives.
+    async fn asked_as_initial(peer: &Tcp, received: &mut tokio::sync::mpsc::UnboundedReceiver<crate::transport::tcp::server::Received>) -> bool {
+        let (sender, bytes) = received.recv().await.expect("a discovery request");
+        let (_, msg) = peer.decode_received(sender, &bytes).unwrap();
+        match msg.get_header(PROT_ID_TCPPING) {
+            Some(HeaderValue::Ping(h)) => h.initial_discovery,
+            other => panic!("expected a PingHeader, got {other:?}"),
+        }
+    }
+
+    // `Discovery.down`: `FIND_MBRS` (a join) is an initial discovery, `FIND_MBRS_ASYNC` (`MERGE3`) is not
+    #[tokio::test]
+    async fn only_the_discovery_of_a_join_is_an_initial_one() {
+        let (a, _a_rx) = bound().await;
+        let (b, mut b_rx) = bound().await;
+        let hosts = match b.local_address() {
+            Address::IpAddress { ip, port, .. } => format!("{ip}[{port}]"),
+            other => panic!("expected an IpAddress, got {other:?}"),
+        };
+        let config = tcpping::TcpPingConfig { initial_hosts_str: hosts, port_range: 0, ..Default::default() };
+        let ping = protocol::TcpPing::new(std::sync::Arc::new(a), config, Address::random_uuid(), Default::default());
+        for initial in [true, false] {
+            ping.find_members("cluster", initial, Duration::from_millis(100)).await;
+            assert_eq!(asked_as_initial(&b, &mut b_rx).await, initial);
+        }
     }
 }
