@@ -270,10 +270,9 @@ impl Message {
             }
             Payload::Empty => 0,
             Payload::Long { value } => crate::wire::bits::size_long(*value),
-            // `ObjectMessage.getLength()`, `ObjectMessage.java:70`: `obj != null ? objSize() : 0`,
-            // where `objSize()` is `Util.size(obj)` — the streamable's own serialized size, not
-            // including the presence byte/magic id `sizeof_payload` below also charges for.
-            Payload::Object(obj) => obj.as_ref().map_or(0, |o| o.serialized_size()),
+            // `ObjectMessage.getLength()`: `obj != null ? objSize() : 0`, where `objSize()` is
+            // `Util.size(SizeStreamable)`: the presence byte, the magic id and the object.
+            Payload::Object(obj) => obj.as_ref().map_or(0, |o| 1 + 2 + o.serialized_size()),
         }
     }
 
