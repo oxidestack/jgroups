@@ -4,6 +4,8 @@
 //! (`FlowControlConfig`, `ReceivedCredits`) composed into by `ufc::Ufc`/`mfc::Mfc` rather than a
 //! base-class port.
 //!
+//! Credits are given back once a message has been delivered, not when it arrives (`receipt`).
+//!
 //! **What's ported**: `FlowControl.down(Message)`/`up(Message)`'s NO_FC bypass and
 //! multicast/unicast routing (`handleMulticastMessage()`), `adjustCredit`/`handleCreditRequest`
 //! (the receiver side, shared verbatim by both — [`ReceivedCredits`](flow_control::ReceivedCredits)), `sendCredit`/
@@ -19,6 +21,7 @@
 
 pub mod flow_control;
 pub mod mfc;
+pub(crate) mod receipt;
 pub mod ufc;
 
 pub use flow_control::FlowControlConfig;

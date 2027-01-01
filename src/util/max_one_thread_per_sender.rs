@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
 
+use crate::protocols::fc::receipt::Owed;
 use crate::stack::BoxFuture;
 use crate::wire::address::Address;
 use crate::wire::message::{self, Message};
@@ -23,43 +24,65 @@ use crate::wire::message::{self, Message};
 /// Delivers one message to the application (`JChannel.up(Message)`).
 pub type Deliver = Arc<dyn Fn(Message) -> BoxFuture<'static, ()> + Send + Sync>;
 
+/// A [`Deliver`] that is also handed what flow control is owed for the message, to drop once it is done with it.
+pub(crate) type DeliverOwed = Arc<dyn Fn(Message, Option<Owed>) -> BoxFuture<'static, ()> + Send + Sync>;
+
+/// A message waiting for its delivery, with what flow control is owed once it is delivered or dropped.
+type Queued = (Message, Option<Owed>);
+
 /// `MaxOneThreadPerSender`: delivers one sender's messages in order, one at a time, while messages of different senders are delivered concurrently.
 pub struct MaxOneThreadPerSender {
-    deliver: Deliver,
-    mcasts: Mutex<HashMap<Address, mpsc::UnboundedSender<Message>>>,
-    ucasts: Mutex<HashMap<Address, mpsc::UnboundedSender<Message>>>,
+    deliver: DeliverOwed,
+    mcasts: Mutex<HashMap<Address, mpsc::UnboundedSender<Queued>>>,
+    ucasts: Mutex<HashMap<Address, mpsc::UnboundedSender<Queued>>>,
 }
 
 impl MaxOneThreadPerSender {
     /// A policy that hands each message to `deliver`.
     pub fn new(deliver: Deliver) -> MaxOneThreadPerSender {
+        MaxOneThreadPerSender::owing(Arc::new(move |msg, owed| {
+            let delivery = deliver(msg);
+            Box::pin(async move {
+                delivery.await;
+                drop(owed);
+            })
+        }))
+    }
+
+    /// [`new`](Self::new) for a delivery that keeps what is owed past its return.
+    pub(crate) fn owing(deliver: DeliverOwed) -> MaxOneThreadPerSender {
         MaxOneThreadPerSender { deliver, mcasts: Mutex::new(HashMap::new()), ucasts: Mutex::new(HashMap::new()) }
     }
 
     /// `process(Message, boolean oob)` and `loopback(Message, boolean oob)`, `MaxOneThreadPerSender.java:53-65`.
     pub fn process(&self, msg: Message) {
+        self.process_owed(msg, None);
+    }
+
+    /// [`process`](Self::process) for a message flow control is owed for: `owed` is dropped once it is delivered.
+    pub(crate) fn process_owed(&self, msg: Message, owed: Option<Owed>) {
         if msg.is_flag_set(message::FLAG_OOB) {
-            tokio::spawn((self.deliver)(msg)); // SubmitToThreadPool.process
+            tokio::spawn((self.deliver)(msg, owed)); // SubmitToThreadPool.process
             return;
         }
         let Some(sender) = msg.src.clone() else { return };
         let table = if msg.dest.is_none() { &self.mcasts } else { &self.ucasts };
         let mut map = table.lock().unwrap_or_else(|e| e.into_inner());
-        let mut msg = Some(msg);
+        let mut queued = (msg, owed);
         if let Some(tx) = map.get(&sender) {
-            match tx.send(msg.take().unwrap()) {
+            match tx.send(queued) {
                 Ok(()) => return,
-                Err(mpsc::error::SendError(m)) => msg = Some(m), // its task is gone (runtime shutting down): replace it
+                Err(mpsc::error::SendError(q)) => queued = q, // its task is gone (runtime shutting down): replace it
             }
         }
-        let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<Queued>();
         let deliver = self.deliver.clone();
         tokio::spawn(async move {
-            while let Some(m) = rx.recv().await {
-                deliver(m).await;
+            while let Some((m, owed)) = rx.recv().await {
+                unwound(deliver(m, owed)).await;
             }
         });
-        let _ = tx.send(msg.take().unwrap());
+        let _ = tx.send(queued);
         map.insert(sender, tx);
     }
 
@@ -77,6 +100,16 @@ impl MaxOneThreadPerSender {
             table.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
     }
+}
+
+/// Runs a delivery to its end or its panic. A receiver that panics loses that message only, as one that throws in
+/// JGroups; the panic hook has reported it.
+async fn unwound(mut delivery: BoxFuture<'static, ()>) {
+    std::future::poll_fn(|cx| {
+        let poll = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| delivery.as_mut().poll(cx)));
+        poll.unwrap_or(std::task::Poll::Ready(()))
+    })
+    .await;
 }
 
 #[cfg(test)]

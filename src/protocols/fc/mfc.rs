@@ -10,7 +10,7 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use crate::protocols::gms::ViewListener;
-use crate::stack::{BoxFuture, Event, Protocol};
+use crate::stack::{BoxFuture, BuildError, Event, Protocol};
 use crate::transport::Transport;
 use crate::util::credit_map::CreditMap;
 use crate::wire::address::Address;
@@ -85,15 +85,17 @@ impl Mfc {
         msg
     }
 
-    /// The sender's own receiver-side credit. A member is in its own credit map, so it has to give itself credits back
-    /// as it does any other member. JGroups does that when its own copy comes up the stack, or here for a
-    /// `DONT_LOOPBACK` message (`FlowControl.java:223-229`). Looped back messages do not pass the protocols in this
-    /// stack, so every multicast is charged here, and the grant is applied directly: there is no self to send it to.
-    async fn charge_own_copy(&self, length: i64) {
-        let grant = self.received.adjust_credit(&self.local_logical, length, self.config.min_credits, self.config.max_credits).await;
-        if grant > 0 {
-            self.credits.replenish(&self.local_logical, grant).await;
+    /// The bytes of `msg` this protocol counts: a multicast's payload, unless it is `NO_FC` or a credit message.
+    pub(super) fn counts(&self, msg: &Message) -> Option<i64> {
+        if msg.dest.is_some() || msg.is_flag_set(message::FLAG_NO_FC) || msg.get_header(PROT_ID_MFC).is_some() {
+            return None;
         }
+        Some(msg.length() as i64).filter(|length| *length > 0)
+    }
+
+    /// Charges a delivered message of `sender`'s; what to grant it now.
+    pub(super) fn charge(&self, sender: &Address, length: i64) -> i64 {
+        self.received.charge(sender, length, self.config.min_credits, self.config.max_credits)
     }
 
     /// `MFC.needToSendCreditRequest`, `MFC.java:137-147` — its own independent rate limiter,
@@ -113,12 +115,23 @@ impl Mfc {
         due
     }
 
-    async fn send_credit(&self, dest: Address, credits: i64) {
+    /// Gives `dest` credits. A member is in its own credit map, and there is no self to send them to.
+    pub(super) async fn send_credit(&self, dest: Address, credits: i64) {
+        if dest == self.local_logical {
+            self.credits.replenish(&dest, credits).await;
+            return;
+        }
         let msg = replenish_message(dest.clone(), credits, PROT_ID_MFC);
         self.send(dest, msg).await;
     }
 
     async fn send_credit_request(&self, dest: Address, credits_needed: i64) {
+        if dest == self.local_logical {
+            if self.received.handle_credit_request(&dest, credits_needed, self.config.max_credits).await {
+                self.send_credit(dest, credits_needed).await;
+            }
+            return;
+        }
         let msg = credit_request_message(dest.clone(), credits_needed, PROT_ID_MFC);
         self.send(dest, msg).await;
     }
@@ -165,28 +178,15 @@ impl Protocol for Mfc {
             if length == 0 {
                 return Some(msg);
             }
-            let out = self.handle_down_message(msg, length).await;
-            self.charge_own_copy(length).await;
-            Some(out)
+            Some(self.handle_down_message(msg, length).await)
         })
     }
 
-    /// `FlowControl.up(Message)`, narrowed the same way.
+    /// `FlowControl.up(Message)`, narrowed the same way. A data message passes; the stack charges it once it has been
+    /// delivered.
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             let Some(HeaderValue::Fc(hdr)) = msg.get_header(PROT_ID_MFC) else {
-                if msg.dest.is_some() {
-                    return Some((sender_physical, msg)); // unicast: not this protocol's job
-                }
-                let length = msg.length() as i64;
-                if length > 0
-                    && let Some(sender) = msg.src.clone()
-                {
-                    let new_credits = self.received.adjust_credit(&sender, length, self.config.min_credits, self.config.max_credits).await;
-                    if new_credits > 0 {
-                        self.send_credit(sender, new_credits).await;
-                    }
-                }
                 return Some((sender_physical, msg));
             };
             let kind = hdr.kind;
@@ -213,6 +213,13 @@ impl Protocol for Mfc {
             Event::ViewChange { view, .. } => self.on_view_change(&view.members),
             _ => Box::pin(std::future::ready(())),
         }
+    }
+
+    fn start<'a>(&'a self) -> BoxFuture<'a, Result<(), BuildError>> {
+        Box::pin(async move {
+            self.running.store(true, Ordering::SeqCst);
+            Ok(())
+        })
     }
 
     fn stop<'a>(&'a self) -> BoxFuture<'a, ()> {
@@ -322,17 +329,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn receiving_a_multicast_charges_receiver_credit() {
+    async fn a_multicast_is_charged_when_delivered_not_when_it_arrives() {
         let local = addr(1);
         let sender = addr(2);
         let (tcp, _rx) = test_tcp().await;
         let mfc = Mfc::new(local.clone(), Arc::new(tcp), FlowControlConfig { max_credits: 100, max_block_time: Duration::from_millis(500), min_credits: 40 });
         mfc.on_view_change(&[local.clone(), sender.clone()]).await;
 
-        let mut msg = Message::bytes(None, vec![0u8; 65]);
+        let mut msg = Message::bytes(None, vec![0u8; 30]);
         msg.src = Some(sender.clone());
         let out = mfc.up_message(sender.clone(), msg.clone()).await;
-        assert_eq!(out, Some((sender.clone(), msg)));
-        assert_eq!(mfc.receiver_credits_for(&sender).await, Some(100)); // refilled, same as UFC
+        assert_eq!(out, Some((sender.clone(), msg.clone())));
+        assert_eq!(mfc.receiver_credits_for(&sender).await, Some(100));
+        assert_eq!(mfc.counts(&msg), Some(30));
+        assert_eq!(mfc.charge(&sender, 30), 0);
+        assert_eq!(mfc.receiver_credits_for(&sender).await, Some(70));
+        assert_eq!(mfc.charge(&sender, 30), 60); // 40 left, at min_credits: refilled
+        assert_eq!(mfc.receiver_credits_for(&sender).await, Some(100));
     }
 }

@@ -1,6 +1,6 @@
 // What MFC of the real JGroups does with a sender's own credits and with a member that gives none back. stdout is
 // tests/vectors/mfc.vectors, which tests/mfc_self_credit_test.rs reads; stderr also shows what a blocked receiver does,
-// which jgroups-rs does not reproduce and no test asserts.
+// which ../fc-probe records and tests.
 
 import java.net.InetAddress;
 import java.util.ArrayList;
