@@ -58,6 +58,11 @@ impl Mfc {
         self.credits.get_min_credits().await
     }
 
+    /// The multicast senders waiting for credits now.
+    pub fn num_waiting(&self) -> usize {
+        self.credits.num_waiting()
+    }
+
     /// `MFC.stop()`, `MFC.java:98-101`: `super.stop()` (flips `running` false) then
     /// `credits.clear()`, waking every blocked sender.
     pub async fn stop(&self) {

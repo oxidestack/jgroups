@@ -1392,3 +1392,19 @@ lib::wire::view::tests::a_shared_view_is_the_same_view	adapted	ViewTest#testCopy
 ip_address_test::the_ipv6_scope_is_not_part_of_the_identity	own	-	-
 ip_address_test::an_ipv6_address_prints_as_java_prints_it	own	-	-
 extended_uuid_test::an_extended_uuid_prints_as_java_prints_it	own	-	-
+lib::util::credit::tests::get	ported	CreditTest#testGet	-
+lib::util::credit::tests::conditional_decrement	ported	CreditTest#testConditionalDecrement	-
+lib::util::credit::tests::decrement_and_get	ported	CreditTest#testDecrementAndGet	-
+lib::util::credit::tests::increment	ported	CreditTest#testIncrement	-
+lib::util::credit::tests::increment_on_multiple_decrementers	ported	CreditTest#testIncrementOnMultipleDecrementers	-
+lib::util::credit::tests::increment_on_multiple_decrementers_and_reset	ported	CreditTest#testIncrementOnMultipleDecrementersAndReset	-
+lib::util::credit::tests::need_to_send_credits	adapted	CreditTest#testNeedToSendCredits	on tokio's paused clock
+lib::util::credit_map::tests::blocking_decrement_and_replenishment2	ported	CreditMapTest#testBlockingDecrementAndReplenishment2	-
+lib::util::credit_map::tests::clear	ported	CreditMapTest#testClear	-
+lib::util::credit_map::tests::clear_leaves_the_minimum_as_it_is	own	-	-
+fc_upstream_test::ufc_blocking_and_stop	adapted	UFC_Test#testBlockingAndStop	a send that has not returned instead of a thread's state; the UFC_NB row is not run
+fc_upstream_test::unicast_blocking	adapted	FlowControlUnitTest#testUnicastBlocking	plain messages instead of RpcDispatcher calls; a stack from XML
+fc_upstream_test::multicast_blocking	adapted	FlowControlUnitTest#testMulticastBlocking	plain messages instead of RpcDispatcher calls; a stack from XML
+fc_upstream_test::unicast_to_self	adapted	FlowControlUnitTest#testUnicastToSelf	plain messages instead of RpcDispatcher calls; a stack from XML
+fc_upstream_test::unicast_to_self_with_dont_loopback	adapted	FlowControlUnitTest#testUnicastToSelfWithDontLoopback	plain messages instead of RpcDispatcher calls; a stack from XML
+fc_upstream_test::reception_of_all_messages	adapted	FCTest#testReceptionOfAllMessages	a stack from XML
