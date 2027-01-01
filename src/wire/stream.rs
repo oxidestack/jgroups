@@ -4,12 +4,9 @@
 //! `upstream/src/org/jgroups/util/ByteArrayDataOutputStream.java`, a growable `byte[]` wrapped in
 //! the `DataOutput` interface) and reads from a `java.io.DataInput`
 //! (`ByteArrayDataInputStream.java`, a cursor over a `byte[]`). Rust has no equivalent interface
-//! pair, and everything this crate writes ends up in a plain `Vec<u8>` regardless, so instead of
-//! porting the two classes' full API (most of which — `readLine`, `readUTF` on arbitrary streams,
-//! `skipBytes`, ...) nothing here ever calls, this ports only the primitive read/write operations
-//! JGroups' headers and messages actually use, as a `WireWrite` extension trait on `Vec<u8>` (the
-//! output side) and a `WireReader` cursor (the input side). Multi-byte integers are big-endian,
-//! matching `DataOutputStream`/`DataInputStream`.
+//! pair: the output side is a `WireWrite` extension trait on a plain `Vec<u8>`, which grows as the Java stream does,
+//! and the input side is a `WireReader` cursor. Both have the `DataOutput`/`DataInput` operations an application's
+//! header may use. Multi-byte integers are big-endian, matching `DataOutputStream`/`DataInputStream`.
 
 /// Output side: methods matching `java.io.DataOutput`'s primitive writers, implemented for
 /// `Vec<u8>` so callers just build up the frame in an ordinary buffer.
@@ -32,6 +29,13 @@ pub trait WireWrite {
     fn write_f32(&mut self, v: f32);
     /// `DataOutput.writeDouble`: the IEEE 754 bits, big-endian.
     fn write_f64(&mut self, v: f64);
+    /// `DataOutput.writeBytes`: the low byte of each UTF-16 code unit.
+    fn write_bytes(&mut self, s: &str);
+    /// `DataOutput.writeChars`: each UTF-16 code unit, big-endian.
+    fn write_chars(&mut self, s: &str);
+    /// `ByteArrayDataOutputStream.writeUTF`: the encoded length and the modified UTF-8 bytes, or `-1` alone for
+    /// `None`. A string has to encode to at most 65534 bytes.
+    fn write_utf(&mut self, s: Option<&str>);
 }
 
 impl WireWrite for Vec<u8> {
@@ -56,14 +60,25 @@ impl WireWrite for Vec<u8> {
     fn write_char(&mut self, c: char) {
         // Java `char` is a UTF-16 code unit; DataOutput#writeChar writes it as a plain u16 (not
         // modified UTF-8 — that's only for writeUTF/readUTF, see bits.rs).
-        let units: Vec<u16> = c.encode_utf16(&mut [0u16; 2]).to_vec();
-        self.write_u16(units[0]);
+        self.write_u16(c.encode_utf16(&mut [0u16; 2])[0]);
     }
     fn write_f32(&mut self, v: f32) {
         self.write_i32(v.to_bits() as i32);
     }
     fn write_f64(&mut self, v: f64) {
         self.write_i64(v.to_bits() as i64);
+    }
+    fn write_bytes(&mut self, s: &str) {
+        self.extend(s.encode_utf16().map(|unit| unit as u8));
+    }
+    fn write_chars(&mut self, s: &str) {
+        s.encode_utf16().for_each(|unit| self.write_u16(unit));
+    }
+    fn write_utf(&mut self, s: Option<&str>) {
+        match s {
+            None => self.write_i16(-1),
+            Some(s) => crate::wire::bits::write_utf(s, self),
+        }
     }
 }
 
@@ -100,14 +115,109 @@ pub type WireResult<T> = Result<T, WireError>;
 /// Input side: a cursor over a borrowed byte slice, mirroring `ByteArrayDataInputStream`'s
 /// primitive readers.
 pub struct WireReader<'a> {
+    /// Cut at the limit: nothing past it is readable.
     buf: &'a [u8],
     pos: usize,
+    capacity: usize,
 }
 
 impl<'a> WireReader<'a> {
     /// A reader at the start of `buf`.
     pub fn new(buf: &'a [u8]) -> Self {
-        WireReader { buf, pos: 0 }
+        WireReader { buf, pos: 0, capacity: buf.len() }
+    }
+
+    /// A reader of the `length` bytes of `buf` from `offset`, or of those there are. Panics when `offset` is past
+    /// the end of `buf`.
+    pub fn with_range(buf: &'a [u8], offset: usize, length: usize) -> Self {
+        let limit = buf.len().min(offset.saturating_add(length));
+        assert!(offset <= limit, "offset {offset} is out of bounds for {limit} bytes");
+        WireReader { buf: &buf[..limit], pos: offset, capacity: buf.len() }
+    }
+
+    /// The offset reading stops at.
+    pub fn limit(&self) -> usize {
+        self.buf.len()
+    }
+
+    /// The length of the whole buffer.
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Moves to `pos`, which has to be below the [`limit`](Self::limit).
+    pub fn set_position(&mut self, pos: usize) -> WireResult<()> {
+        if pos >= self.limit() {
+            return Err(WireError::Invalid(format!("pos={pos}, limit={}", self.limit())));
+        }
+        self.pos = pos;
+        Ok(())
+    }
+
+    /// Skips `amount` bytes, all of which have to be there.
+    pub fn advance(&mut self, amount: usize) -> WireResult<()> {
+        self.try_take(amount)?;
+        Ok(())
+    }
+
+    /// `DataInput.skipBytes`: skips up to `n` bytes, none for a negative `n`, and returns how many.
+    pub fn skip_bytes(&mut self, n: i32) -> usize {
+        let skipped = usize::try_from(n).unwrap_or(0).min(self.remaining());
+        self.pos += skipped;
+        skipped
+    }
+
+    /// `InputStream.read()`: the next byte, or `None` at the limit.
+    pub fn read(&mut self) -> Option<u8> {
+        let b = self.buf.get(self.pos).copied()?;
+        self.pos += 1;
+        Some(b)
+    }
+
+    /// `InputStream.read(byte[])`: fills the front of `into` with what there is and returns how many bytes that was,
+    /// or `None` at the limit.
+    pub fn read_into(&mut self, into: &mut [u8]) -> Option<usize> {
+        if self.is_empty() {
+            return None;
+        }
+        let n = into.len().min(self.remaining());
+        into[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+        self.pos += n;
+        Some(n)
+    }
+
+    /// `DataInput.readFully`: fills `into`. With too few bytes left it reads them all and fails.
+    pub fn read_fully(&mut self, into: &mut [u8]) -> WireResult<()> {
+        let remain = self.remaining();
+        let read = self.read_into(into).unwrap_or(0);
+        if read < into.len() {
+            return Err(WireError::Underflow { need: into.len(), remain });
+        }
+        Ok(())
+    }
+
+    /// `DataInput.readLine`: the bytes up to the next `\n` as Latin-1, every `\r` left out, or `None` when nothing is
+    /// left.
+    pub fn read_line(&mut self) -> Option<String> {
+        let rest = &self.buf[self.pos..];
+        if rest.is_empty() {
+            return None;
+        }
+        let (line, used) = match rest.iter().position(|&b| b == b'\n') {
+            Some(end) => (&rest[..end], end + 1),
+            None => (rest, rest.len()),
+        };
+        self.pos += used;
+        Some(line.iter().filter(|&&b| b != b'\r').map(|&b| b as char).collect())
+    }
+
+    /// `ByteArrayDataInputStream.readUTF`: `None` for the length `-1` that a null string is written as.
+    pub fn try_read_utf(&mut self) -> WireResult<Option<String>> {
+        if self.buf[self.pos..].starts_with(&[0xff, 0xff]) {
+            self.pos += 2;
+            return Ok(None);
+        }
+        crate::wire::bits::try_read_utf(self).map(Some)
     }
 
     /// How many bytes are left to read.
@@ -239,10 +349,7 @@ impl<'a> WireReader<'a> {
 mod tests {
     use super::*;
 
-    // ByteArrayDataInputOutputStreamTest: primitive round-trips this crate's wire format needs
-    // (the header/message/address codecs use byte, bool, i16/u16, i32, i64 and the compressed
-    // long/int forms in bits.rs — the upstream test file also exercises readLine/UTF-on-arbitrary-
-    // streams/skipBytes, which nothing in this crate's scope calls, so those are not ported).
+    // Primitive round trips; `ByteArrayDataInputOutputStreamTest` is ported in `tests/stream_test.rs`.
     #[test]
     fn byte_roundtrip() {
         let mut out = Vec::new();

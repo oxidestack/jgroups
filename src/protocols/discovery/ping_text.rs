@@ -14,7 +14,7 @@ const IP_PREFIX: &str = "ip://";
 pub fn address_to_string(address: &Address) -> Option<String> {
     match address {
         Address::Uuid { most_sig_bits, least_sig_bits } => Some(format!("{UUID_PREFIX}{}", uuid_text(*most_sig_bits, *least_sig_bits))),
-        Address::IpAddress { .. } => Some(format!("{IP_PREFIX}{}", ip_to_string(address))),
+        Address::IpAddress { .. } | Address::IpAddressNoHost { .. } => Some(format!("{IP_PREFIX}{}", ip_to_string(address))),
         Address::ExtendedUuid { .. } => None,
     }
 }
@@ -34,7 +34,7 @@ pub(super) fn address_as_string(address: &Address) -> String {
         Address::Uuid { most_sig_bits, least_sig_bits } | Address::ExtendedUuid { most_sig_bits, least_sig_bits, .. } => {
             uuid_text(*most_sig_bits, *least_sig_bits)
         }
-        Address::IpAddress { .. } => ip_to_string(address),
+        Address::IpAddress { .. } | Address::IpAddressNoHost { .. } => ip_to_string(address),
     }
 }
 
@@ -57,6 +57,9 @@ pub(super) fn uuid_from_string(text: &str) -> Option<Address> {
 /// `IpAddress.toString`: `InetAddress.getHostAddress()`, which writes all eight groups of an IPv6 address, then
 /// `:port`. A UUID prints in its long form.
 pub(crate) fn ip_to_string(address: &Address) -> String {
+    if let Address::IpAddressNoHost { port } = address {
+        return format!("<null>:{port}");
+    }
     let Address::IpAddress { ip, scope_id, port } = address else { return address_as_string(address) };
     let mut out = String::with_capacity(48);
     match ip {

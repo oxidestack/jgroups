@@ -9,7 +9,7 @@ use std::any::Any;
 use std::sync::Arc;
 
 use crate::wire::address::{self, Address};
-use crate::wire::bits::{
+use crate::wire::bits::{try_read_ascii_string, write_ascii_string, 
     size_int, size_long, try_read_int_compressed, try_read_long_compressed, try_read_string, utf16_len,
     write_int_compressed, write_long_compressed, write_string,
 };
@@ -182,13 +182,7 @@ impl Header for TpHeader {
         2 + self.cluster_name.as_ref().map_or(0, |c| c.len()) + 1 + if self.flag > 0 { 4 } else { 0 }
     }
     fn write_to(&self, out: &mut Vec<u8>) {
-        match &self.cluster_name {
-            None => out.write_i16(-1),
-            Some(c) => {
-                out.write_i16(c.len() as i16);
-                out.extend_from_slice(c);
-            }
-        }
+        write_ascii_string(self.cluster_name.as_deref(), out);
         out.write_byte(self.flag as u8);
         if self.flag > 0 {
             out.write_i32(self.index);
@@ -197,8 +191,7 @@ impl Header for TpHeader {
 }
 
 fn read_tp_header(inp: &mut WireReader<'_>) -> WireResult<TpHeader> {
-    let len = inp.try_read_i16()?;
-    let cluster_name = if len >= 0 { Some(inp.try_read_bytes(len as usize)?.to_vec()) } else { None };
+    let cluster_name = try_read_ascii_string(inp)?.map(<[u8]>::to_vec);
     let flag = inp.try_read_byte()? as i8;
     let index = if flag > 0 { inp.try_read_i32()? } else { 0 };
     Ok(TpHeader { cluster_name, flag, index })

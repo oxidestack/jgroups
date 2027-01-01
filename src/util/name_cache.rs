@@ -30,7 +30,7 @@ static CACHE: LazyLock<Mutex<HashMap<(i64, i64), Entry>>> = LazyLock::new(|| Mut
 fn key(a: &Address) -> Option<(i64, i64)> {
     match a {
         Address::Uuid { most_sig_bits, least_sig_bits } | Address::ExtendedUuid { most_sig_bits, least_sig_bits, .. } => Some((*most_sig_bits, *least_sig_bits)),
-        Address::IpAddress { .. } => None,
+        Address::IpAddress { .. } | Address::IpAddressNoHost { .. } => None,
     }
 }
 
@@ -111,7 +111,7 @@ impl Address {
                 print_entries(&mut out, entries);
                 out
             }
-            Address::IpAddress { .. } => ip_to_string(self),
+            Address::IpAddress { .. } | Address::IpAddressNoHost { .. } => ip_to_string(self),
         }
     }
 }
