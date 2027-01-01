@@ -20,12 +20,13 @@
 //! one round), the A-record target-window expansion
 //! (`transportPort..=transportPort+portRange`, taken from the *transport's own configured* port
 //! and range, not DNS_PING's own — `DNS_PING.java`'s `init()`: `transportPort =
-//! getTransport().getBindPort(); portRange = getTransport().getPortRange();`), and the acceptance
-//! criterion's explicit parity point: an unresolved `${JGROUPS_DNS_QUERY}` (no value, no default)
-//! stays a literal string (`conf::vars::substitute_variable` already does this) and
-//! validates fine (`dns_query` is non-empty) — it simply fails to resolve as a hostname at runtime,
-//! silently, matching `DefaultDNSResolver.resolveAEntries`'s own swallowed
-//! `UnknownHostException`. Not a bug to fix: the port follows JGroups here.
+//! getTransport().getBindPort(); portRange = getTransport().getPortRange();`).
+//!
+//! An unresolved `${JGROUPS_DNS_QUERY}` (no value, no default) in a configuration file removes the attribute, as
+//! `Configurator` does, so a stack with such a `dns_query` is refused as one without any (`stack::plan`, through
+//! `conf::attributes`). [`DnsPingConfig::validate`] asks only that the string is not empty: a literal `${...}` put
+//! into the field by code passes and then fails to resolve as a host name, silently, as
+//! `DefaultDNSResolver.resolveAEntries` swallows `UnknownHostException`.
 //!
 //! **Out of scope:** `dns_context_factory`/`dns_address`
 //! (`javax.naming`-specific, JVM-only plumbing this crate excludes — this crate's
@@ -126,11 +127,9 @@ impl DnsPingConfig {
         Ok(out)
     }
 
-    /// `DNS_PING.validateProperties()`, called from `init()`. A `dns_query` that is present but
-    /// unresolved as a variable (still literally `${JGROUPS_DNS_QUERY}` after substitution found no
-    /// value) is non-empty and validates fine — only a truly missing/empty attribute fails, exactly
-    /// like upstream. Also rejects `record_type == Srv` (out of scope, module doc comment) rather
-    /// than silently resolving nothing forever; upstream has no equivalent check here (its
+    /// `DNS_PING.validateProperties()`, called from `init()`: only a missing or empty `dns_query` fails, whatever the
+    /// string says.
+    /// Also rejects `record_type == Srv` (out of scope, module doc comment) rather than silently resolving nothing forever; upstream has no equivalent check here (its
     /// `DNSRecordType.valueOf` failure surfaces later, inside `findMembers`/`fetchFromDns`) but
     /// failing fast at the same point as the empty-query check is more useful than a discovery loop
     /// that can never succeed.
@@ -381,8 +380,8 @@ mod tests {
 
     #[test]
     fn validate_passes_for_an_unresolved_variable_left_literal() {
-        // Upstream parity: "${JGROUPS_DNS_QUERY}" (no substitution found,
-        // stays literal) is a non-empty string and validates fine — it simply won't resolve later.
+        // A literal "${JGROUPS_DNS_QUERY}" set by code is a non-empty string and validates fine; it does not
+        // resolve later. From a configuration file it never gets here (`conf::attributes`).
         let cfg = DnsPingConfig { dns_query: "${JGROUPS_DNS_QUERY}".to_string(), ..Default::default() };
         assert!(cfg.validate().is_ok());
     }
