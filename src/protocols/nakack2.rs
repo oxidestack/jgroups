@@ -30,6 +30,7 @@ use std::time::Duration;
 
 use tokio::sync::Mutex;
 
+use crate::conf::convert::read_duration;
 use crate::conf::ProtocolConfig;
 use crate::protocols::gms::ViewListener;
 use crate::stack::{BoxFuture, Protocol};
@@ -60,7 +61,7 @@ pub struct Nakack2Config {
 
 impl Default for Nakack2Config {
     fn default() -> Nakack2Config {
-        Nakack2Config { xmit_interval: Duration::from_millis(1000), max_xmit_req_size: 0, resend_last_seqno: true, resend_last_seqno_max_times: 1 }
+        Nakack2Config { xmit_interval: Duration::from_millis(1000), max_xmit_req_size: 1024, resend_last_seqno: true, resend_last_seqno_max_times: 1 }
     }
 }
 
@@ -68,8 +69,8 @@ impl Nakack2Config {
     /// Reads the `NAKACK2` element's attributes; an attribute left out keeps its default.
     pub fn from_protocol_config(cfg: &ProtocolConfig) -> Nakack2Config {
         let mut out = Nakack2Config::default();
-        if let Some(v) = cfg.get("xmit_interval").and_then(|v| v.parse().ok()) {
-            out.xmit_interval = Duration::from_millis(v);
+        if let Some(v) = cfg.get("xmit_interval").and_then(read_duration) {
+            out.xmit_interval = v;
         }
         if let Some(v) = cfg.get("max_xmit_req_size").and_then(|v| v.parse().ok()) {
             out.max_xmit_req_size = v;

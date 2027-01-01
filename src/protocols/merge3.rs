@@ -39,6 +39,7 @@ use std::time::Duration;
 
 use tokio::sync::{Mutex, Notify};
 
+use crate::conf::convert::read_duration;
 use crate::conf::ProtocolConfig;
 use crate::protocols::discovery::Discovery;
 use crate::protocols::gms::{Gms, ViewListener};
@@ -89,17 +90,16 @@ impl Merge3Config {
     /// Reads the `MERGE3` element's attributes; an attribute left out keeps its default.
     pub fn from_protocol_config(cfg: &ProtocolConfig) -> Merge3Config {
         let mut out = Merge3Config::default();
-        if let Some(v) = cfg.get("min_interval").and_then(|v| v.parse().ok()) {
-            out.min_interval = Duration::from_millis(v);
+        if let Some(v) = cfg.get("min_interval").and_then(read_duration) {
+            out.min_interval = v;
         }
-        if let Some(v) = cfg.get("max_interval").and_then(|v| v.parse().ok()) {
-            out.max_interval = Duration::from_millis(v);
+        if let Some(v) = cfg.get("max_interval").and_then(read_duration) {
+            out.max_interval = v;
         }
         if let Some(v) = cfg.get("max_participants_in_merge").and_then(|v| v.parse().ok()) {
             out.max_participants_in_merge = v;
         }
-        if let Some(v) = cfg.get("check_interval").and_then(|v: &str| v.parse::<u64>().ok()) {
-            let d = Duration::from_millis(v);
+        if let Some(d) = cfg.get("check_interval").and_then(read_duration) {
             // `MERGE3.init()`, `:137-144`: an explicit `check_interval` that isn't bigger than
             // `max_interval` is ignored (recomputed), with a warning upstream logs and this port
             // doesn't (nothing here reads logs).
