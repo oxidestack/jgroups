@@ -110,7 +110,7 @@ impl TcpPing {
             DiscoveryEvent::Response(list) | DiscoveryEvent::RequestAnswered(list) | DiscoveryEvent::RequestIgnored(list) => list,
             DiscoveryEvent::ClusterMismatch | DiscoveryEvent::Malformed => return,
         };
-        remember_members(&*self.tcp, &list, sender_physical).await;
+        remember_members(&*self.tcp, &list, msg.src.as_ref(), sender_physical).await;
         for tx in self.response_txs.lock().await.iter() {
             for pd in &list {
                 let _ = tx.send((pd.clone(), response && pd.sender == msg.src));

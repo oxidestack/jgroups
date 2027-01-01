@@ -90,19 +90,15 @@ pub async fn send_discovery_requests(
     }
 }
 
-/// `Discovery.addDiscoveryResponseToCaches`, the address part: where each member a message describes is reached. A
-/// message describing one member describes its sender, reached where the frame came from; a longer list names each
-/// member's own physical address.
-async fn remember_members(tcp: &dyn Transport, data: &[PingData], sender_physical: Address) {
-    if let [only] = data {
-        if let Some(logical) = &only.sender {
-            tcp.remember_physical(logical.clone(), sender_physical).await;
-        }
-        return;
-    }
+/// `Discovery.addDiscoveryResponseToCaches`, the address part: each member is reached where its own `PingData` says,
+/// whoever sent the message (a coordinator also answers about other members). A member that describes itself without
+/// an address is reached where the frame came from.
+async fn remember_members(tcp: &dyn Transport, data: &[PingData], sender: Option<&Address>, sender_physical: Address) {
     for d in data {
-        if let (Some(logical), Some(physical)) = (&d.sender, &d.physical_addr) {
-            tcp.remember_physical(logical.clone(), physical.clone()).await;
+        let Some(logical) = d.sender.as_ref().or(sender) else { continue };
+        let own = (Some(logical) == sender).then(|| sender_physical.clone());
+        if let Some(physical) = d.physical_addr.clone().or(own) {
+            tcp.remember_physical(logical.clone(), physical).await;
         }
     }
 }
