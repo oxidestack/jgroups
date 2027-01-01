@@ -25,7 +25,7 @@ for, and within that scope a difference from JGroups's behaviour is a bug.
 - **Transports**: `TCP`, and `SHARED_LOOPBACK`, an in-process transport for tests.
 - **Discovery**: `TCPPING`, `DNS_PING`, `FILE_PING`, and `JDBC_PING2` over a table the application gives it access to.
 - **Membership and failure detection**: `GMS`, `MERGE3`, `FD_ALL3`, `VERIFY_SUSPECT2`.
-- **Reliable delivery, flow control, fragmentation**: `NAKACK2`, `UNICAST3`, `STABLE`, `UFC`, `MFC`, `FRAG2`.
+- **Reliable delivery, flow control, fragmentation**: `NAKACK2`, `UNICAST3`, `STABLE`, `UFC`, `MFC`, `FRAG2`, `FRAG4`, `RED`.
 - **Configuration**: the JGroups stack XML, with `${VAR:default}` substitution as JGroups does it.
 
 A configuration that names a protocol outside this list is refused with a message naming it. An application can add

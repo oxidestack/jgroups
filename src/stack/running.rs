@@ -532,6 +532,9 @@ impl Transport for TransportBelow {
             Ok(())
         })
     }
+    fn send_queue(&self) -> Option<(usize, usize)> {
+        self.transport.send_queue()
+    }
     fn decode_received(&self, sender: Address, bytes: &[u8]) -> Option<(Address, Message)> {
         self.transport.decode_received(sender, bytes)
     }

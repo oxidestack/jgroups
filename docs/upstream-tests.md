@@ -64,7 +64,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/NAKACK_SET_DIGEST_Test` | in | not yet | NAKACK2 delivery, retransmission and digests |
 | `junit-functional/protocols/NAKACK_StressTest` | in | not yet | NAKACK2 delivery, retransmission and digests |
 | `junit-functional/protocols/RATE_LIMITER_Test` | out | - | protocol in no cache-stack value (AUTH, COMPRESS, INJECT_VIEW, RATE_LIMITER, UNBATCH, BARRIER, RSVP) |
-| `junit-functional/protocols/RED_Test` | in | not yet | RED |
+| `junit-functional/protocols/RED_Test` | in | adapted | RED |
 | `junit-functional/protocols/SSL_KEY_EXCHANGE_ReloadTest` | out | - | ENCRYPT protocols: in no cache-stack value (a custom stack file can name them) |
 | `junit-functional/protocols/STABLE_Test` | in | adapted | STABLE |
 | `junit-functional/protocols/SYM_ENCRYPT_Test` | out | - | ENCRYPT protocols: in no cache-stack value (a custom stack file can name them) |
@@ -127,8 +127,8 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/FastArrayTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/FixedSizeBitSetTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/ForkChannelTest` | out | - | FORK: in no cache-stack value |
-| `junit-functional/tests/FragTest` | in | partial 3/9 | fragmentation: FRAG2, FRAG4 |
-| `junit-functional/tests/FragmentedMessageTest` | in | not yet | fragmentation: FRAG2, FRAG4 |
+| `junit-functional/tests/FragTest` | in | adapted | fragmentation: FRAG2, FRAG4 |
+| `junit-functional/tests/FragmentedMessageTest` | in | adapted | fragmentation: FRAG2, FRAG4 |
 | `junit-functional/tests/FrozenCoordinatorTest` | in | not yet | GMS: join, leave, view change |
 | `junit-functional/tests/HeadersResizeTest` | in | not yet | wire: marshalled types and headers |
 | `junit-functional/tests/HeadersTest` | in | not yet | wire: marshalled types and headers |
@@ -408,6 +408,12 @@ needs the sources: `git submodule update --init upstream`.
 | `FragTest#testCompositeMessage` | java.nio and composite message types |
 | `FragTest#testObjectMessageWithEncryption` | ASYM_ENCRYPT or COMPRESS |
 | `FragTest#testObjectMessageWithCompression` | ASYM_ENCRYPT or COMPRESS |
+| `FragTest#testObjectMessage3` | an application's own object type: an `ObjectMessage` here carries the crate's types |
+| `FragTest#testObjectMessage4` | an application's own object type: an `ObjectMessage` here carries the crate's types |
+| `FragmentedMessageTest#testFragmentationWithBytesMessage` | FRAG4 cuts a `BytesMessage`'s array and never serializes the message |
+| `FragmentedMessageTest#testFragmentationWithObjectMessage2` | an application's own object type: an `ObjectMessage` here carries the crate's types |
+| `FragmentedMessageTest#testFragmentationWithObjectMessage3` | an application's own object type: an `ObjectMessage` here carries the crate's types |
+| `ObjectMessageTest#testIncorrectSizeWithFRAG4` | an object that reports a wrong size: an `ObjectMessage` here carries the crate's types |
 | `FragmentedMessageTest#testFragmentationWithNioHeapMessage` | java.nio and composite message types |
 | `FragmentedMessageTest#testFragmentationWithNioDirectMessage` | java.nio and composite message types |
 | `FragmentedMessageTest#testFragmentationWithCompositeMessage` | java.nio and composite message types |

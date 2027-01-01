@@ -48,6 +48,11 @@ pub trait Transport: Send + Sync {
     fn decode_received_all(&self, sender: Address, bytes: &[u8]) -> Vec<(Address, Message)> {
         self.decode_received(sender, bytes).into_iter().collect()
     }
+    /// `Bundler.getQueueSize()` and `getCapacity()`: how many messages wait to be written to the network, and how
+    /// many the queue is taken to hold. `None` for a transport without such a queue.
+    fn send_queue(&self) -> Option<(usize, usize)> {
+        None
+    }
     /// Stops the transport and closes its connections.
     fn stop<'a>(&'a self) -> BoxFuture<'a, ()>;
 }

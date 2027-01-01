@@ -26,7 +26,7 @@ y dentro de ese alcance cualquier diferencia con el comportamiento de JGroups es
 - **Transportes**: `TCP` y `SHARED_LOOPBACK`, un transporte dentro del proceso para pruebas.
 - **Descubrimiento (discovery)**: `TCPPING`, `DNS_PING`, `FILE_PING` y `JDBC_PING2` sobre una tabla a la que la aplicación le da acceso.
 - **Pertenencia y detección de fallos**: `GMS`, `MERGE3`, `FD_ALL3`, `VERIFY_SUSPECT2`.
-- **Entrega fiable, control de flujo, fragmentación**: `NAKACK2`, `UNICAST3`, `STABLE`, `UFC`, `MFC`, `FRAG2`.
+- **Entrega fiable, control de flujo, fragmentación**: `NAKACK2`, `UNICAST3`, `STABLE`, `UFC`, `MFC`, `FRAG2`, `FRAG4`, `RED`.
 - **Configuración**: el XML de pila de JGroups, con la sustitución `${VAR:default}` tal como la hace JGroups.
 
 Una configuración que nombra un protocolo fuera de esta lista se rechaza con un mensaje que lo nombra. Una aplicación

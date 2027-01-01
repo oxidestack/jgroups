@@ -871,3 +871,31 @@ tcp_frame_length_test::a_large_frame_arrives_whole	own	-	-
 tcp_frame_length_test::a_length_beyond_what_is_sent_is_not_allocated	own	-	-
 tcp_frame_length_test::a_negative_length_is_an_error	own	-	-
 tcp_frame_length_test::an_ack_of_negative_length_is_an_error	own	-	-
+lib::protocols::frag4::tests::bytes_messages_are_cut_and_joined_as_java_does	own	-	-
+lib::protocols::frag4::tests::object_messages_are_cut_and_joined_as_java_does	own	-	-
+lib::protocols::frag4::tests::the_ids_are_javas	own	-	-
+lib::protocols::frag4::tests::a_header_that_cannot_be_is_dropped_and_counted	own	-	-
+lib::protocols::frag4::tests::a_huge_number_of_fragments_holds_only_what_arrived	own	-	-
+lib::protocols::frag4::tests::a_fragment_that_comes_twice_counts_once	own	-	-
+lib::protocols::frag4::tests::slices_that_are_no_message_are_an_error	own	-	-
+lib::protocols::frag4::tests::only_a_member_that_left_loses_its_fragments	own	-	-
+lib::protocols::frag4::tests::frag_size_is_checked_as_java_checks_it	own	-	-
+lib::protocols::frag4::tests::an_object_message_comes_back_from_its_fragments	adapted	FragmentedMessageTest#testFragmentationWithObjectMessage	the object is a Digest, the largest a message of this crate carries
+frag4_test::regular_messages	adapted	FragTest#testRegularMessages	FRAG4; waits longer
+frag4_test::messages_with_offsets	adapted	FragTest#testMessagesWithOffsets	FRAG4; 20 messages out of one buffer, their bytes checked
+frag4_test::message_ordering	adapted	FragTest#testMessageOrdering	FRAG4; byte payloads instead of serialized objects
+frag4_test::frag_corruption	adapted	FragTest#testFragCorruption	FRAG4 with a frag_size below the message, so that it is fragmented
+frag4_test::empty_message	adapted	FragTest#testEmptyMessage	FRAG4
+frag4_test::bytes_message	adapted	FragTest#testBytesMessage	FRAG4
+frag4_test::object_message	adapted	FragTest#testObjectMessage	FRAG4; the object is a Digest
+lib::protocols::red::tests::defaults_are_javas	own	-	-
+lib::protocols::red::tests::the_same_queue_sizes_give_javas_decisions	own	-	-
+lib::protocols::red::tests::a_toss_drops_as_often_as_javas	own	-	-
+lib::protocols::red::tests::a_message_that_must_not_block_passes_a_full_queue	own	-	-
+lib::protocols::red::tests::a_transport_without_a_queue_switches_red_off	own	-	-
+lib::protocols::red::tests::a_threshold_out_of_range_fails_the_start_with_javas_words	own	-	-
+lib::protocols::red::tests::the_attributes_of_a_stack_override_the_settings	own	-	-
+lib::protocols::red::tests::senders_faster_than_the_queue_lose_messages	adapted	RED_Test#testMessageDrops	RED alone, over a queue that is not drained, instead of a channel with a slow bundler
+red_test::a_few_messages_are_not_dropped	adapted	RED_Test#testNoMessageDrops	TCP with this member alone instead of a slow bundler and an absent destination; the messages are received
+red_test::red_is_off_on_a_transport_without_a_queue	own	-	-
+lib::transport::tcp::send_queue_tests::the_send_queue_counts_what_is_in_it_once_watched	own	-	-

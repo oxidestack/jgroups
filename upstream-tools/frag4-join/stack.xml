@@ -1,0 +1,12 @@
+<config>
+    <TCP bind_addr="SITE_LOCAL" bind_port="7800" port_range="0"/>
+    <RED/>
+    <TCPPING initial_hosts="java[7800],rs[7800]" port_range="0"/>
+    <pbcast.NAKACK2 xmit_interval="200" use_mcast_xmit="false"/>
+    <UNICAST3 xmit_interval="200"/>
+    <pbcast.STABLE desired_avg_gossip="2000" max_bytes="1M"/>
+    <pbcast.GMS join_timeout="3000"/>
+    <UFC max_credits="4m" min_threshold="0.40"/>
+    <MFC max_credits="4m" min_threshold="0.40"/>
+    <FRAG4 frag_size="60000"/>
+</config>

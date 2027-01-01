@@ -92,3 +92,23 @@ upstream-tools/jdbc-ping-join/run.sh         # requires Docker and the upstream/
 ```
 
 The `jgroups-rs` node (`rs-node/`) is also an example of an application's `PingTable` over `tokio-postgres`.
+
+## frag4-probe and red-probe
+
+Produce `tests/vectors/frag4.vectors` (what `FRAG4` of the real JGroups sends for a message and passes up again, byte for
+byte) and `tests/vectors/red.vectors` (`RED`'s thresholds, averages and decisions for a sequence of queue sizes). The
+tests of `src/protocols/frag4.rs` and `red.rs` read them.
+
+```sh
+upstream-tools/frag4-probe/regenerate.sh      # requires Docker only
+upstream-tools/red-probe/regenerate.sh
+```
+
+## frag4-join
+
+A run, not a fixture: a `jgroups-rs` node and a `jgroups-5.3.16.Final` node in one cluster over `TCP` with `RED` and
+`FRAG4`, sending each other large messages and objects, in both join orders, once with a `RED` that drops.
+
+```sh
+upstream-tools/frag4-join/run.sh              # requires Docker
+```

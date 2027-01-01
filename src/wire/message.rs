@@ -76,6 +76,8 @@ pub const EMPTY_MSG: i16 = 2;
 pub const LONG_MSG: i16 = 4;
 /// `Message.OBJ_MSG`: a [`Payload::Object`] message.
 pub const OBJ_MSG: i16 = 3;
+/// `Message.FRAG_MSG`: a `FragmentedMessage`, the [`Payload::Bytes`] slice of a serialized message that `FRAG4` sends.
+pub const FRAG_MSG: i16 = 6;
 
 // `Message.Flag`, `Message.java:210-227`.
 /// `Message.Flag.OOB`: delivered out of band, without waiting for messages before it from the same sender.
@@ -104,6 +106,8 @@ pub const FLAG_SERIALIZED: i16 = 1 << 11;
 pub const TRANSIENT_FLAG_OOB_DELIVERED: u8 = 1;
 /// `Message.TransientFlag.DONT_LOOPBACK`: a multicast the sender does not deliver to itself.
 pub const TRANSIENT_FLAG_DONT_LOOPBACK: u8 = 1 << 1;
+/// `Message.TransientFlag.DONT_BLOCK`: dropped rather than waited for; `RED` lets it pass.
+pub const TRANSIENT_FLAG_DONT_BLOCK: u8 = 1 << 2;
 
 const DEST_SET: u8 = 1;
 const SRC_SET: u8 = 1 << 1;
@@ -200,9 +204,11 @@ impl Message {
         Message { dest, src: None, flags: 0, transient_flags: 0, headers: Vec::new(), payload: Payload::Object(Some(obj)) }
     }
 
-    /// `BaseMessage.copyPayload`+`getType()` per subtype.
+    /// `BaseMessage.copyPayload`+`getType()` per subtype. A byte payload whose fragment header names another type is a
+    /// slice of a message of that type, a `FragmentedMessage`.
     pub fn get_type(&self) -> i16 {
         match self.payload {
+            Payload::Bytes { .. } if self.headers.iter().any(|(_, h)| matches!(h, HeaderValue::Frag(f) if f.original_type != BYTES_MSG)) => FRAG_MSG,
             Payload::Bytes { .. } => BYTES_MSG,
             Payload::Empty => EMPTY_MSG,
             Payload::Long { .. } => LONG_MSG,
@@ -307,7 +313,7 @@ impl Message {
 
     fn try_read_payload(inp: &mut WireReader<'_>, msg_type: i16) -> WireResult<Payload> {
         Ok(match msg_type {
-            BYTES_MSG => {
+            BYTES_MSG | FRAG_MSG => {
                 let len = inp.try_read_i32()?;
                 if len >= 0 {
                     let bytes = inp.try_read_bytes(len as usize)?.to_vec();
