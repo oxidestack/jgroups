@@ -304,6 +304,7 @@ lib::transport::tcp::connection::tests::incompatible_version_is_rejected	own	-	-
 lib::transport::tcp::server::tests::binds_an_ephemeral_port_and_reports_local_address	own	-	-
 lib::transport::tcp::server::tests::compare_by_numeric_address_then_port	own	-	-
 lib::transport::tcp::server::tests::port_range_retries_next_port_when_first_is_taken	own	-	-
+lib::transport::tcp::tests::a_configuration_that_asks_for_tls_in_the_xml_is_refused	own	-	-
 lib::transport::tcp::tests::bind_port_and_port_range_reflect_the_configured_values_not_the_actual_bind	own	-	-
 lib::transport::tcp::tests::config_from_xml_has_upstream_defaults	own	-	-
 lib::transport::tcp::tests::multicast_sends_to_every_connection_and_loops_back	own	-	-

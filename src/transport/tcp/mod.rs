@@ -57,6 +57,13 @@ pub struct TcpConfig {
 impl TcpConfig {
     /// Reads the `TCP` element's attributes; an attribute left out keeps its default.
     pub fn from_protocol_config(cfg: &ProtocolConfig) -> Result<TcpConfig, TcpConfigError> {
+        // upstream's `<TCP tls.enabled="true" .../>` component is not ported: starting in the clear instead would be
+        // silent, so the configuration is refused
+        if cfg.get("tls.enabled").is_some_and(crate::conf::convert::parse_bool) {
+            return Err(TcpConfigError(
+                "TCP tls.enabled is not supported: give the channel a TLS socket factory instead (JChannelBuilder::socket_factory)".into(),
+            ));
+        }
         let bind_addr = match cfg.get("bind_addr") {
             Some(v) => crate::conf::bind_addr::resolve_bind_addr(v).map_err(|e| TcpConfigError(e.to_string()))?,
             None => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
@@ -309,6 +316,14 @@ mod tests {
         assert_eq!(tcp_cfg.port_range, 10);
         assert!(tcp_cfg.tcp_nodelay);
         assert!(!tcp_cfg.use_acks);
+    }
+
+    #[test]
+    fn a_configuration_that_asks_for_tls_in_the_xml_is_refused() {
+        let cfg = crate::conf::parse(r#"<config><TCP tls.enabled="true" tls.keystore_path="server.p12"/></config>"#).unwrap();
+        assert!(TcpConfig::from_protocol_config(&cfg[0]).is_err());
+        let cfg = crate::conf::parse(r#"<config><TCP tls.enabled="false"/></config>"#).unwrap();
+        assert!(TcpConfig::from_protocol_config(&cfg[0]).is_ok());
     }
 
     #[tokio::test]
