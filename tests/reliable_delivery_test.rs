@@ -161,9 +161,6 @@ impl Protocol for Shuffle {
 }
 
 const ORDERED: u64 = 100_000;
-/// How far a unicast sender runs ahead of its receiver at most: `UNICAST3` recounts its whole window on every
-/// acknowledgement, so an unbounded one makes the test take minutes.
-const UNICAST_AHEAD: u64 = 2_000;
 
 async fn fifo_ordering(cluster: &str, unicast: bool) {
     let xml = "<config><SHARED_LOOPBACK/><SHARED_LOOPBACK_PING/>\
@@ -187,15 +184,9 @@ async fn fifo_ordering(cluster: &str, unicast: bool) {
         .map(|i| {
             let ch: Arc<JChannel> = channels[i].clone();
             let dest = unicast.then(|| channels[(i + 1) % 2].local_address().clone());
-            let receiver = unicast.then(|| inboxes[(i + 1) % 2].clone());
             tokio::spawn(async move {
                 for n in 1..=ORDERED {
                     ch.send_message(numbered(dest.clone(), n)).await.unwrap();
-                    if let Some(inbox) = &receiver {
-                        while n > inbox.len() as u64 + UNICAST_AHEAD {
-                            tokio::time::sleep(Duration::from_millis(1)).await;
-                        }
-                    }
                 }
             })
         })
