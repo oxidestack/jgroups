@@ -1,0 +1,16 @@
+<!-- DNS_PING on a name every member is published under; the rest as ../tcp-join/stack.xml. run.sh puts TCPPING in
+     DNS_PING's place for the lookup cases. -->
+<config xmlns="urn:org:jgroups">
+    <TCP bind_addr="match-interface:eth0" bind_port="7800" port_range="0"/>
+    <dns.DNS_PING dns_query="cluster"/>
+    <MERGE3 min_interval="1s" max_interval="2s"/>
+    <FD_ALL3 timeout="6s" interval="1s"/>
+    <VERIFY_SUSPECT2 timeout="1500ms"/>
+    <pbcast.NAKACK2/>
+    <UNICAST3/>
+    <pbcast.STABLE desired_avg_gossip="3s" max_bytes="1M"/>
+    <pbcast.GMS join_timeout="2s"/>
+    <UFC max_credits="2M" min_threshold="0.4"/>
+    <MFC max_credits="2M" min_threshold="0.4"/>
+    <FRAG2 frag_size="1000"/>
+</config>
