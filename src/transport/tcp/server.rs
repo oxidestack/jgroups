@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use super::connection;
 use super::socket::{
@@ -31,6 +32,68 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// `BasicTCP.peer_addr_read_timeout`'s default.
 const PEER_ADDR_READ_TIMEOUT: Duration = Duration::from_millis(1000);
+
+/// How long after a record of a refused connection the next ones from that address are only counted.
+const REFUSAL_QUIET: Duration = Duration::from_secs(60);
+/// The addresses told apart at a time. It bounds the records too: this many in [`REFUSAL_QUIET`] at most.
+const REFUSAL_SOURCES: usize = 64;
+
+/// Which refused connections are logged: one of an address in [`REFUSAL_QUIET`], as `SuppressLog` does for a member.
+/// JGroups logs every one (`TcpServer.Acceptor`), and who connects need not be a member.
+#[derive(Default)]
+struct Refusals {
+    /// The port is left out: every attempt has its own.
+    sources: Vec<Source>,
+    /// Refusals of the addresses the table has no room for, not yet told.
+    unlisted: u64,
+}
+
+struct Source {
+    ip: Option<IpAddr>,
+    recorded: Instant,
+    /// Refusals since `recorded`.
+    repeats: u64,
+}
+
+/// What was not logged before the record now due.
+#[derive(Debug, PartialEq, Eq)]
+struct Unrecorded {
+    repeats: u64,
+    unlisted: u64,
+}
+
+impl Refusals {
+    /// `None`: this one is only counted.
+    fn admit(&mut self, ip: Option<IpAddr>, now: Instant) -> Option<Unrecorded> {
+        let quiet = |s: &Source| now.saturating_duration_since(s.recorded) < REFUSAL_QUIET;
+        let new = Source { ip, recorded: now, repeats: 0 };
+        let mut repeats = 0;
+        if let Some(source) = self.sources.iter_mut().find(|s| s.ip == ip) {
+            if quiet(source) {
+                source.repeats += 1;
+                return None;
+            }
+            repeats = std::mem::replace(source, new).repeats;
+        } else if self.sources.len() < REFUSAL_SOURCES {
+            self.sources.push(new);
+        } else if let Some(source) = self.sources.iter_mut().find(|s| !quiet(s)) {
+            self.unlisted += std::mem::replace(source, new).repeats;
+        } else {
+            self.unlisted += 1;
+            return None;
+        }
+        Some(Unrecorded { repeats, unlisted: std::mem::take(&mut self.unlisted) })
+    }
+}
+
+/// Why an accepted connection was given up on, in words fit for a log: nothing a certificate or a key holds.
+fn refusal(error: &std::io::Error) -> String {
+    #[cfg(feature = "tls")]
+    if let Some(reason) = super::tls::certificate_refusal(error) {
+        return reason.to_string();
+    }
+    error.to_string()
+}
 
 struct Conn {
     /// Tells this connection from a later one to the same peer, as object identity does upstream.
@@ -96,6 +159,7 @@ pub struct TcpServer {
     /// `peer_addr_read_timeout` in milliseconds, `0` for none.
     peer_addr_read_timeout: AtomicU64,
     next_id: AtomicU64,
+    refusals: std::sync::Mutex<Refusals>,
 }
 
 impl TcpServer {
@@ -159,6 +223,7 @@ impl TcpServer {
             sock_conn_timeout: AtomicU64::new(SOCK_CONN_TIMEOUT.as_millis() as u64),
             peer_addr_read_timeout: AtomicU64::new(PEER_ADDR_READ_TIMEOUT.as_millis() as u64),
             next_id: AtomicU64::new(0),
+            refusals: std::sync::Mutex::default(),
         });
 
         let accept_server = server.clone();
@@ -191,10 +256,10 @@ impl TcpServer {
 
     async fn accept_loop(self: Arc<Self>, listener: Box<dyn Listener>) {
         loop {
-            match listener.accept().await {
-                Ok(accepting) => {
+            match listener.accept_from().await {
+                Ok((accepting, from)) => {
                     let this = self.clone();
-                    tokio::spawn(async move { this.handle_accept(accepting).await });
+                    tokio::spawn(async move { this.handle_accept(accepting, from).await });
                 }
                 Err(_) if self.stopped.load(Ordering::SeqCst) => break,
                 Err(_) => continue, // TcpServer.Acceptor: log and keep accepting
@@ -229,7 +294,7 @@ impl TcpServer {
     /// `conns` *before* dialing (`BaseServer.java:326-328`), so a concurrent accept's
     /// `hasConnection` already sees it; `dialing` reproduces that visibility without needing a
     /// placeholder connection object.
-    async fn handle_accept(self: Arc<Self>, accepting: Accepting) {
+    async fn handle_accept(self: Arc<Self>, accepting: Accepting, from: Option<SocketAddr>) {
         // `TcpConnection.readPeerAddress` reads with `peer_addr_read_timeout` as `SO_TIMEOUT`, which bounds a TLS
         // handshake too; here it bounds each of the two as a whole
         let limit = match self.peer_addr_read_timeout.load(Ordering::Relaxed) {
@@ -237,12 +302,16 @@ impl TcpServer {
             millis => Duration::from_millis(millis),
         };
         // a failed TLS handshake ends here: the peer never reaches the connection map
-        let Ok(Ok(Connection { read: mut read_half, write: mut write_half })) = tokio::time::timeout(limit, accepting).await
-        else {
-            return;
+        let Connection { read: mut read_half, write: mut write_half } = match tokio::time::timeout(limit, accepting).await {
+            Ok(Ok(connection)) => connection,
+            Ok(Err(e)) => return self.refused(from, &e),
+            Err(_) => return self.refused(from, &timed_out("the handshake timed out")),
         };
-        // upstream logs and closes; nothing to deliver up
-        let Ok(Ok(peer_addr)) = tokio::time::timeout(limit, connection::read_handshake(&mut read_half)).await else { return };
+        let peer_addr = match tokio::time::timeout(limit, connection::read_handshake(&mut read_half)).await {
+            Ok(Ok(peer_addr)) => peer_addr,
+            Ok(Err(e)) => return self.refused(from, &handshake_to_io_error(e)),
+            Err(_) => return self.refused(from, &timed_out("the peer did not say who it is")),
+        };
 
         let conn_exists = self.conns.lock().await.contains_key(&peer_addr) || self.dialing().contains_key(&peer_addr);
         let replace = conn_exists && compare_ip_addresses(&self.local_addr, &peer_addr) == std::cmp::Ordering::Less;
@@ -258,6 +327,34 @@ impl TcpServer {
             }
         }
         // else both halves drop here, which closes the rejected socket without an answer
+    }
+
+    /// `TcpServer.Acceptor`'s `AcceptError` warning. A peer that closes without a word, as a port probe does, is no
+    /// warning, as JGroups's receiver has it.
+    fn refused(&self, from: Option<SocketAddr>, error: &std::io::Error) {
+        use std::io::ErrorKind::{ConnectionReset, UnexpectedEof};
+        let level = if matches!(error.kind(), ConnectionReset | UnexpectedEof) { log::Level::Trace } else { log::Level::Warn };
+        if !log::log_enabled!(level) {
+            return;
+        }
+        // probes are traced, every one, and do not use up a warning's turn
+        let due = match level {
+            log::Level::Warn => {
+                self.refusals.lock().unwrap_or_else(|e| e.into_inner()).admit(from.map(|a| a.ip()), Instant::now())
+            }
+            _ => Some(Unrecorded { repeats: 0, unlisted: 0 }),
+        };
+        let Some(Unrecorded { repeats, unlisted }) = due else { return };
+        let peer = from.map_or_else(|| "unknown".to_string(), |a| a.to_string());
+        let Ok(local) = to_socket_addr(&self.local_addr) else { return };
+        let mut record = format!("JGRP000006: {local}: failed accepting connection from peer {peer}: {}", refusal(error));
+        if repeats > 0 {
+            record += &format!(" ({repeats} more from this address since its last record)");
+        }
+        if unlisted > 0 {
+            record += &format!(" ({unlisted} from other addresses were not logged)");
+        }
+        log::log!(level, "{record}");
     }
 
     /// A connection with its reader (`TcpConnection.Receiver.run`). However the reading ends, the reader removes its
@@ -632,6 +729,42 @@ fn ip_bytes(ip: &IpAddr) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn due(repeats: u64, unlisted: u64) -> Option<Unrecorded> {
+        Some(Unrecorded { repeats, unlisted })
+    }
+
+    fn peer(n: usize) -> Option<IpAddr> {
+        Some(IpAddr::from([10, 0, (n >> 8) as u8, n as u8]))
+    }
+
+    #[test]
+    fn an_address_is_recorded_once_in_the_quiet_time() {
+        let (mut refusals, start) = (Refusals::default(), Instant::now());
+        assert_eq!(refusals.admit(peer(1), start), due(0, 0));
+        for _ in 0..1000 {
+            assert_eq!(refusals.admit(peer(1), start + REFUSAL_QUIET / 2), None);
+        }
+        assert_eq!(refusals.admit(peer(2), start), due(0, 0), "another address has its own turn");
+        assert_eq!(refusals.admit(peer(1), start + REFUSAL_QUIET), due(1000, 0));
+        assert_eq!(refusals.admit(peer(1), start + 2 * REFUSAL_QUIET), due(0, 0));
+    }
+
+    #[test]
+    fn more_addresses_than_the_table_holds_are_counted() {
+        let (mut refusals, start) = (Refusals::default(), Instant::now());
+        for n in 0..REFUSAL_SOURCES {
+            assert_eq!(refusals.admit(peer(n), start), due(0, 0));
+        }
+        assert_eq!(refusals.admit(peer(0), start), None);
+        for n in 0..1000 {
+            assert_eq!(refusals.admit(peer(REFUSAL_SOURCES + n), start), None);
+        }
+        assert_eq!(refusals.sources.len(), REFUSAL_SOURCES);
+        // the first entry to have had its quiet time makes room; what it had counted goes with the others
+        assert_eq!(refusals.admit(peer(5000), start + REFUSAL_QUIET), due(0, 1001));
+        assert_eq!(refusals.sources.len(), REFUSAL_SOURCES);
+    }
 
     fn v4(a: u8, b: u8, c: u8, d: u8, port: u16) -> Address {
         Address::ip4(a, b, c, d, port)
