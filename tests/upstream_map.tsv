@@ -939,6 +939,30 @@ time_scheduler_test::scheduler_with_fixed_delay	adapted	TimeSchedulerTest#testSc
 time_scheduler_test::stress	adapted	TimeSchedulerTest#testStress	a TaskHandle in place of the scheduler's Future; the runtime's task count in place of size()
 time_scheduler_test::task_cancellation_after_has_run	adapted	TimeSchedulerTest#testTaskCancellationAfterHasRun	a TaskHandle in place of the scheduler's Future; the runtime's task count in place of size(); on tokio's paused clock
 time_scheduler_test::task_cancellation_before_task_has_run	adapted	TimeSchedulerTest#testTaskCancellationBeforeTaskHasRun	a TaskHandle in place of the scheduler's Future; the runtime's task count in place of size(); on tokio's paused clock
+unicast_retransmit_test::large_retransmission	adapted	UNICAST_RetransmitTest#testLargeRetransmission	SHARED_LOOPBACK; it has no bundler, so no bundle size to set
+unicast_test::regular_message_reception	adapted	UNICAST_ConnectionTests#testRegularMessageReception	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack
+unicast_test::both_channels_closing	adapted	UNICAST_ConnectionTests#testBothChannelsClosing	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack
+unicast_test::a_closing_unilaterally	adapted	UNICAST_ConnectionTests#testAClosingUnilaterally	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack
+unicast_test::b_closing_unilaterally	adapted	UNICAST_ConnectionTests#testBClosingUnilaterally	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack
+unicast_test::b_removing_unilaterally	adapted	UNICAST_ConnectionTests#testBRemovingUnilaterally	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack
+unicast_test::a_closing_unilaterally_but_losing_first_message	adapted	UNICAST_ConnectionTests#testAClosingUnilaterallyButLosingFirstMessage	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack; Drop as an application protocol that loses the next unicast
+unicast_test::multiple_concurrent_resets	adapted	UNICAST_ConnectionTests#testMultipleConcurrentResets	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack; tasks call Unicast3::up_message, and what it made ready is counted with what was received
+unicast_test::message_to_non_existing_member	adapted	UNICAST_ConnectionTests#testMessageToNonExistingMember	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack; max_retransmit_time from the configuration
+unicast_test::second_message_received_first_regular	adapted	UNICAST_OOB_Test#testSecondMessageReceivedFirstRegular	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack; REVERSE as an application protocol
+unicast_test::second_message_received_first_regular_batched	adapted	UNICAST_OOB_Test#testSecondMessageReceivedFirstRegularBatched	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack; REVERSE hands its five messages on as one batch, for REVERSE and MAKE_BATCH
+unicast_test::second_message_received_first_oob	adapted	UNICAST_OOB_Test#testSecondMessageReceivedFirstOOB	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack; REVERSE as an application protocol
+unicast_test::second_message_received_first_oob_batched	adapted	UNICAST_OOB_Test#testSecondMessageReceivedFirstOOBBatched	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack; REVERSE hands its five messages on as one batch, for REVERSE and MAKE_BATCH
+unicast_test::messages_to_other_batching	adapted	UnicastUnitTest#testMessagesToOtherBatching	SHARED_LOOPBACK for UDP; MAKE_BATCH as an application protocol
+unicast_test::messages_to_self_batching	adapted	UnicastUnitTest#testMessagesToSelfBatching	SHARED_LOOPBACK for UDP; a member's message to itself passes no protocol, so nothing of it is batched
+unicast_test::messages_to_self2_batching	adapted	UnicastUnitTest#testMessagesToSelf2Batching	SHARED_LOOPBACK for UDP; a member's message to itself passes no protocol, so nothing of it is batched
+unicast_test::partition	adapted	UnicastUnitTest#testPartition	SHARED_LOOPBACK for UDP; asserts the views upstream only prints
+unicast_test::simple_message_reception	adapted	UNICAST_ContentionTest#testSimpleMessageReception	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack; a member's message to itself passes no protocol
+unicast_test::message_reception_under_high_load	adapted	UNICAST_ContentionTest#testMessageReceptionUnderHighLoad	SHARED_LOOPBACK; NAKACK2 and GMS are in every stack; tasks for threads
+unicast_test::last_message_dropped	adapted	UNICAST_DropFirstAndLastTest#testLastMessageDropped	SHARED_LOOPBACK; DISCARD sits under all protocols
+unicast_test::first_message_dropped	adapted	UNICAST_DropFirstAndLastTest#testFirstMessageDropped	SHARED_LOOPBACK; DISCARD sits under all protocols
+unicast_test::not_endless_xmits	adapted	UNICAST_DroppedAckTest#testNotEndlessXmits	SHARED_LOOPBACK; DISCARD sits under all protocols
+unicast_test::reception_of_all_messages	adapted	UNICAST_MessagesToSelfTest#testReceptionOfAllMessages	SHARED_LOOPBACK; a member's message to itself passes no protocol
+unicast_test::reception_of_all_messages_with_discard	adapted	UNICAST_MessagesToSelfTest#testReceptionOfAllMessagesWithDISCARD	SHARED_LOOPBACK; a member's message to itself passes no protocol, so DISCARD loses none of it
 up_handler_test::a_spliced_protocol_above_the_reliable_layer_sees_both_direct_and_drain_ready_redriven_messages	own	-	-
 up_handler_test::once_an_up_handler_is_installed_receive_never_sees_anything_more	own	-	-
 class_configurator_test::add_protocol_registers_the_id_and_the_class	adapted	ClassConfiguratorTest#testAddProtocol	a class is looked up by its name, and the id's class is answered as its name
