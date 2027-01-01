@@ -982,3 +982,4 @@ fd_sock2_test::without_verify_suspect2_an_impersonator_gets_a_live_member_remove
 fd_sock2_test::merging_2_members	adapted	MergeTest#testMerging2Members	TCP, TCPPING and FD_SOCK2 on loopback; the merge is asked of the leader once, without the repeats every ten seconds
 fd_sock2_test::merging_4_members	adapted	MergeTest#testMerging4Members	TCP, TCPPING and FD_SOCK2 on loopback; the merge is asked of the leader once, without the repeats every ten seconds
 size_test::fd_sock2_headers	adapted	SizeTest#testFdHeaders	the FD_SOCK2 half: FD_SOCK is not ported
+lib::protocols::fd_sock2::tests::an_unsuspect_is_marked_dont_block_as_jgroups_marks_it	own	-	the flag as FD_SOCK2.broadcastUnuspectMessage sets it

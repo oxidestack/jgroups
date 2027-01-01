@@ -74,3 +74,40 @@ fn a_frame_that_is_cut_or_carries_another_protocols_header_is_an_error() {
         assert!(decode(&frame).is_err(), "{count} headers");
     }
 }
+
+/// A transport that keeps the transient flags of what it is given to send: they never reach a receiver.
+#[derive(Default)]
+struct Recording(Mutex<Vec<u8>>);
+
+impl Transport for Recording {
+    fn local_address(&self) -> &Address {
+        unreachable!("not asked for when sending")
+    }
+    fn remember_physical<'a>(&'a self, _logical: Address, _physical: Address) -> BoxFuture<'a, ()> {
+        Box::pin(std::future::ready(()))
+    }
+    fn physical_for<'a>(&'a self, logical: &'a Address) -> BoxFuture<'a, Option<Address>> {
+        Box::pin(std::future::ready(Some(logical.clone())))
+    }
+    fn send_wire<'a>(&'a self, _dest: Option<&'a Address>, msg: &'a Message) -> BoxFuture<'a, std::io::Result<()>> {
+        self.0.lock().unwrap().push(msg.transient_flags);
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn decode_received(&self, _sender: Address, _bytes: &[u8]) -> Option<(Address, Message)> {
+        None
+    }
+    fn stop<'a>(&'a self) -> BoxFuture<'a, ()> {
+        Box::pin(std::future::ready(()))
+    }
+}
+
+// jgroups-5.3.16 `FD_SOCK2.broadcastUnuspectMessage` sets `DONT_BLOCK`, `broadcastSuspectMessage` does not
+#[tokio::test]
+async fn an_unsuspect_is_marked_dont_block_as_jgroups_marks_it() {
+    let transport = Arc::new(Recording::default());
+    let fd = FdSock2::new(a(1), transport.clone(), FdSock2Config::default());
+    fd.state().members = vec![a(1), a(2)];
+    fd.cast(FD_SOCK2_SUSPECT, &[a(2)]).await;
+    fd.cast(FD_SOCK2_UNSUSPECT, &[a(2)]).await;
+    assert_eq!(*transport.0.lock().unwrap(), [0, TRANSIENT_FLAG_DONT_BLOCK]);
+}
