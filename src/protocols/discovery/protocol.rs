@@ -266,7 +266,7 @@ mod tests {
     /// `DiscoveryTest.testLeak` (JGRP-1983): no discovery stays in the table of running ones.
     async fn leak_from(initiator: usize) {
         let a = channel("").await;
-        let Address::IpAddress { port, .. } = *a.physical_address() else { panic!("no port") };
+        let Address::IpAddress { port, .. } = a.physical_address() else { panic!("no port") };
         let hosts = format!("127.0.0.1[{port}]");
         let channels = [a, channel(&hosts).await, channel(&hosts).await, channel(&hosts).await];
         tokio::time::timeout(Duration::from_secs(10), async {

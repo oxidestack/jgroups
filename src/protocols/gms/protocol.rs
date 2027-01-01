@@ -170,6 +170,52 @@ pub(super) struct GmsState {
     subgroups: Option<Vec<View>>,
 }
 
+/// While the member joins, the views wait here for the connect task, which announces them in the order they were
+/// installed.
+#[derive(Default)]
+struct Announce {
+    held: bool,
+    views: std::collections::VecDeque<(View, Option<Vec<View>>)>,
+    /// The creator of the view joined, to acknowledge once it is announced.
+    ack: Option<Address>,
+}
+
+/// The connect task's claim on the announcements; giving up on `connect` releases it.
+struct Held<'a>(&'a Gms);
+
+impl<'a> Held<'a> {
+    fn new(gms: &'a Gms) -> Held<'a> {
+        gms.announce().held = true;
+        Held(gms)
+    }
+
+    async fn announce(self) {
+        loop {
+            let next = {
+                let mut announce = self.0.announce();
+                let next = announce.views.pop_front();
+                announce.held = next.is_some();
+                next
+            };
+            let Some((view, subgroups)) = next else { break };
+            self.0.notify_members(&view, subgroups.as_deref()).await;
+        }
+        let creator = self.0.announce().ack.take();
+        if let Some(creator) = creator
+            && let Some(physical) = self.0.tcp.physical_for(&creator).await
+        {
+            self.0.send_view_ack(&creator, &physical).await;
+        }
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let mut announce = self.0.announce();
+        *announce = Announce::default();
+    }
+}
+
 /// `GMS` (`protocols/pbcast/GMS.java`): group membership. It joins and leaves the cluster, installs views, handles suspicions and merges, and calls the view listeners.
 pub struct Gms {
     pub(super) local_logical: Address,
@@ -213,7 +259,9 @@ pub struct Gms {
     view_change_lock: Mutex<()>,
     /// `Ufc`/`Mfc`/`Frag2`, notified from [`install_view`](Self::install_view) — see
     /// `super::ViewListener`'s doc comment for why this exists instead of a generic event path.
-    view_listeners: Vec<Arc<dyn ViewListener>>,
+    view_listeners: std::sync::RwLock<Arc<[Arc<dyn ViewListener>]>>,
+    /// The views the connect task has still to announce.
+    announce: std::sync::Mutex<Announce>,
     /// Application-level `viewAccepted` callbacks (merge views included), see
     /// [`MembershipListener`].
     membership_listeners: std::sync::Mutex<Vec<Arc<dyn MembershipListener>>>,
@@ -256,7 +304,8 @@ impl Gms {
             participant_suspected: std::sync::Mutex::new(Vec::new()),
             suspected_mbrs: std::sync::Mutex::new(Vec::new()),
             view_change_lock: Mutex::new(()),
-            view_listeners,
+            view_listeners: std::sync::RwLock::new(view_listeners.into()),
+            announce: Default::default(),
             membership_listeners: std::sync::Mutex::new(Vec::new()),
             unicast3,
             nakack2: std::sync::OnceLock::new(),
@@ -419,8 +468,12 @@ impl Gms {
         self.tcp.connect(cluster_name);
         let promise: Arc<Promise<JoinRsp>> = Promise::new();
         *self.join_promise.lock().await = Some(promise.clone());
+        let held = Held::new(self);
         let result = self.join_internal(cluster_name, &promise).await;
         *self.join_promise.lock().await = None;
+        if result.is_ok() {
+            held.announce().await;
+        }
         result
     }
 
@@ -532,7 +585,16 @@ impl Gms {
             nakack2.set_digest(digest).await;
         }
         self.install_view(view.clone(), Some(digest.clone())).await;
-        if let Some(physical) = self.tcp.physical_for(&creator).await {
+        // while joining, the coordinator is answered once the listeners have had the view, as JGroups does
+        let later = {
+            let mut announce = self.announce();
+            let held = announce.held;
+            if held {
+                announce.ack = Some(creator.clone());
+            }
+            held
+        };
+        if !later && let Some(physical) = self.tcp.physical_for(&creator).await {
             self.send_view_ack(&creator, &physical).await;
         }
         Some(view)
@@ -597,17 +659,45 @@ impl Gms {
         self.ack_collector.retain_all(&view.members).await;
         // `TMP_VIEW`/`VIEW_CHANGE` reaching the transport: whom a multicast goes to from here on
         self.tcp.set_view_members(&view.members).await;
-        for listener in &self.view_listeners {
+        let view_listeners = self.view_listeners.read().unwrap_or_else(|e| e.into_inner()).clone();
+        for listener in view_listeners.iter() {
             listener.on_view_change(&view.members).await;
         }
-        let listeners: Vec<_> = self.membership_listeners.lock().unwrap().clone();
-        for listener in listeners {
-            listener.view_accepted(&view, subgroups.as_deref()).await;
+        // A listener that blocks while the member joins holds back `connect`, not the task that received the view.
+        let queued = {
+            let mut announce = self.announce();
+            let held = announce.held;
+            if held {
+                announce.views.push_back((view.clone(), subgroups.clone()));
+            }
+            held
+        };
+        if !queued {
+            self.notify_members(&view, subgroups.as_deref()).await;
         }
         // everybody except the merge leader cancels the merge once the MergeView is installed (`GMS.installView`)
         if subgroups.is_some() && view.coord() != Some(&self.local_logical) {
             self.force_cancel_merge().await;
         }
+    }
+
+    fn announce(&self) -> std::sync::MutexGuard<'_, Announce> {
+        self.announce.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    async fn notify_members(&self, view: &View, subgroups: Option<&[View]>) {
+        let listeners: Vec<_> = self.membership_listeners.lock().unwrap().clone();
+        for listener in listeners {
+            listener.view_accepted(view, subgroups).await;
+        }
+    }
+
+    /// Ends what runs for a member whose stack stops, and lets go of the protocols that hold this one: nothing keeps
+    /// the stack alive once the channel drops it.
+    pub(crate) fn retire(&self) {
+        self.requests.suspend();
+        self.abort_merge_tasks();
+        *self.view_listeners.write().unwrap_or_else(|e| e.into_inner()) = Arc::default();
     }
 
     // ------------------------------- the request queue: ViewHandler / GMS.process -------------------------------

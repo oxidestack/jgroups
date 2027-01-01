@@ -154,9 +154,9 @@ async fn send(a: &Member, b: &Member, multicast: Message, unicast: Message) -> V
     assert_eq!(all[0].dest, None);
     let at_b = b.got.wait_for(2).await;
     assert!(at_b.iter().any(|m| m.dest.is_none()));
-    assert!(at_b.iter().any(|m| m.dest.as_ref() == Some(b.channel.local_address())));
+    assert!(at_b.iter().any(|m| m.dest.as_ref() == Some(&b.channel.local_address())));
     all.extend(at_b);
-    assert!(all.iter().all(|m| m.src.as_ref() == Some(a.channel.local_address())));
+    assert!(all.iter().all(|m| m.src.as_ref() == Some(&a.channel.local_address())));
     all
 }
 

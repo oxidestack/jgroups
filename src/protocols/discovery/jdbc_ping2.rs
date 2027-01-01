@@ -170,6 +170,7 @@ pub fn class_with_hooks(name: &str, config: JdbcPing2Config, table: Arc<dyn Ping
         let store = Store::Table(Box::new(TableStore { table: table.clone(), config }));
         Ok(FilePing::new(context.clone(), shared, store, hooks.clone()))
     })
+    .made_anew()
 }
 
 impl FilePing {

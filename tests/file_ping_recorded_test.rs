@@ -254,7 +254,7 @@ impl Jdbc {
         let class = jdbc_ping2::class(config, Arc::new(Noting(log.clone())));
         let channel = channel(vec![ProtocolClass::instance("org.example.TAP", tap).into(), class.into()]).await;
         let ping = channel.stack().find::<FilePing>().expect("JDBC_PING2");
-        let local = address_to_string(channel.physical_address()).expect("an IpAddress")[5..].to_string();
+        let local = address_to_string(&channel.physical_address()).expect("an IpAddress")[5..].to_string();
         *physical.lock().unwrap() = local.clone();
         for (n, ip) in [(2, "10.0.0.2"), (3, "10.0.0.3")] {
             let at = address_from_string(&format!("ip://{ip}:7800")).expect("an address");

@@ -579,7 +579,7 @@ async fn first_message_dropped() {
         ch.unicast3().remove_all_connections().await;
     }
     a.discard().unwrap().drop_down_unicasts(1);
-    send(&a, b.local_address(), 1).await;
+    send(&a, &b.local_address(), 1).await;
     // upstream waits up to 500 s
     wait_until(500, "the message", || rb.len() == 1).await;
     close(&[&a, &b]).await;
@@ -593,7 +593,7 @@ async fn not_endless_xmits() {
     let (a, b) = pair(&xml, "UNICAST_DroppedAckTest").await;
     a.discard().unwrap().drop_down_unicasts(5); // the next 5 ACKs
     for i in 1..=5 {
-        send(&b, a.local_address(), i).await;
+        send(&b, &a.local_address(), i).await;
     }
     let ub = b.unicast3();
     assert!(ub.num_unacked_messages().await > 0, "nothing was sent that could be unacknowledged");

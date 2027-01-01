@@ -71,7 +71,7 @@ pub async fn wait_until_same_view(channels: &[&JChannel]) {
             && all.iter().all(|v| v.as_ref() == Some(first))
             && channels
                 .iter()
-                .all(|c| first.contains_member(c.local_address()))
+                .all(|c| first.contains_member(&c.local_address()))
         {
             return;
         }

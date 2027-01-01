@@ -58,6 +58,18 @@ impl Discard {
         })
     }
 
+    /// What was set on `old`, for the protocol a reconnect puts in its place.
+    pub(crate) fn take_settings(&self, old: &Discard) {
+        for (flag, from) in [(&self.discard_all, &old.discard_all), (&self.exclude_itself, &old.exclude_itself)] {
+            flag.store(from.load(Ordering::SeqCst), Ordering::SeqCst);
+        }
+        self.up.store(old.up.load(Ordering::SeqCst), Ordering::SeqCst);
+        self.down.store(old.down.load(Ordering::SeqCst), Ordering::SeqCst);
+        self.drop_down_unicasts.store(old.drop_down_unicasts.load(Ordering::SeqCst), Ordering::SeqCst);
+        self.drop_down_multicasts.store(old.drop_down_multicasts.load(Ordering::SeqCst), Ordering::SeqCst);
+        self.ignored_members.lock().unwrap().clone_from(&old.ignored_members.lock().unwrap());
+    }
+
     /// `DISCARD.discardAll(boolean)`.
     pub fn discard_all(&self, flag: bool) {
         self.discard_all.store(flag, Ordering::SeqCst);
@@ -234,6 +246,24 @@ impl Transport for Discard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_set_goes_to_the_protocol_of_the_next_connect() {
+        let new = |n| Discard::new(Arc::new(SharedLoopback::new(a(n), Arc::new(AtomicBool::new(false))).0), a(n));
+        let (old, next) = (new(1), new(2));
+        old.discard_all(true);
+        old.exclude_itself(false);
+        old.set_up_discard_rate(0.25);
+        old.set_down_discard_rate(0.5);
+        old.drop_down_unicasts(3);
+        old.drop_down_multicasts(4);
+        old.add_ignored_member(a(7));
+        next.take_settings(&old);
+        assert!(next.is_discard_all() && !next.exclude_itself.load(Ordering::SeqCst));
+        assert_eq!((f64::from_bits(next.up.load(Ordering::SeqCst)), f64::from_bits(next.down.load(Ordering::SeqCst))), (0.25, 0.5));
+        assert_eq!((next.drop_down_unicasts.load(Ordering::SeqCst), next.drop_down_multicasts.load(Ordering::SeqCst)), (3, 4));
+        assert!(next.ignored_members.lock().unwrap().contains(&a(7)));
+    }
     use crate::transport::shared_loopback::SharedLoopback;
     use std::sync::atomic::AtomicBool;
 

@@ -96,9 +96,9 @@ async fn ufc_blocking_and_stop() {
     let d = channel("UFC_Test", "D", UFC_100).await;
     same_view(&[&a, &b, &c, &d]).await;
 
-    let threads = senders(&a, Some(c.local_address()), 10, 1000);
+    let threads = senders(&a, Some(&c.local_address()), 10, 1000);
     let ufc = a.ufc().unwrap();
-    wait_until("ten senders waiting", async || ufc.num_waiting_to(c.local_address()).await == 10).await;
+    wait_until("ten senders waiting", async || ufc.num_waiting_to(&c.local_address()).await == 10).await;
     assert!(threads.iter().all(|t| !t.is_finished()));
 
     a.close().await;

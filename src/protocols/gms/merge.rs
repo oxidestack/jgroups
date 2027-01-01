@@ -138,6 +138,12 @@ impl Gms {
         }));
     }
 
+    /// Ends a merge's tasks, for a stack that stops.
+    pub(super) fn abort_merge_tasks(&self) {
+        let mut inner = self.merge.inner.lock().unwrap();
+        [inner.merge_task.take(), inner.merge_killer.take()].into_iter().flatten().for_each(|task| task.abort());
+    }
+
     /// The synchronous part of `Merger.cancelMerge(MergeId)`, `Merger.java:446-455`.
     pub(super) fn cancel_merge_sync(&self, id: Option<&MergeId>) -> bool {
         if !self.set_merge_id(id, None) {

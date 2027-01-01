@@ -858,7 +858,7 @@ mod tests {
         );
         let properties = properties.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         let stack = crate::stack::ProtocolStack::from_xml_with_properties(&xml, properties).unwrap();
-        let (built, _frames) = crate::stack::build::build_stack(&stack, Address::random_uuid(), Arc::new(PlainSockets)).await.unwrap();
+        let (built, _frames) = crate::stack::build::build_stack(&stack, Address::random_uuid(), Arc::new(PlainSockets), None).await.unwrap();
         let Address::IpAddress { ip, .. } = *built.transport.local_address() else { panic!("TCP has an IP address") };
         built.transport.stop().await;
         ip

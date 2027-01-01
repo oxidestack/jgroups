@@ -96,7 +96,7 @@ async fn wait_for_same_view(channels: &[&JChannel], size: usize, timeout: Durati
 async fn the_coordinator_multicasts_view_through_nakack2() {
     let j = JChannel::new(&tcp_xml("")).await.unwrap();
     j.connect("GmsMulticastTest").await.unwrap();
-    let hosts = format!("127.0.0.1[{}]", physical_port(j.physical_address()));
+    let hosts = format!("127.0.0.1[{}]", physical_port(&j.physical_address()));
     let seen = Arc::new(Mutex::new(Vec::new()));
     let k = JChannel::new(&tcp_xml(&hosts)).await.unwrap();
     k.stack().insert(ProtocolClass::instance("GMS_FRAMES", Arc::new(GmsFrames(seen.clone()))), Position::Below, "NAKACK2").await.unwrap();
@@ -117,7 +117,7 @@ async fn the_coordinator_multicasts_view_through_nakack2() {
     assert!(mcasts.len() >= 3, "{views:?}");
     for s in &views {
         assert!(!s.unicast3, "a VIEW went over UNICAST3: {views:?}");
-        assert_eq!(s.src.as_ref(), Some(j.local_address()), "{views:?}");
+        assert_eq!(s.src.as_ref(), Some(j.local_address()).as_ref(), "{views:?}");
         assert!(!s.oob, "{views:?}");
     }
     for s in &mcasts {
@@ -173,7 +173,7 @@ async fn a_merging_subgroup_coordinator_multicasts_get_digest_req() {
 
     for (receiver, coord) in [(1, a), (3, c)] {
         let reqs = of_kind(&seen[receiver], GMS_GET_DIGEST_REQ);
-        let from_coord: Vec<&Seen> = reqs.iter().filter(|s| s.src.as_ref() == Some(coord.local_address())).collect();
+        let from_coord: Vec<&Seen> = reqs.iter().filter(|s| s.src.as_ref() == Some(&coord.local_address())).collect();
         assert!(!from_coord.is_empty(), "member {receiver} got no GET_DIGEST_REQ from its coordinator: {reqs:?}");
         for s in &reqs {
             assert!(!s.has_dest, "{reqs:?}");

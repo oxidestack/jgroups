@@ -206,7 +206,7 @@ async fn fifo_ordering(cluster: &str, unicast: bool) {
             if unicast && s == i {
                 continue;
             }
-            assert!(inbox.from(sender.local_address()).into_iter().eq(1..=ORDERED), "{s}'s messages at {i} are out of order");
+            assert!(inbox.from(&sender.local_address()).into_iter().eq(1..=ORDERED), "{s}'s messages at {i} are out of order");
         }
     }
     for ch in channels.iter().rev() {

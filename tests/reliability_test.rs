@@ -79,7 +79,7 @@ fn physical_port(addr: &Address) -> u16 {
 async fn two_joined_nodes(target: &str) -> (Arc<JChannel>, Arc<JChannel>) {
     let a = JChannel::new(&stack_xml(0, "")).await.unwrap();
     a.connect("ReliabilityTest").await.unwrap();
-    let a_port = physical_port(a.physical_address());
+    let a_port = physical_port(&a.physical_address());
     let b = JChannel::new(&stack_xml(0, &format!("127.0.0.1[{a_port}]"))).await.unwrap();
     b.connect("ReliabilityTest").await.unwrap();
     a.stack().insert(ProtocolClass::instance("CHAOS", Arc::new(Chaos::new([3usize, 7usize].into_iter().collect()))), Position::Below, target).await.unwrap();
@@ -106,7 +106,7 @@ async fn multicast_delivery_survives_reordering_and_loss() {
     let mut received = Vec::new();
     for _ in 0..N {
         let (from, payload) = tokio::time::timeout(Duration::from_secs(15), b.receive()).await.expect("must not hang recovering from simulated loss").unwrap();
-        assert_eq!(from, *a.local_address());
+        assert_eq!(from, a.local_address());
         received.push(String::from_utf8(payload).unwrap());
     }
 
@@ -134,7 +134,7 @@ async fn unicast_delivery_survives_reordering_and_loss() {
     let mut received = Vec::new();
     for _ in 0..N {
         let (from, payload) = tokio::time::timeout(Duration::from_secs(15), b.receive()).await.expect("must not hang recovering from simulated loss").unwrap();
-        assert_eq!(from, *a.local_address());
+        assert_eq!(from, a.local_address());
         received.push(String::from_utf8(payload).unwrap());
     }
 
@@ -154,7 +154,7 @@ async fn unicast_delivery_survives_reordering_and_loss() {
 async fn channel_keeps_working_across_several_stable_gossip_rounds() {
     let a = JChannel::new(&stack_xml(0, "")).await.unwrap();
     a.connect("ReliabilityTest-Stable").await.unwrap();
-    let a_port = physical_port(a.physical_address());
+    let a_port = physical_port(&a.physical_address());
     let b = JChannel::new(&stack_xml(0, &format!("127.0.0.1[{a_port}]"))).await.unwrap();
     b.connect("ReliabilityTest-Stable").await.unwrap();
 
@@ -171,7 +171,7 @@ async fn channel_keeps_working_across_several_stable_gossip_rounds() {
     // The channel must still be fully functional afterward.
     a.send(None, b"post-gc".to_vec()).await.unwrap();
     let (from, payload) = tokio::time::timeout(Duration::from_secs(15), b.receive()).await.unwrap().unwrap();
-    assert_eq!(from, *a.local_address());
+    assert_eq!(from, a.local_address());
     assert_eq!(payload, b"post-gc");
 
     a.disconnect().await;

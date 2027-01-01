@@ -8,6 +8,12 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+/// Whether a key added at `added` has expired. A zero timeout has always run out: Java's clock has moved by the time
+/// it looks, where this one may not have.
+fn expired(added: Instant, now: Instant, timeout: Duration) -> bool {
+    timeout.is_zero() || now.duration_since(added) > timeout
+}
+
 /// `ExpiryCache<K>`.
 pub struct ExpiryCache<K> {
     added: HashMap<K, Instant>,
@@ -34,7 +40,7 @@ impl<K: Eq + Hash> ExpiryCache<K> {
                 true
             }
             Entry::Occupied(mut e) => {
-                let expired = now.duration_since(*e.get()) > self.timeout;
+                let expired = expired(*e.get(), now, self.timeout);
                 if expired {
                     e.insert(now);
                 }
@@ -45,7 +51,7 @@ impl<K: Eq + Hash> ExpiryCache<K> {
 
     /// `hasExpired(K)`: false for a key that is not there.
     pub fn has_expired(&self, key: &K) -> bool {
-        self.added.get(key).is_some_and(|at| at.elapsed() > self.timeout)
+        self.added.get(key).is_some_and(|at| expired(*at, Instant::now(), self.timeout))
     }
 
     /// `contains(K)`: expired or not.
@@ -61,7 +67,7 @@ impl<K: Eq + Hash> ExpiryCache<K> {
     /// `removeExpiredElements()`: how many went.
     pub fn remove_expired_elements(&mut self) -> usize {
         let (before, now, timeout) = (self.added.len(), Instant::now(), self.timeout);
-        self.added.retain(|_, at| now.duration_since(*at) <= timeout);
+        self.added.retain(|_, at| !expired(*at, now, timeout));
         before - self.added.len()
     }
 

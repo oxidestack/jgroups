@@ -32,9 +32,9 @@
 //! a.connect("crate-docs").await?;
 //! b.connect("crate-docs").await?;
 //!
-//! b.send(Some(a.local_address().clone()), b"hello".to_vec()).await?;
+//! b.send(Some(a.local_address()), b"hello".to_vec()).await?;
 //! let (from, payload) = a.receive().await.expect("a message");
-//! assert_eq!(from, *b.local_address());
+//! assert_eq!(from, b.local_address());
 //! assert_eq!(payload, b"hello");
 //!
 //! b.close().await;

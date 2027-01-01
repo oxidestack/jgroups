@@ -76,7 +76,7 @@ fn stack_xml(bind_port: u16, initial_hosts: &str) -> String {
 
 fn physical_port(ch: &JChannel) -> u16 {
     match ch.physical_address() {
-        Address::IpAddress { port, .. } => *port,
+        Address::IpAddress { port, .. } => port,
         _ => unreachable!(),
     }
 }
@@ -146,7 +146,7 @@ async fn a_spliced_protocol_above_the_reliable_layer_sees_both_direct_and_drain_
     let received = up_handler.received.lock().await;
     assert_eq!(received.len(), 1);
     let (from, delivered_msg) = &received[0];
-    assert_eq!(from, a.local_address());
+    assert_eq!(from, &a.local_address());
     match delivered_msg.get_header(PROT_ID_REQUEST_CORRELATOR) {
         Some(HeaderValue::RequestCorrelator(h)) => {
             assert_eq!(h.kind, REQCORR_REQ);

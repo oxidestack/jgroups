@@ -84,7 +84,7 @@ async fn partition_and_merge(discovery: impl Fn() -> StackProtocol, base: i64, g
         channel.connect(group).await.expect("connect");
     }
     same_view(&[&a, &b, &c, &d], 4, Duration::from_secs(10)).await;
-    assert_eq!(a.view().await.expect("a view").coord(), Some(a.local_address()));
+    assert_eq!(a.view().await.expect("a view").coord(), Some(a.local_address()).as_ref());
 
     for (channels, ignored) in [([&a, &b], [&c, &d]), ([&c, &d], [&a, &b])] {
         for channel in channels {

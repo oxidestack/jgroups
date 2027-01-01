@@ -145,7 +145,7 @@ async fn reception_of_all_messages() {
     assert_eq!(inboxes.iter().map(|i| i.len()).sum::<usize>(), 2 * 1000 * 3);
     for inbox in &inboxes {
         for sender in &channels[1..] {
-            assert_eq!(inbox.from(sender.local_address()), (1..=1000).collect::<Vec<_>>());
+            assert_eq!(inbox.from(&sender.local_address()), (1..=1000).collect::<Vec<_>>());
         }
     }
     for ch in channels.iter().rev() {

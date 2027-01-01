@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use channel_support::*;
 use jgroups::channel::JChannel;
-use jgroups::stack::{BoxFuture, Position, Protocol, ProtocolClass};
+use jgroups::stack::{BoxFuture, Event, Position, Protocol, ProtocolClass};
 use jgroups::wire::address::Address;
 use jgroups::wire::message::Message;
 
@@ -74,7 +74,7 @@ mod close_test {
 
         let views = seen.all();
         assert_eq!(views[0].size(), 1);
-        assert!(views[0].contains_member(a.local_address()));
+        assert!(views[0].contains_member(&a.local_address()));
         assert_eq!(views[1].size(), 2);
         assert_eq!(views[2].size(), 1);
         a.close().await;
@@ -223,7 +223,7 @@ mod connect_test {
         b.connect("ConnectTest.testgroup-2").await.unwrap();
         let view = view_of(&b).await;
         assert_eq!(view.size(), 1);
-        assert!(view.contains_member(b.local_address()));
+        assert!(view.contains_member(&b.local_address()));
         b.close().await;
     }
 
@@ -243,8 +243,8 @@ mod connect_test {
         wait_until_same_view(&[&a, &b]).await;
         let view = view_of(&b).await;
         assert_eq!(view.size(), 2);
-        assert!(view.contains_member(b.local_address()));
-        assert!(view.contains_member(a.local_address()));
+        assert!(view.contains_member(&b.local_address()));
+        assert!(view.contains_member(&a.local_address()));
         close(&[&b, &a]).await;
     }
 
@@ -621,7 +621,7 @@ mod frozen_coordinator_test {
             .unwrap();
         let view = view_of(&b).await;
         assert_eq!(view.size(), 1);
-        assert!(view.contains_member(b.local_address()));
+        assert!(view.contains_member(&b.local_address()));
 
         let c = channel(&stack, "C").await;
         tokio::time::timeout(WAIT, c.connect(cluster))
@@ -631,7 +631,7 @@ mod frozen_coordinator_test {
         for ch in [&b, &c] {
             wait_for_size(ch, 2).await;
             let v = view_of(ch).await;
-            assert!(v.contains_member(b.local_address()) && v.contains_member(c.local_address()));
+            assert!(v.contains_member(&b.local_address()) && v.contains_member(&c.local_address()));
         }
         close(&[&c, &b]).await;
         let _ = std::fs::remove_dir_all(&root);
@@ -691,22 +691,70 @@ mod connecting_channel {
             .await
             .expect("a connecting channel sends");
 
+        // what A sent reaches B while the listener still holds `connect`
+        let to_b = receive(&b, 2).await;
         hold.release.notify_one();
         joining.await.unwrap().unwrap();
         wait_until_same_view(&[&a, &b]).await;
-        let to_b = receive(&b, 2).await;
         assert!(
             to_b.iter()
-                .any(|(from, p)| from == a.local_address() && p == b"hello from A"),
+                .any(|(from, p)| *from == a.local_address() && p == b"hello from A"),
             "{to_b:?}"
         );
         let to_a = receive(&a, 2).await;
         assert!(
             to_a.iter()
-                .any(|(from, p)| from == b.local_address() && p == b"answer"),
+                .any(|(from, p)| *from == b.local_address() && p == b"answer"),
             "{to_a:?}"
         );
         close(&[&b, &a]).await;
+    }
+
+    /// Holds `connect` between the stack's start and the join.
+    #[derive(Default)]
+    struct Gate {
+        reached: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    impl Protocol for Gate {
+        fn event<'a>(&'a self, event: &'a Event) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                if matches!(event, Event::Connect(_)) {
+                    self.reached.notify_one();
+                    self.release.notified().await;
+                }
+            })
+        }
+    }
+
+    // JChannel.checkClosedOrNotConnected lets a connecting channel send
+    #[tokio::test]
+    async fn send_is_accepted_while_connecting() {
+        let a = Arc::new(channel(STACK, "A").await);
+        let gate = Arc::new(Gate::default());
+        a.stack()
+            .insert(ProtocolClass::instance("GATE", gate.clone()), Position::Above, "GMS")
+            .await
+            .unwrap();
+        let joining = tokio::spawn({
+            let a = a.clone();
+            async move { a.connect("send-while-connecting").await }
+        });
+        gate.reached.notified().await;
+        assert!(!a.is_connected());
+        a.send(None, b"early".to_vec())
+            .await
+            .expect("a connecting channel sends");
+        a.send_message(Message::bytes(None, b"early too".to_vec()))
+            .await
+            .expect("a connecting channel sends");
+        gate.release.notify_one();
+        joining.await.unwrap().unwrap();
+        let got = receive(&a, 2).await;
+        assert_eq!(got.len(), 2);
+        a.close().await;
+        assert!(a.send(None, Vec::new()).await.is_err(), "a closed channel sends nothing");
     }
 
     // MessageBeforeConnectedTest#testSendingOfMsgsOnUnconnectedChannel
@@ -760,7 +808,7 @@ mod dynamic_discard_test {
         a.send(None, b"message2".to_vec()).await.unwrap();
         // B is suspected and leaves A's view; it never got the message
         wait_for_size(&a, 1).await;
-        assert!(!view_of(&a).await.contains_member(b.local_address()));
+        assert!(!view_of(&a).await.contains_member(&b.local_address()));
         close(&[&b, &a]).await;
     }
 }

@@ -114,7 +114,7 @@ fn read(data: &[u8]) -> Message {
 async fn a_round_trip_time_request_is_answered_as_jgroups_answers_it() {
     let channel = JChannel::new(&stack(true)).await.unwrap();
     channel.connect("probe").await.unwrap();
-    let mut peer = dial(port_of(channel.physical_address()), 1).await;
+    let mut peer = dial(port_of(&channel.physical_address()), 1).await;
     connection::write_frame(&mut peer, &bytes(&jar("rtt.request"))).await.unwrap();
     peer.flush().await.unwrap();
 
@@ -123,7 +123,7 @@ async fn a_round_trip_time_request_is_answered_as_jgroups_answers_it() {
     assert_eq!((answer.get_type(), java.get_type()), (EMPTY_MSG, EMPTY_MSG));
     assert_eq!(answer.flags, java.flags);
     assert_eq!(answer.dest, Some(local(1)));
-    assert_eq!(answer.src.as_ref(), Some(channel.local_address()));
+    assert_eq!(answer.src.as_ref(), Some(channel.local_address()).as_ref());
     assert_eq!(answer.get_header(PROT_ID_TP), java.get_header(PROT_ID_TP));
     assert!(matches!(answer.get_header(PROT_ID_TP), Some(HeaderValue::Tp(h)) if h.flag == 2 && h.index == 7));
     assert_eq!(answer.headers.len(), java.headers.len());
