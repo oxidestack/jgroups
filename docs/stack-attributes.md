@@ -27,7 +27,7 @@ The rest of a protocol's attributes are checked and then ignored.
 | Protocol | Attributes that act |
 |---|---|
 | every protocol | `id` |
-| `TCP` | `bind_addr`, `bind_port`, `port_range`, `external_addr`, `external_port`, `sock_conn_timeout`, `tcp_nodelay`, `send_buf_size`, `recv_buf_size`, `linger`, `use_acks`, `peer_addr_read_timeout`, `rtt.enabled`, `rtt.oob`, and `bundler.max_size`, which `frag_size` is checked against |
+| `TCP` | `bind_addr`, `bind_port`, `port_range`, `external_addr`, `external_port`, `sock_conn_timeout`, `tcp_nodelay`, `send_buf_size`, `recv_buf_size`, `linger`, `use_acks`, `peer_addr_read_timeout`, `rtt.enabled`, `rtt.oob`, `logical_addr_cache_max_size`, `logical_addr_cache_expiration`, `logical_addr_cache_reaper_interval`, and `bundler.max_size`, which `frag_size` is checked against |
 | `SHARED_LOOPBACK` | `bundler.max_size`, as for `TCP` |
 | `TCPPING` | `initial_hosts`, `initial_hosts_file`, `port_range`, `max_dynamic_hosts`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join` |
 | `DNS_PING` | `dns_query`, `dns_record_type`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join` |
@@ -82,7 +82,7 @@ to that long. `ack_threshold="1"` acknowledges everything at once.
 | `TCP.client_bind_addr`, `client_bind_port`, `defer_client_bind_addr` | the local address of an outgoing connection |
 | `TCP.message_processing_policy` | a class that decides which thread delivers a message |
 | `TCP.receive_interfaces`, `receive_on_all_interfaces` | for multicast sockets |
-| `TCP.logical_addr_cache_*`, `who_has_cache_timeout` | how long the address of a member is remembered, and how often it is asked for |
+| `TCP.who_has_cache_timeout` | how often the address of a member is asked for |
 | `FD_SOCK2.linger` | `SO_LINGER` of its sockets |
 | `NAKACK2.become_server_queue_size` | how many multicasts are kept while joining |
 | `NAKACK2.xmit_from_random_member`, `discard_delivered_msgs` | asks any member for a lost message instead of its sender, and keeps delivered ones for that |

@@ -74,6 +74,11 @@ impl<K: Eq + Hash, V> LazyRemovalCache<K, V> {
         self.check_max_size_exceeded();
     }
 
+    /// `clear(true)`: drops every entry, live or marked.
+    pub fn clear(&mut self) {
+        self.map.clear();
+    }
+
     /// `removeMarkedElements()`: drops the entries marked removable at least `max_age` ago.
     pub fn remove_marked_elements(&mut self) {
         let (now, max_age) = (Instant::now(), self.max_age);
