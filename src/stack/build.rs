@@ -37,6 +37,7 @@ use crate::protocols::verify_suspect2::{VerifySuspect2, VerifySuspect2Config};
 use crate::transport::bundler::BundlerConfig;
 use crate::transport::discard::Discard;
 use crate::transport::shared_loopback::{SharedLoopback, SharedLoopbackDiscovery};
+use crate::transport::tcp::socket::SocketFactory;
 use crate::transport::tcp::{Tcp, TcpConfig};
 use crate::transport::Transport;
 use crate::wire::address::Address;
@@ -81,7 +82,11 @@ pub(crate) struct BuiltStack {
 
 /// Builds the protocols of `stack` for the member `local` and binds the transport; returns them with what the receive
 /// task takes messages from. The stack is checked before anything binds.
-pub(crate) async fn build_stack(stack: &ProtocolStack, local: Address) -> Result<(BuiltStack, Incoming), BuildError> {
+pub(crate) async fn build_stack(
+    stack: &ProtocolStack,
+    local: Address,
+    sockets: Arc<dyn SocketFactory>,
+) -> Result<(BuiltStack, Incoming), BuildError> {
     let (transport_plan, order) = plan_chain(stack)?;
     let is_coord = Arc::new(AtomicBool::new(false));
 
@@ -97,7 +102,7 @@ pub(crate) async fn build_stack(stack: &ProtocolStack, local: Address) -> Result
 
     let default_config = ProtocolConfig::new("TCP");
     let config = TcpConfig::from_protocol_config(transport_plan.config.as_ref().unwrap_or(&default_config)).map_err(invalid)?;
-    let (tcp, frames) = Tcp::bind(&config).await?;
+    let (tcp, frames) = Tcp::bind_with(&config, sockets).await?;
     let ports = Ports { bind_port: tcp.bind_port(), port_range: tcp.port_range() };
     let tcp: Arc<dyn Transport> = Arc::new(tcp);
     let (running, incoming) = RunningStack::new("TCP", tcp.clone(), frames, local.clone(), is_coord.clone(), order.len() as u64);

@@ -12,6 +12,7 @@
 
 pub mod connection;
 pub mod server;
+pub mod socket;
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -25,6 +26,7 @@ use crate::transport::{BoxFuture, Transport};
 use crate::wire::address::Address;
 use crate::wire::message::{self, Message};
 use server::TcpServer;
+use socket::{PlainSockets, SocketFactory};
 
 /// An invalid `TCP` attribute.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,7 +108,16 @@ impl Tcp {
     /// `TCP.start()`: binds the server socket (`:121-135`) — this port has no separate
     /// connect/start split (no `handleConnect`/`handleDisconnect` lifecycle), so `bind` both opens the listener and is ready to send.
     pub async fn bind(config: &TcpConfig) -> std::io::Result<(Tcp, mpsc::UnboundedReceiver<server::Received>)> {
-        let (server, up_rx) = TcpServer::bind(config.bind_addr, config.bind_port, config.port_range, config.use_acks, config.tcp_nodelay).await?;
+        Tcp::bind_with(config, Arc::new(PlainSockets)).await
+    }
+
+    /// [`bind`](Self::bind) with the transport's sockets made by `sockets` (`TP.setSocketFactory`).
+    pub async fn bind_with(
+        config: &TcpConfig,
+        sockets: Arc<dyn SocketFactory>,
+    ) -> std::io::Result<(Tcp, mpsc::UnboundedReceiver<server::Received>)> {
+        let (server, up_rx) =
+            TcpServer::bind_with(sockets, config.bind_addr, config.bind_port, config.port_range, config.use_acks, config.tcp_nodelay).await?;
         Ok((
             Tcp {
                 server,

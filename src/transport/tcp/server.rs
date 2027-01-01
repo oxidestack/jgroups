@@ -4,27 +4,28 @@
 //! (`send`, `sendToAll`, `getConnection`, the accept loop's replace/reject decision,
 //! `getNumConnections`/`getNumOpenConnections`/`connectionEstablishedTo`).
 //!
+//! The sockets come from a [`SocketFactory`] (`BaseServer`'s `socket_factory`), plain TCP unless another is given.
+//!
 //! Not ported: NIO/selector-based variants (`NioServer`/`NioConnection`, not used by the TCP
-//! transport), the `Reaper` (`conn_expire_time`/`reaperInterval`), `SocketFactory`/TLS (`BaseServer`'s `socket_factory`, out of
-//! scope), and non-blocking bounded send queues (`TcpConnectionNonBlocking`).
+//! transport), the `Reaper` (`conn_expire_time`/`reaperInterval`) and non-blocking bounded send queues
+//! (`TcpConnectionNonBlocking`).
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
 
 use super::connection;
+use super::socket::{Accepting, Connection, Listener, PlainSockets, SocketFactory, SocketOptions, SocketReader, SocketWriter};
 use crate::wire::address::Address;
 
 struct Conn {
     /// Tells this connection from a later one to the same peer, as object identity does upstream.
     id: u64,
-    write: Arc<Mutex<OwnedWriteHalf>>,
+    write: Arc<Mutex<SocketWriter>>,
     read_task: JoinHandle<()>,
 }
 
@@ -49,7 +50,8 @@ pub struct TcpServer {
     accept_task: Mutex<Option<JoinHandle<()>>>,
     up_tx: mpsc::UnboundedSender<Received>,
     use_acks: bool,
-    tcp_nodelay: bool,
+    sockets: Arc<dyn SocketFactory>,
+    options: SocketOptions,
     stopped: AtomicBool,
     next_id: AtomicU64,
 }
@@ -66,7 +68,20 @@ impl TcpServer {
         use_acks: bool,
         tcp_nodelay: bool,
     ) -> std::io::Result<(Arc<TcpServer>, mpsc::UnboundedReceiver<Received>)> {
-        let listener = bind_with_port_range(bind_addr, bind_port, port_range).await?;
+        TcpServer::bind_with(Arc::new(PlainSockets), bind_addr, bind_port, port_range, use_acks, tcp_nodelay).await
+    }
+
+    /// [`bind`](Self::bind) with the listener and every connection made by `sockets`.
+    pub async fn bind_with(
+        sockets: Arc<dyn SocketFactory>,
+        bind_addr: IpAddr,
+        bind_port: u16,
+        port_range: u16,
+        use_acks: bool,
+        tcp_nodelay: bool,
+    ) -> std::io::Result<(Arc<TcpServer>, mpsc::UnboundedReceiver<Received>)> {
+        let options = SocketOptions::new(tcp_nodelay);
+        let listener = bind_with_port_range(sockets.as_ref(), bind_addr, bind_port, port_range, options).await?;
         let actual_port = listener.local_addr()?.port();
         let local_addr = Address::IpAddress { ip: bind_addr, scope_id: 0, port: actual_port };
         let (up_tx, up_rx) = mpsc::unbounded_channel();
@@ -78,7 +93,8 @@ impl TcpServer {
             accept_task: Mutex::new(None),
             up_tx,
             use_acks,
-            tcp_nodelay,
+            sockets,
+            options,
             stopped: AtomicBool::new(false),
             next_id: AtomicU64::new(0),
         });
@@ -95,12 +111,12 @@ impl TcpServer {
         &self.local_addr
     }
 
-    async fn accept_loop(self: Arc<Self>, listener: TcpListener) {
+    async fn accept_loop(self: Arc<Self>, listener: Box<dyn Listener>) {
         loop {
             match listener.accept().await {
-                Ok((stream, _peer_socket_addr)) => {
+                Ok(accepting) => {
                     let this = self.clone();
-                    tokio::spawn(async move { this.handle_accept(stream).await });
+                    tokio::spawn(async move { this.handle_accept(accepting).await });
                 }
                 Err(_) if self.stopped.load(Ordering::SeqCst) => break,
                 Err(_) => continue, // TcpServer.Acceptor: log and keep accepting
@@ -135,9 +151,9 @@ impl TcpServer {
     /// `conns` *before* dialing (`BaseServer.java:326-328`), so a concurrent accept's
     /// `hasConnection` already sees it; `establishing` reproduces that visibility without needing a
     /// placeholder connection object.
-    async fn handle_accept(self: Arc<Self>, stream: TcpStream) {
-        let _ = stream.set_nodelay(self.tcp_nodelay);
-        let (mut read_half, mut write_half) = stream.into_split();
+    async fn handle_accept(self: Arc<Self>, accepting: Accepting) {
+        // a failed TLS handshake ends here: the peer never reaches the connection map
+        let Ok(Connection { read: mut read_half, write: mut write_half }) = accepting.await else { return };
         let peer_addr = match connection::read_handshake(&mut read_half).await {
             Ok(a) => a,
             Err(_) => return, // upstream logs and closes; nothing to deliver up
@@ -166,7 +182,7 @@ impl TcpServer {
     /// A connection with its reader (`TcpConnection.Receiver.run`). However the reading ends, the reader removes its
     /// own connection from the table, as the `finally` there does through `BaseServer.connectionClosed`. Call it with
     /// `self.conns` locked and insert the result before unlocking: a peer that closes at once must find it there.
-    fn new_conn(self: &Arc<Self>, peer: Address, mut read_half: OwnedReadHalf, write: Arc<Mutex<OwnedWriteHalf>>) -> Conn {
+    fn new_conn(self: &Arc<Self>, peer: Address, mut read_half: SocketReader, write: Arc<Mutex<SocketWriter>>) -> Conn {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let server = self.clone();
         let read_task = tokio::spawn(async move {
@@ -187,16 +203,14 @@ impl TcpServer {
     /// take it briefly. See `handle_accept`'s doc comment for why that's required, not optional,
     /// and for why this marks `self.establishing` for the duration (an `EstablishingGuard` clears
     /// it again on every exit path, success or failure — Rust has no `finally`).
-    async fn connect_to(self: &Arc<Self>, dest: &Address) -> std::io::Result<(u64, Arc<Mutex<OwnedWriteHalf>>)> {
+    async fn connect_to(self: &Arc<Self>, dest: &Address) -> std::io::Result<(u64, Arc<Mutex<SocketWriter>>)> {
         if let Some(c) = self.conns.lock().await.get(dest) {
             return Ok((c.id, c.write.clone()));
         }
         let _guard = EstablishingGuard::mark(self, dest.clone()).await;
 
         let sock_addr = to_socket_addr(dest)?;
-        let stream = TcpStream::connect(sock_addr).await?;
-        let _ = stream.set_nodelay(self.tcp_nodelay);
-        let (mut read_half, mut write_half) = stream.into_split();
+        let Connection { read: mut read_half, write: mut write_half } = self.sockets.connect(sock_addr, self.options).await?;
 
         connection::write_handshake(&mut write_half, &self.local_addr)
             .await
@@ -261,7 +275,7 @@ impl TcpServer {
                 }
             };
             let mut w = write.lock().await;
-            match connection::write_frame(&mut w, data).await {
+            match connection::write_frame(&mut *w, data).await {
                 Ok(()) => return Ok(()),
                 Err(e) => {
                     drop(w);
@@ -276,13 +290,13 @@ impl TcpServer {
     /// `BaseServer.sendToAll(byte[], int, int)`, `:504-516` — `BasicTCP`'s multicast-as-N-unicasts
     /// (`BasicTCP.java:82`, cited by `TP.java:1037` `multicast=dest==null`).
     pub async fn send_to_all(self: &Arc<Self>, data: &[u8]) {
-        let targets: Vec<(Address, u64, Arc<Mutex<OwnedWriteHalf>>)> = {
+        let targets: Vec<(Address, u64, Arc<Mutex<SocketWriter>>)> = {
             let conns = self.conns.lock().await;
             conns.iter().map(|(k, v)| (k.clone(), v.id, v.write.clone())).collect()
         };
         for (dest, id, write) in targets {
             let mut w = write.lock().await;
-            if connection::write_frame(&mut w, data).await.is_err() {
+            if connection::write_frame(&mut *w, data).await.is_err() {
                 drop(w);
                 self.remove_connection(&dest, id).await;
             }
@@ -365,11 +379,17 @@ impl Drop for EstablishingGuard {
     }
 }
 
-async fn bind_with_port_range(bind_addr: IpAddr, port: u16, port_range: u16) -> std::io::Result<TcpListener> {
+async fn bind_with_port_range(
+    sockets: &dyn SocketFactory,
+    bind_addr: IpAddr,
+    port: u16,
+    port_range: u16,
+    options: SocketOptions,
+) -> std::io::Result<Box<dyn Listener>> {
     let end = port.saturating_add(port_range);
     let mut p = port;
     loop {
-        let result = TcpListener::bind(SocketAddr::new(bind_addr, p)).await;
+        let result = sockets.bind(SocketAddr::new(bind_addr, p), options).await;
         if result.is_ok() || p >= end || port == 0 {
             return result;
         }
