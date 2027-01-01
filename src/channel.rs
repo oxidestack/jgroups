@@ -571,7 +571,7 @@ impl JChannel {
             crate::transport::tp::decide_send(msg.dest.as_ref(), Some(self.local_address()), dont_loopback, Some(self.physical_address()));
         if !decision.loop_back {
             if decision.send {
-                self.shared.stack.send(msg).await?;
+                self.live().shared.stack.send(msg).await?;
             }
             return Ok(());
         }
