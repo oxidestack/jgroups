@@ -129,7 +129,7 @@ upstream-tools/tcp-join/run.sh       # requires Docker only
 
 A run, not a fixture: a `jgroups-rs` node and `jgroups-5.3.16.Final` nodes. With `DNS_PING` on the DNS server of a
 container network they reach one view and exchange messages in both start orders and when started at the same moment.
-With `TCPPING`, a member asks for the physical address of one it knows only from the view, and reaches it. Uses
+With `TCPPING`, a member asks for the physical address of one it knows only from the view, and reaches it; and two members that ask the coordinator alone are told of each other by it. Uses
 `tcp-join`'s two node programs.
 
 ```sh

@@ -9,6 +9,10 @@
 # cache, and there is no MERGE3 to ask every host again, so n2 has no address for n3 until it asks for one: n2's unicast arrives, whoever of n2 and n3 is jgroups-rs,
 # and, as the control, when both are JGroups.
 #
+# joiners: with TCPPING, n2 and n3 ask the coordinator n1 alone and learn of each other's address from it
+# (send_cache_on_join): a unicast each way between the two, under a jgroups-rs coordinator and, as the control, a
+# JGroups one.
+#
 # Requires Docker only. Works under WORK (a directory Docker can mount); containers and the network are named PREFIX-*
 # and removed at the end. CASES picks the cases.
 set -euo pipefail
@@ -20,7 +24,7 @@ WORK="${WORK:-$HOME/.cache/jgroups-discovery-join}"
 P="${PREFIX:-jgroups-discovery-join}"
 MAVEN=maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320
 RUST=rust:1.99.1-trixie@sha256:8a4e90c7946b74626488b1446f712c0fe0ed1a596cbd3d871684bc9c5433ae07
-CASES="${CASES:-dns-java-first dns-rs-first dns-together lookup-java lookup-rs-asks lookup-rs-answers}"
+CASES="${CASES:-dns-java-first dns-rs-first dns-together lookup-java lookup-rs-asks lookup-rs-answers joiners-java joiners-mixed joiners-rs joiners-control}"
 mkdir -p "$WORK/java" "$WORK/bin" "$WORK/target" "$WORK/logs" "$WORK/gate"
 
 cleanup() {
@@ -157,6 +161,23 @@ lookup() {
     done_with "$1"
 }
 
+# joiners <case> <kind of n1> <kind of n2> <kind of n3>
+joiners() {
+    touch "$WORK/gate/go"
+    sed -e 's|<dns.DNS_PING .*/>|<TCPPING initial_hosts="n1" port_range="0"/>|' -e '/<MERGE3 /d' \
+        "$here/stack.xml" >"$WORK/joiners.xml"
+    local i=1 kind
+    for kind in "$2" "$3" "$4"; do
+        start "n$i" "$kind" "$WORK/joiners.xml"
+        wait_for 90 view_of "n$i" "$i" || fail "$1: n$i has no view of $i"
+        i=$((i + 1))
+    done
+    views 3 n1 n2 n3
+    got n3 unicast n2
+    got n2 unicast n3
+    done_with "$1"
+}
+
 for c in $CASES; do
     case $c in
         dns-java-first) in_order "$c" java rs java ;;
@@ -165,6 +186,10 @@ for c in $CASES; do
         lookup-java) lookup "$c" java java ;;
         lookup-rs-asks) lookup "$c" rs java ;;
         lookup-rs-answers) lookup "$c" java rs ;;
+        joiners-java) joiners "$c" rs java java ;;
+        joiners-mixed) joiners "$c" rs java rs ;;
+        joiners-rs) joiners "$c" rs rs rs ;;
+        joiners-control) joiners "$c" java java java ;;
         *) fail "no case $c" ;;
     esac
 done

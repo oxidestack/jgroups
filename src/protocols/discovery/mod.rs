@@ -1,8 +1,7 @@
 //! Discovery protocols. `org.jgroups.protocols.Discovery` (the shared base class) is mostly out of
 //! scope — see `tcpping.rs`'s module doc comment — but its actual request/response wire behaviour
 //! (`Discovery.handle`, `TCPPING.findMembers`, with a `Responses` collector) is ported here.
-//! Sending the cache to a joiner on `Event::VIEW_CHANGE` (`send_cache_on_join`) is out of scope — a join
-//! does not need it — as is anything async/multi-round (`num_discovery_runs > 1`); see `responses.rs`'s doc comment for why
+//! Anything multi-round (`num_discovery_runs > 1`) and `stagger_timeout` are out of scope; see `responses.rs`'s doc comment for why
 //! `Responses` itself is a non-blocking stand-in rather than a literal port.
 //!
 //! **`send_discovery_requests`/`handle_ping_message` take a `prot_id`**: `Discovery.java`'s own `findMembers`/`handle` are shared by every subclass, but each
@@ -12,6 +11,7 @@
 //! between the two (`jg-magic-map.xml` lists `PingHeader` under 53 for both), so only the protocol id
 //! parameter differs; the wire logic itself is not duplicated per protocol.
 
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -195,20 +195,56 @@ async fn send_response(
     tcp: &dyn Transport, requester: &[PingData], list: Vec<PingData>, sender_physical: &Address, local_logical: &Address,
     cluster_name: &str, prot_id: i16,
 ) {
-    let mut payload = Vec::new();
-    marshal(&list, &mut payload);
-    let hdr = PingHeader::new(PING_GET_MBRS_RSP).cluster_name(Some(cluster_name));
-
     // Addressed to the requester's logical address (`msg.getSrc()`), which a JGroups peer checks
     // (`TP.unicastDestMismatch`) before accepting a unicast frame. Falls back to our own address when the request
     // carried no `PingData` (nothing to learn the requester's logical address from).
     let dest = requester.first().and_then(|d| d.sender.clone()).unwrap_or_else(|| local_logical.clone());
+    send_response_to(tcp, dest, list, sender_physical, local_logical, cluster_name, prot_id).await;
+}
+
+async fn send_response_to(
+    tcp: &dyn Transport, dest: Address, list: Vec<PingData>, physical: &Address, local_logical: &Address, cluster_name: &str,
+    prot_id: i16,
+) {
+    let mut payload = Vec::new();
+    marshal(&list, &mut payload);
+    let hdr = PingHeader::new(PING_GET_MBRS_RSP).cluster_name(Some(cluster_name));
+
     let mut msg = Message::bytes(Some(dest), payload);
     msg.src = Some(local_logical.clone());
     msg.set_flag(message::FLAG_OOB);
     msg.set_flag(message::FLAG_DONT_BUNDLE);
     msg.put_header(prot_id, crate::wire::header::HeaderValue::Ping(hdr));
-    let _ = tcp.send_wire(Some(sender_physical), &msg).await;
+    let _ = tcp.send_wire(Some(physical), &msg).await;
+}
+
+/// `Discovery.disseminateDiscoveryInformation`: tells each of `new` where every other member of `answers.members` is,
+/// and every member that was there before where each of `new` is. One response names one member; a member whose address
+/// is unknown is left out.
+pub(crate) async fn disseminate(
+    tcp: &dyn Transport, answers: &Answers, new: &[Address], local_logical: &Address, cluster_name: &str, prot_id: i16,
+) {
+    // hashed: a view's size comes from the network
+    let joined: HashSet<&Address> = new.iter().collect();
+    let mut targets = Vec::new();
+    let mut known = Vec::new();
+    for member in answers.members.iter().filter(|m| *m != local_logical) {
+        if let Some(physical) = tcp.cached_physical(member).await {
+            targets.push((member, physical.clone()));
+            known.push((member, physical));
+        }
+    }
+    let tell = |about: &Address, at: &Address| answers.describe(about, local_logical, at.clone());
+    for (about, at) in &known {
+        for (target, physical) in targets.iter().filter(|(t, _)| joined.contains(t)) {
+            send_response_to(tcp, (*target).clone(), vec![tell(about, at)], physical, local_logical, cluster_name, prot_id).await;
+        }
+    }
+    for (about, at) in known.iter().filter(|(m, _)| joined.contains(m)) {
+        for (target, physical) in targets.iter().filter(|(t, _)| !joined.contains(t)) {
+            send_response_to(tcp, (*target).clone(), vec![tell(about, at)], physical, local_logical, cluster_name, prot_id).await;
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
