@@ -1,0 +1,12 @@
+# The jgroups-rs member of the kill run. Built by ../run.sh, never published.
+[package]
+name = "rs-node"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+jgroups = { path = "../../.." }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+[workspace]
