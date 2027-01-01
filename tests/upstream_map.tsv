@@ -895,3 +895,4 @@ behaviour_5_3_test::time_attributes_are_read_as_jgroups_reads_them	own	-	values 
 behaviour_5_3_test::initial_hosts_are_read_as_jgroups_reads_them	own	-	hosts recorded from the jar
 lib::protocols::discovery::tcpping::tests::initial_hosts_file_replaces_initial_hosts_and_drops_comments	own	-	-
 lib::wire::batch::tests::the_mode_of_a_batch_is_set_once	ported	MessageBatchTest#testDetermineMode	-
+lib::protocols::fd_all3::tests::a_member_that_cannot_be_reached_does_not_hold_back_the_others_heartbeats	own	-	-

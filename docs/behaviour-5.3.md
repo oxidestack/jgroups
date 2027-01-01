@@ -39,3 +39,5 @@ changes are in the [upgrade guide](guide/upgrading.md). Java sources are named b
 
 - `TCPPING` resolves a host to every address of it; Java keeps the family of the bind address.
 - A heartbeat of `FD_ALL3` goes to each member as a unicast message; Java multicasts it.
+- The TCP transport dials without a timeout and retries, where Java gives up after `sock_conn_timeout` (2 s): a member
+  that has to reach a dead host, the coordinator installing a view among others, can be held up for tens of seconds.
