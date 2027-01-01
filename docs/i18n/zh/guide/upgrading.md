@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](../../../guide/upgrading.md) · [Русский](../../ru/guide/upgrading.md) · **中文** · [Español](../../es/guide/upgrading.md)
 <!-- languages:end -->
-<!-- translation of docs/guide/upgrading.md: 555734dbc253 -->
+<!-- translation of docs/guide/upgrading.md: 163ef94d1110 -->
 
 如何把项目从它所依赖的 jgroups 版本升级到更新的版本。找到比你当前版本新的每个版本的章节，并按从旧到新的顺序逐一应用：从
 0.1.0 升级到更高版本，意味着要应用中间每个版本的章节，再应用目标版本的章节。无需任何改动的版本也会明确说明。然后一步
@@ -30,7 +30,7 @@ API；新的修订版本（从 0.1.0 到 0.1.1）不会。
 
 ## 升级到 0.1.1
 
-仅包含修复。0.1.0 节点和 0.1.1 节点使用相同的线路格式（wire format）。发生变化的行为列在[更新日志](https://github.com/oxidestack/jgroups/blob/main/CHANGELOG.md)中：组播消息发给视图
+包含修复，并且在途消息很多时 `UNICAST3` 更快。0.1.0 节点和 0.1.1 节点使用相同的线路格式（wire format）。发生变化的行为列在[更新日志](https://github.com/oxidestack/jgroups/blob/main/CHANGELOG.md)中：组播消息发给视图
 （view）中的成员，并且 `TCPPING` 的 `send_cache_on_join` 默认开启。
 
 ### Action required

@@ -35,9 +35,9 @@ The versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## Upgrading to 0.1.1
 
-Fixes only. A 0.1.0 node and a 0.1.1 node speak the same wire format. The
-[changelog](https://github.com/oxidestack/jgroups/blob/main/CHANGELOG.md) lists the behaviour that changes: multicasts
-go to the members of the view, and `TCPPING`'s `send_cache_on_join` is on by default.
+Fixes, and a faster `UNICAST3` with many messages in flight. A 0.1.0 node and a 0.1.1 node speak the same wire
+format. The [changelog](https://github.com/oxidestack/jgroups/blob/main/CHANGELOG.md) lists the behaviour that changes:
+multicasts go to the members of the view, and `TCPPING`'s `send_cache_on_join` is on by default.
 
 ### Action required
 
