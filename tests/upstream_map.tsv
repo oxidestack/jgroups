@@ -657,6 +657,8 @@ server_unit_test::test_send_to_other	adapted	ServerUnitTest#testSendToOther	the 
 server_unit_test::test_send_to_other_get_response	adapted	ServerUnitTest#testSendToOtherGetResponse	the TcpServer half only; there is no NioServer
 server_unit_test::test_send_to_self	adapted	ServerUnitTest#testSendToSelf	the TcpServer half only; there is no NioServer
 server_unit_test::test_setup	adapted	ServerUnitTest#testSetup	the TcpServer half only; there is no NioServer
+shared_address_test::a_batch_does_not_copy_a_large_sender_address_without_limit	own	-	-
+shared_address_test::a_merge_view_does_not_copy_a_large_member_address_without_limit	own	-	-
 shared_loopback_test::a_message_larger_than_frag_size_is_fragmented_and_reassembled_on_shared_loopback	own	-	-
 shared_loopback_test::a_participant_leaving_gracefully_shrinks_the_coordinators_view	own	-	-
 shared_loopback_test::different_cluster_names_are_fully_isolated	own	-	-
