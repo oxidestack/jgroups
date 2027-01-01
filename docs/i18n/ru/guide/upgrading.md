@@ -53,6 +53,15 @@
   `discovery::unmarshal`, а варианты `DiscoveryEvent` содержат `Vec<PingData>`.
 - У `HeaderValue` новый вариант, `Application`, — для заголовков, которые регистрирует приложение.
 
+Изменения поведения в JGroups 5.3 ([список](https://github.com/oxidestack/jgroups/blob/v5.3/docs/behaviour-5.3.md)):
+
+- `MessageBatch::mode` теперь `Option<Mode>`, задаётся один раз; `Mode::Mixed` удалён.
+- В `TcpPingConfig` и `DnsPingConfig` появились новые поля; создавайте их с `..Default::default()`.
+  `parse_comma_delimited_hosts` принимает порт по умолчанию вторым аргументом.
+- Временные атрибуты с суффиксом единицы (`2s`, `1m`) теперь действуют; раньше они игнорировались и оставалось значение
+  по умолчанию. То же с `max_bytes` у `STABLE` с `k`, `m` или `g`. Проверьте значения в конфигурациях стека.
+- `NAKACK2.max_xmit_req_size` по умолчанию равен 1024.
+
 Стек протоколов открыт для протоколов приложения, и его типы изменились:
 
 - `stack::Protocol` заменяет `AsyncProtocol` и неиспользуемый синхронный трейт. Метода `name` в нём нет: имя получает

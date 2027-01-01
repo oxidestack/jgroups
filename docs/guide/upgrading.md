@@ -51,6 +51,15 @@ Code that uses the wire module or the discovery types changes with it:
   `discovery::marshal` and `discovery::unmarshal`, and `DiscoveryEvent`'s variants hold a `Vec<PingData>`.
 - `HeaderValue` has a new variant, `Application`, for headers an application registers.
 
+Behaviour changes with JGroups 5.3 ([the list](https://github.com/oxidestack/jgroups/blob/v5.3/docs/behaviour-5.3.md)):
+
+- `MessageBatch::mode` is an `Option<Mode>`, set once, and `Mode::Mixed` is gone.
+- `TcpPingConfig` and `DnsPingConfig` have new fields; build them with `..Default::default()`.
+  `parse_comma_delimited_hosts` takes the default port as its second argument.
+- Time attributes with a unit suffix (`2s`, `1m`) now take effect; before, they were ignored and the default was kept.
+  So does `STABLE`'s `max_bytes` with `k`, `m` or `g`. Check the values in your stack configurations.
+- `NAKACK2.max_xmit_req_size` defaults to 1024.
+
 The protocol stack is open to an application's protocols, and its types changed for that:
 
 - `stack::Protocol` replaces `AsyncProtocol` and the unused synchronous trait. It has no `name`: the name is given to
