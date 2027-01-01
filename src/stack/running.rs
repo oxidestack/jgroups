@@ -18,7 +18,7 @@ use crate::conf::ProtocolConfig;
 use crate::protocols::fc::receipt::{is_flow_control, Owed, Receipt, Tally};
 use crate::protocols::gms::MembershipListener;
 use crate::transport::tcp::server::Received;
-use crate::transport::Transport;
+use crate::transport::{AddressFinder, Transport};
 use crate::wire::address::Address;
 use crate::wire::batch::{MessageBatch, Mode};
 use crate::wire::message::{Message, FLAG_OOB};
@@ -523,6 +523,12 @@ impl Transport for TransportBelow {
     }
     fn physical_for<'a>(&'a self, logical: &'a Address) -> BoxFuture<'a, Option<Address>> {
         self.transport.physical_for(logical)
+    }
+    fn cached_physical<'a>(&'a self, logical: &'a Address) -> BoxFuture<'a, Option<Address>> {
+        self.transport.cached_physical(logical)
+    }
+    fn set_address_finder(&self, finder: AddressFinder) {
+        self.transport.set_address_finder(finder)
     }
     fn send_wire<'a>(&'a self, physical_dest: Option<&'a Address>, msg: &'a Message) -> BoxFuture<'a, std::io::Result<()>> {
         let Some((chain, at)) = self.chain_below() else { return self.transport.send_wire(physical_dest, msg) };

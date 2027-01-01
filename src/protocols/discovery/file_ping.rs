@@ -24,7 +24,7 @@ use super::jdbc_ping2::TableStore;
 use super::ping_data::{marshal, PingData};
 use super::ping_table::{PingConnection, TableError};
 use super::ping_text::{address_as_string, ip_from_string, ip_to_string, uuid_from_string};
-use super::{handle_ping_message, Discovery, DiscoveryEvent, Responses};
+use super::{handle_ping, Answers, Discovery, DiscoveryEvent, Responses};
 use crate::conf::ProtocolConfig;
 use crate::stack::{BoxFuture, BuildError, Event, Protocol, ProtocolClass, ProtocolContext};
 use crate::util::name_cache;
@@ -200,6 +200,18 @@ struct State {
     info_writer: Option<InfoWriter>,
 }
 
+impl State {
+    /// What a `GET_MBRS_REQ` is answered from.
+    fn answers(&self, local: &Address) -> Answers {
+        // `is_server` is `members` not being empty
+        let members = match &self.view {
+            Some(view) if self.is_server && view.contains_member(local) => view.members.clone(),
+            _ => Vec::new(),
+        };
+        Answers { members, is_coord: self.is_coord, ..Answers::default() }
+    }
+}
+
 struct InfoWriter {
     cancel: watch::Sender<bool>,
     task: JoinHandle<()>,
@@ -367,7 +379,7 @@ impl FilePing {
             if out_of_view || excluded.contains(&member) {
                 continue;
             }
-            let physical = if member == self.local { Some(self.physical()) } else { self.context.transport().physical_for(&member).await };
+            let physical = if member == self.local { Some(self.physical()) } else { self.context.transport().cached_physical(&member).await };
             let Some(physical) = physical else { continue };
             let coord = member == self.local;
             let name = name_cache::get(&member);
@@ -502,7 +514,7 @@ impl FilePing {
         let transport = self.context.transport();
         let mut targets: Vec<Address> = found.iter().filter_map(|d| d.physical_addr.clone()).collect();
         for member in members.iter().filter(|m| **m != self.local) {
-            targets.extend(transport.physical_for(member).await);
+            targets.extend(transport.cached_physical(member).await);
         }
         let mut sent = vec![physical];
         let msg = Arc::new(msg);
@@ -518,6 +530,22 @@ impl FilePing {
                 }
             });
             sent.push(target);
+        }
+    }
+
+    /// `findMembers([member], false)` for the transport: reads the store, and if it has `member` tells the members it
+    /// names where this one is, as `findMembers` does when asked about others.
+    async fn find_address(&self, member: Address) {
+        let Some(cluster) = self.cluster_name() else { return };
+        if member == self.local || self.state().leaving {
+            return;
+        }
+        let found = self.hooks.find_members(self, &cluster, false).await;
+        let physical = self.physical();
+        // with no entry of its own, or a stale one, the read has announced this member already
+        let announced = !found.iter().any(|d| d.sender.as_ref() == Some(&self.local) && d.physical_addr.as_ref() == Some(&physical));
+        if !announced && found.iter().any(|d| d.sender.as_ref() == Some(&member)) {
+            self.send_discovery_response(&found, physical).await;
         }
     }
 
@@ -703,6 +731,16 @@ fn read_text(bytes: &[u8]) -> Vec<PingData> {
 impl Discovery for FilePing {
     /// The first discovery of a join is the one that stops at a coordinator.
     fn find_members<'a>(&'a self, cluster_name: &'a str, break_on_coord_rsp: bool, _timeout: Duration) -> BoxFuture<'a, Responses> {
+        // weak: the transport keeps the finder
+        let me = self.me.clone();
+        self.context.transport().set_address_finder(Arc::new(move |member| {
+            let me = me.clone();
+            Box::pin(async move {
+                if let Some(ping) = me.upgrade() {
+                    ping.find_address(member).await;
+                }
+            })
+        }));
         self.hooks.find_members(self, cluster_name, break_on_coord_rsp)
     }
 }
@@ -714,9 +752,9 @@ impl Protocol for FilePing {
             _ => return Box::pin(std::future::ready(Some((sender, msg)))),
         };
         Box::pin(async move {
-            let (cluster, is_coord, leaving) = {
+            let (cluster, leaving, answers) = {
                 let state = self.state();
-                (state.cluster.clone(), state.is_coord, state.leaving)
+                (state.cluster.clone(), state.leaving, state.answers(&self.local))
             };
             // a leaving member answers nobody, or it could be merged back
             if leaving || !matches!(header.kind, PING_GET_MBRS_REQ | PING_GET_MBRS_RSP) {
@@ -727,7 +765,7 @@ impl Protocol for FilePing {
                 _ => &[][..],
             };
             let transport = self.context.transport();
-            let event = handle_ping_message(
+            let event = handle_ping(
                 &**transport,
                 &header,
                 payload,
@@ -735,7 +773,7 @@ impl Protocol for FilePing {
                 &self.local,
                 transport.local_address(),
                 cluster.as_deref().unwrap_or_default(),
-                is_coord,
+                &answers,
                 self.context.id(),
             )
             .await;
@@ -802,6 +840,17 @@ mod tests {
         for (n, key) in [(1, "filename.plain"), (2, "filename.special"), (3, "filename.nameless")] {
             assert_eq!(filename(&member(n)), want(key).replacen("-0000-000000000000", "-0000-000000000007", 1), "{key}");
         }
+    }
+
+    // `Discovery.is_server`: false until `BECOME_SERVER`, which follows the first view.
+    #[test]
+    fn a_member_is_a_server_once_it_has_a_view() {
+        let local = Address::uuid(1, 7);
+        let mut state = State::default();
+        assert!(state.answers(&local).members.is_empty(), "no view yet");
+        state.is_server = true;
+        state.view = Some(View::create(local.clone(), 1, vec![local.clone()]));
+        assert_eq!(state.answers(&local).members, [local]);
     }
 
     #[test]

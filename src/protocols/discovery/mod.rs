@@ -182,7 +182,7 @@ impl Answers {
     async fn entire_cache(&self, tcp: &dyn Transport, local_logical: &Address, local_physical: &Address) -> Vec<PingData> {
         let mut list = vec![self.describe(local_logical, local_logical, local_physical.clone())];
         for member in self.members.iter().filter(|m| *m != local_logical) {
-            if let Some(physical) = tcp.physical_for(member).await {
+            if let Some(physical) = tcp.cached_physical(member).await {
                 list.push(self.describe(member, local_logical, physical));
             }
         }

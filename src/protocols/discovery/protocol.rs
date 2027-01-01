@@ -4,6 +4,7 @@
 //! `stack::build_stack` assembles, so `crate::channel` no longer matches `PingHeader`s or threads
 //! discovery responses through itself.
 
+use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use tokio::sync::{mpsc, Mutex};
 
 use crate::protocols::gms::ViewListener;
 use crate::stack::{BoxFuture, Protocol};
-use crate::transport::Transport;
+use crate::transport::{AddressFinder, Transport};
 use crate::wire::address::Address;
 use crate::wire::header::HeaderValue;
 use crate::wire::ids::PROT_ID_TCPPING;
@@ -38,12 +39,14 @@ pub struct TcpPing {
     response_txs: Mutex<Vec<mpsc::UnboundedSender<(PingData, bool)>>>,
     /// The members of the installed view, coordinator first.
     members: std::sync::Mutex<Vec<Address>>,
+    /// `dynamic_hosts`: where members learned of are, asked besides `initial_hosts`.
+    dynamic_hosts: Arc<std::sync::Mutex<VecDeque<SocketAddr>>>,
 }
 
 impl TcpPing {
     /// Builds the protocol over `tcp`.
     pub fn new(tcp: Arc<dyn Transport>, config: TcpPingConfig, local_logical: Address, is_coord: Arc<AtomicBool>) -> TcpPing {
-        TcpPing { tcp, config, local_logical, cluster_name: Mutex::new(None), is_coord, response_txs: Mutex::new(Vec::new()), members: Default::default() }
+        TcpPing { tcp, config, local_logical, cluster_name: Mutex::new(None), is_coord, response_txs: Mutex::new(Vec::new()), members: Default::default(), dynamic_hosts: Default::default() }
     }
 
     /// Sets the cluster name its discovery requests carry and incoming ones are filtered on.
@@ -58,7 +61,9 @@ impl TcpPing {
     /// only caller.
     pub async fn find_members(&self, cluster_name: &str, break_on_coord_rsp: bool, timeout: Duration) -> Responses {
         self.set_cluster_name(cluster_name).await;
-        let (targets, _unresolved) = self.config.resolve_initial_hosts();
+        let (mut targets, _unresolved) = self.config.resolve_initial_hosts();
+        self.tcp.set_address_finder(self.address_finder(cluster_name, targets.clone()));
+        add_dynamic(&mut targets, &self.dynamic_hosts);
         let local_physical = self.tcp.local_address().clone();
 
         let (tx, mut rx) = mpsc::unbounded_channel();
@@ -75,6 +80,41 @@ impl TcpPing {
         drop(rx);
         self.response_txs.lock().await.retain(|tx| !tx.is_closed());
         responses
+    }
+
+    /// `findMembers([member], false)` for the transport: asks every host for `member` alone.
+    fn address_finder(&self, cluster_name: &str, initial: Vec<SocketAddr>) -> AddressFinder {
+        // weak: the transport keeps the finder
+        let (tcp, local) = (Arc::downgrade(&self.tcp), self.local_logical.clone());
+        let (cluster, initial, dynamic): (Arc<str>, Arc<[SocketAddr]>, _) = (cluster_name.into(), initial.into(), self.dynamic_hosts.clone());
+        Arc::new(move |member| {
+            let (tcp, local, cluster, initial, dynamic) = (tcp.clone(), local.clone(), cluster.clone(), initial.clone(), dynamic.clone());
+            Box::pin(async move {
+                let Some(tcp) = tcp.upgrade() else { return };
+                if member == local {
+                    return;
+                }
+                let mut targets = initial.to_vec();
+                add_dynamic(&mut targets, &dynamic);
+                let wanted = Some(std::slice::from_ref(&member));
+                send_discovery_requests(&*tcp, &targets, &local, tcp.local_address(), &cluster, false, wanted, PROT_ID_TCPPING).await;
+            })
+        })
+    }
+
+    /// `dynamic_hosts.addIfAbsent`, a `BoundedList`: the oldest goes when it is full.
+    fn add_dynamic_host(&self, physical: &Address) {
+        let limit = usize::try_from(self.config.max_dynamic_hosts).unwrap_or(0);
+        let &Address::IpAddress { ip, port, .. } = physical else { return };
+        let host = SocketAddr::new(ip, port);
+        let mut hosts = self.dynamic_hosts.lock().unwrap_or_else(|e| e.into_inner());
+        if limit == 0 || hosts.contains(&host) {
+            return;
+        }
+        if hosts.len() >= limit {
+            hosts.pop_front();
+        }
+        hosts.push_back(host);
     }
 
     async fn handle_ping(&self, hdr: crate::wire::header::PingHeader, msg: &Message, sender_physical: Address) {
@@ -111,6 +151,9 @@ impl TcpPing {
             DiscoveryEvent::ClusterMismatch | DiscoveryEvent::Malformed => return,
         };
         remember_members(&*self.tcp, &list, msg.src.as_ref(), sender_physical).await;
+        for physical in list.iter().filter_map(|d| d.physical_addr.as_ref()) {
+            self.add_dynamic_host(physical);
+        }
         for tx in self.response_txs.lock().await.iter() {
             for pd in &list {
                 let _ = tx.send((pd.clone(), response && pd.sender == msg.src));
@@ -122,6 +165,15 @@ impl TcpPing {
     #[allow(dead_code)]
     pub fn resolve_initial_hosts(&self) -> (Vec<SocketAddr>, std::collections::HashSet<String>) {
         self.config.resolve_initial_hosts()
+    }
+}
+
+/// Appends the dynamic hosts `targets` does not name.
+fn add_dynamic(targets: &mut Vec<SocketAddr>, dynamic: &std::sync::Mutex<VecDeque<SocketAddr>>) {
+    for host in dynamic.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        if !targets.contains(host) {
+            targets.push(*host);
+        }
     }
 }
 
@@ -139,7 +191,13 @@ impl Discovery for TcpPing {
 impl ViewListener for TcpPing {
     fn on_view_change<'a>(&'a self, members: &'a [Address]) -> BoxFuture<'a, ()> {
         *self.members.lock().unwrap() = members.to_vec();
-        Box::pin(std::future::ready(()))
+        Box::pin(async move {
+            for member in members {
+                if let Some(physical) = self.tcp.cached_physical(member).await {
+                    self.add_dynamic_host(&physical);
+                }
+            }
+        })
     }
 }
 

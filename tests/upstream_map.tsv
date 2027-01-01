@@ -16,6 +16,7 @@ delta_view_test::delta_view_for_a_view_we_do_not_hold_asks_for_the_full_view	ada
 delta_view_test::delta_view_is_applied_to_the_current_view	adapted	DeltaViewTest#testDeltaViews	a test protocol rewrites the coordinator's full view into the delta view
 delta_view_test::our_coordinator_sends_delta_views_after_its_first_view	own	-	-
 delta_view_test::use_delta_views_false_sends_full_views	own	-	-
+discovery_lookup_test::a_member_known_only_from_the_view_is_reached	own	-	-
 failure_detection_test::a_killed_node_is_suspected_and_dropped_from_the_view	own	-	-
 failure_detection_test::are_you_dead_i_am_not_dead_cancels_a_false_suspicion	own	-	-
 failure_detection_test::asymmetric_partitions_a_with_both_and_b_alone_merge	adapted	GMS_MergeTest#testMergeAsymmetricPartitions2	SHARED_LOOPBACK stack; the partitions are made by installing views
@@ -117,6 +118,7 @@ lib::protocols::discovery::dns_ping::tests::request_and_response_round_trip_over
 lib::protocols::discovery::dns_ping::tests::validate_fails_when_dns_query_is_empty	ported	DNS_PINGTest#test_failing_on_no_dns_query	-
 lib::protocols::discovery::dns_ping::tests::validate_passes_for_an_unresolved_variable_left_literal	own	-	-
 lib::protocols::discovery::dns_ping::tests::validate_rejects_srv_record_type	own	-	-
+lib::protocols::discovery::file_ping::tests::a_member_is_a_server_once_it_has_a_view	own	-	-
 lib::protocols::discovery::ping_data::tests::coord_implies_server	own	-	-
 lib::protocols::discovery::ping_data::tests::cross_checked_against_real_jgroups_vectors	own	-	-
 lib::protocols::discovery::ping_data::tests::roundtrip_mixed_type_mbrs_survives_the_upstream_size_quirk	own	-	-
@@ -321,6 +323,7 @@ lib::transport::tcp::server::tests::binds_an_ephemeral_port_and_reports_local_ad
 lib::transport::tcp::server::tests::compare_by_numeric_address_then_port	own	-	-
 lib::transport::tcp::server::tests::port_range_retries_next_port_when_first_is_taken	own	-	-
 lib::transport::tcp::tests::a_configuration_that_asks_for_tls_in_the_xml_is_refused	own	-	-
+lib::transport::tcp::tests::an_unknown_member_is_asked_for_once_in_two_seconds	own	-	-
 lib::transport::tcp::tests::bind_port_and_port_range_reflect_the_configured_values_not_the_actual_bind	own	-	-
 lib::transport::tcp::tests::config_from_xml_has_upstream_defaults	own	-	-
 lib::transport::tcp::tests::multicast_sends_to_every_connection_and_loops_back	own	-	-
