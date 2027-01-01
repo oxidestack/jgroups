@@ -46,7 +46,7 @@ use crate::protocols::gms::ViewListener;
 use crate::stack::{AsyncProtocol, BoxFuture};
 use crate::transport::Transport;
 use crate::util::seqno_list::SeqnoList;
-use crate::util::table::Table;
+use crate::util::table::{Table, request_size};
 use crate::wire::address::Address;
 use crate::wire::header::{HeaderValue, UnicastHeader3, UNICAST_ACK, UNICAST_CLOSE, UNICAST_DATA, UNICAST_SEND_FIRST_SEQNO, UNICAST_XMIT_REQ};
 use crate::wire::ids::PROT_ID_UNICAST3;
@@ -395,7 +395,7 @@ impl Unicast3 {
         for peer in peers {
             let (num_missing, missing, highest_deliverable) = {
                 let conn = st.recv_conns.get(&peer).unwrap();
-                (conn.table.num_missing(), conn.table.missing(self.config.max_xmit_req_size), conn.table.highest_deliverable())
+                (conn.table.num_missing(), conn.table.missing(request_size(self.config.max_xmit_req_size)), conn.table.highest_deliverable())
             };
             // What was dropped as too far ahead is no gap yet, so it is asked for apart from the gaps.
             if let Some((from, to)) = st.recv_conns.get_mut(&peer).unwrap().table.request_beyond(self.config.max_xmit_req_size) {
@@ -1186,6 +1186,23 @@ mod tests {
 
         assert_eq!(seqnos(&b.unicast3.drain_ready().await), (2..=100).collect::<Vec<_>>());
         assert!(run_rounds(&a, &b, 50).await.is_empty());
+    }
+
+    // A forged seqno inside the window is a gap like any other, so only the size of one request can be bounded.
+    #[tokio::test]
+    async fn a_forged_seqno_inside_the_window_is_asked_for_in_bounded_requests() {
+        let (a, b) = new_pair().await;
+        let first = send(&a, &b).await;
+        b.unicast3.up_message(a.tcp.local_address().clone(), first).await;
+        let mut forged = Message::empty(Some(b.unicast3.local_logical.clone()));
+        forged.src = Some(a.unicast3.local_logical.clone());
+        forged.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_data_header(1 << 20, 0, false)));
+        b.unicast3.up_message(a.tcp.local_address().clone(), forged).await;
+
+        let requests = run_rounds(&a, &b, 3).await;
+
+        assert!(!requests.is_empty());
+        assert!(requests.iter().all(|list| list.to_vec().len() <= 1 << 16));
     }
 
     // No message exists at the forged seqno, so the sender has nothing to answer with.
