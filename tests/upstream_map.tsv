@@ -1408,3 +1408,13 @@ fc_upstream_test::multicast_blocking	adapted	FlowControlUnitTest#testMulticastBl
 fc_upstream_test::unicast_to_self	adapted	FlowControlUnitTest#testUnicastToSelf	plain messages instead of RpcDispatcher calls; a stack from XML
 fc_upstream_test::unicast_to_self_with_dont_loopback	adapted	FlowControlUnitTest#testUnicastToSelfWithDontLoopback	plain messages instead of RpcDispatcher calls; a stack from XML
 fc_upstream_test::reception_of_all_messages	adapted	FCTest#testReceptionOfAllMessages	a stack from XML
+tcp_server_test::start	adapted	ServerTests#testStart	TcpServer rows only; servers always exchange their addresses
+tcp_server_test::simple_send	adapted	ServerTests#testSimpleSend	TcpServer rows only; servers always exchange their addresses
+tcp_server_test::simple_connection	adapted	ServerTests#testSimpleConnection	TcpServer rows only; servers always exchange their addresses
+tcp_server_test::concurrent_connect	adapted	ServerTests#testConcurrentConnect	TcpServer rows only; with peer connections, which upstream turns off here
+tcp_server_test::concurrent_connect_of_both_peers	adapted	ServerTest#testConcurrentConnect	a socket factory holds both connects instead of Byteman's rendezvous; TcpServer rows only
+tcpping_test::setting_initial_hosts_programmatically	adapted	TCPPING_Test#testSettingInitialHostsProgrammatically	hosts set in a ProtocolStack; without TCPGOSSIP, which is not ported
+lib::protocols::discovery::protocol::tests::leak_from_coord	adapted	DiscoveryTest#testLeakFromCoord	over TCPPING, whose discoveries are findMembers calls
+lib::protocols::discovery::protocol::tests::leak_from_participant	adapted	DiscoveryTest#testLeakFromParticipant	over TCPPING, whose discoveries are findMembers calls
+lib::protocols::discovery::dns_ping::tests::a_entries_resolve_to_their_addresses_in_order	adapted	AddressedDNSResolverTest#test_parsing_a_entries	against the resolver seam: there is no JNDI DirContext whose answer to parse
+lib::protocols::discovery::dns_ping::tests::a_name_without_an_answer_resolves_to_no_address	adapted	AddressedDNSResolverTest#test_parsing_empty_response	the system resolver, without the DirContext DefaultDNSResolver ignores for A records

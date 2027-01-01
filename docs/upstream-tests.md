@@ -69,7 +69,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/STABLE_Test` | in | adapted | STABLE |
 | `junit-functional/protocols/SYM_ENCRYPT_Test` | out | - | ENCRYPT protocols: in no cache-stack value (a custom stack file can name them) |
 | `junit-functional/protocols/SYM_ENCRYPT_TestCbc` | out | - | ENCRYPT protocols: in no cache-stack value (a custom stack file can name them) |
-| `junit-functional/protocols/TCPPING_Test` | in | not yet | discovery responses and their cache |
+| `junit-functional/protocols/TCPPING_Test` | in | adapted | discovery responses and their cache |
 | `junit-functional/protocols/TLSHelper` | out | - | shared base or helper of other classes, no test method of its own |
 | `junit-functional/protocols/TLSTest` | in | adapted | TLS sockets through the socket factory |
 | `junit-functional/protocols/UFC_Test` | in | adapted | flow control: UFC, MFC |
@@ -83,7 +83,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/protocols/UNICAST_OOB_Test` | in | partial 2/6 | UNICAST3 delivery, connections and retransmission |
 | `junit-functional/protocols/UNICAST_RetransmitTest` | in | not yet | UNICAST3 delivery, connections and retransmission |
 | `junit-functional/protocols/VERIFY_SUSPECT_Test` | in | adapted | failure detection: VERIFY_SUSPECT2, FD_ALL3 |
-| `junit-functional/protocols/dns/AddressedDNSResolverTest` | in | not yet | DNS_PING (the kubernetes stack) |
+| `junit-functional/protocols/dns/AddressedDNSResolverTest` | in | partial 2/3 | DNS_PING (the kubernetes stack) |
 | `junit-functional/protocols/dns/DNSDiscoveryTester` | out | - | shared base or helper of other classes, no test method of its own |
 | `junit-functional/protocols/dns/DNS_PINGTest` | in | adapted | DNS_PING (the kubernetes stack) |
 | `junit-functional/protocols/dns/MockDNSResolverBuilder` | out | - | shared base or helper of other classes, no test method of its own |
@@ -117,7 +117,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/DelayerTest` | out | - | Java container, stream and clock utilities with no observable behaviour |
 | `junit-functional/tests/DeltaViewTest` | in | adapted | GMS: join, leave, view change |
 | `junit-functional/tests/DigestTest` | in | ported | type of the membership protocols (view, view id, membership, digest) |
-| `junit-functional/tests/DiscoveryTest` | in | not yet | discovery responses and their cache |
+| `junit-functional/tests/DiscoveryTest` | in | adapted | discovery responses and their cache |
 | `junit-functional/tests/DrainTest` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/DynamicDiscardTest` | in | adapted | failure detection: VERIFY_SUSPECT2, FD_ALL3 |
 | `junit-functional/tests/ExpiryCacheTest` | in | adapted | type the transport reaches (timer, physical address cache) |
@@ -198,7 +198,7 @@ needs the sources: `git submodule update --init upstream`.
 | `junit-functional/tests/RspListTest` | out | - | blocks (RPC, locks, counters, caches): an application layer above the channel |
 | `junit-functional/tests/RunnerTest` | out | - | JVM threads and thread pools |
 | `junit-functional/tests/SeqnoListTest` | in | ported | window and seqno types of NAKACK2 and UNICAST3 |
-| `junit-functional/tests/ServerTests` | in | not yet | TCP transport and its connections (BaseServer, TcpServer) |
+| `junit-functional/tests/ServerTests` | in | adapted | TCP transport and its connections (BaseServer, TcpServer) |
 | `junit-functional/tests/ServerUnitTest` | in | adapted | TCP transport and its connections (BaseServer, TcpServer) |
 | `junit-functional/tests/SetPropertyTest` | out | - | calls a Java setter on the transport of a running channel |
 | `junit-functional/tests/SiteStatusTest` | out | - | RELAY: cross-site replication, in no cache-stack value |
@@ -284,7 +284,7 @@ needs the sources: `git submodule update --init upstream`.
 | `byteman/tests/byteman/MessageBeforeConnectedTest` | in | adapted | GMS: join, leave, view change |
 | `byteman/tests/byteman/RingBufferSeqnoTest` | out | - | RingBuffer and the ring bundlers: no cache stack configures them |
 | `byteman/tests/byteman/SequencerFailoverTest` | out | - | SEQUENCER: in no cache-stack value |
-| `byteman/tests/byteman/ServerTest` | in | not yet | TCP transport and its connections (BaseServer, TcpServer) |
+| `byteman/tests/byteman/ServerTest` | in | adapted | TCP transport and its connections (BaseServer, TcpServer) |
 | `byteman/tests/helpers/BecomeServerTestHelper` | out | - | shared base or helper of other classes, no test method of its own |
 | `byteman/tests/helpers/MessageBeforeConnectedTestHelper` | out | - | shared base or helper of other classes, no test method of its own |
 | `byteman/tests/helpers/RttTestHelper` | out | - | byteman helper, no test method |

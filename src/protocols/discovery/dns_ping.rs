@@ -381,7 +381,7 @@ impl Discovery for DnsPing {
 mod tests {
     use super::*;
     use crate::protocols::discovery::handle_ping_message;
-    use crate::protocols::discovery::resolver::FixtureDnsResolver;
+    use crate::protocols::discovery::resolver::{FixtureDnsResolver, SystemDnsResolver};
     use crate::transport::tcp::{Tcp, TcpConfig};
 
     // ---------------------------- pure DnsPingConfig tests ----------------------------
@@ -452,6 +452,23 @@ mod tests {
                 "192.168.2.1".parse::<IpAddr>().unwrap(),
             ]
         );
+    }
+
+    // AddressedDNSResolverTest#test_parsing_a_entries
+    #[test]
+    fn a_entries_resolve_to_their_addresses_in_order() {
+        let resolver = FixtureDnsResolver::new()
+            .add("test", DnsRecordType::A, "192.168.0.1".parse().unwrap())
+            .add("test", DnsRecordType::A, "192.168.0.2".parse().unwrap());
+        let expected: [IpAddr; 2] = ["192.168.0.1".parse().unwrap(), "192.168.0.2".parse().unwrap()];
+        assert_eq!(get_members("test", &resolver, DnsRecordType::A), expected);
+    }
+
+    // AddressedDNSResolverTest#test_parsing_empty_response: `DefaultDNSResolver` asks the system for an A record,
+    // whatever context it was given
+    #[test]
+    fn a_name_without_an_answer_resolves_to_no_address() {
+        assert!(get_members("test", &SystemDnsResolver, DnsRecordType::A).is_empty());
     }
 
     #[test]
