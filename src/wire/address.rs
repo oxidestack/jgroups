@@ -63,8 +63,14 @@ pub enum Address {
 }
 
 impl PartialEq for Address {
+    #[inline]
     fn eq(&self, other: &Address) -> bool {
         match (self, other) {
+            // what members are known by; compared several times for each message
+            (
+                Address::Uuid { most_sig_bits: a, least_sig_bits: b },
+                Address::Uuid { most_sig_bits: c, least_sig_bits: d },
+            ) => a == c && b == d,
             (Address::IpAddress { ip: a, port: p, .. }, Address::IpAddress { ip: b, port: q, .. }) => a == b && p == q,
             (Address::IpAddressNoHost { port: p }, Address::IpAddressNoHost { port: q }) => p == q,
             _ => self.uuid_bits().is_some_and(|bits| other.uuid_bits() == Some(bits)),
@@ -75,6 +81,7 @@ impl PartialEq for Address {
 impl Eq for Address {}
 
 impl std::hash::Hash for Address {
+    #[inline]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         match self {
             Address::IpAddress { ip, port, .. } => (ip, port).hash(state),
