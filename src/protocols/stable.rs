@@ -190,6 +190,19 @@ impl Stable {
         false
     }
 
+    /// Counts a multicast going down that will not come up here, and has the gossip follow it.
+    fn count_down(&self, msg: &Message) {
+        if !self.passes_down(msg)
+            && self.max_bytes_exceeded(msg.length())
+            && let Some(this) = self.me.get().and_then(|w| w.upgrade())
+        {
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                this.gossip_tick().await;
+            });
+        }
+    }
+
     /// `STABLE.resetNumBytes`, `STABLE.java:516-523`.
     fn reset_num_bytes(&self) {
         *self.num_bytes_received.lock().unwrap() = 0;
@@ -307,7 +320,12 @@ impl Protocol for Stable {
     }
 
     fn passes_down(&self, msg: &Message) -> bool {
-        msg.dest.is_some()
+        msg.dest.is_some() || self.config.max_bytes == 0 || !msg.is_transient_flag_set(message::TRANSIENT_FLAG_DONT_LOOPBACK)
+    }
+
+    fn down_now(&self, msg: &mut Arc<Message>) -> bool {
+        self.count_down(msg);
+        true
     }
 
     /// `STABLE.down(Message)`, `STABLE.java:249-254`: a multicast sent with `DONT_LOOPBACK` is not
@@ -315,20 +333,8 @@ impl Protocol for Stable {
     /// after the message has been passed on, which here means a deferred task (this protocol only
     /// returns the message, the chain below sends it).
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {
-        Box::pin(async move {
-            if self.config.max_bytes > 0
-                && msg.dest.is_none()
-                && msg.is_transient_flag_set(message::TRANSIENT_FLAG_DONT_LOOPBACK)
-                && self.max_bytes_exceeded(msg.length())
-                && let Some(this) = self.me.get().and_then(|w| w.upgrade())
-            {
-                tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                    this.gossip_tick().await;
-                });
-            }
-            Some(msg)
-        })
+        self.count_down(&msg);
+        Box::pin(std::future::ready(Some(msg)))
     }
 
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {

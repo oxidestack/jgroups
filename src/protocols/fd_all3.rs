@@ -374,9 +374,23 @@ impl ViewListener for FdAll3 {
     }
 }
 
+impl FdAll3 {
+    fn sent(&self, msg: &Message) {
+        // read first: the flag stays up from one heartbeat to the next, and the line with it in every core's cache
+        if msg.dest.is_none() && !self.mcast_sent.load(Ordering::Relaxed) {
+            self.mcast_sent.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
 impl Protocol for FdAll3 {
     fn passes_down(&self, msg: &Message) -> bool {
         msg.dest.is_some()
+    }
+
+    fn down_now(&self, msg: &mut Arc<Message>) -> bool {
+        self.sent(msg);
+        true
     }
 
     /// `FailureDetection.up(Message)`, `:168-181`. A heartbeat ends here.
@@ -403,12 +417,8 @@ impl Protocol for FdAll3 {
     /// `FailureDetection.down(Message)`, `:162-166`: a multicast (dest==null) flowing down
     /// suppresses this interval's own heartbeat.
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {
-        Box::pin(async move {
-            if msg.dest.is_none() {
-                self.mcast_sent.store(true, Ordering::SeqCst);
-            }
-            Some(msg)
-        })
+        self.sent(&msg);
+        Box::pin(std::future::ready(Some(msg)))
     }
 }
 
