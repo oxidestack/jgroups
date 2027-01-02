@@ -103,6 +103,8 @@ fn refusal(error: &std::io::Error) -> String {
 struct Conn {
     /// Tells this connection from a later one to the same peer, as object identity does upstream.
     id: u64,
+    /// Made by this side, and not by the peer.
+    dialled: bool,
     write: Arc<Mutex<SocketWriter>>,
     read_task: JoinHandle<()>,
 }
@@ -366,7 +368,7 @@ impl TcpServer {
             if self.stopped.load(Ordering::SeqCst) {
                 return;
             }
-            let conn = self.new_conn(peer_addr.clone(), read_half, Arc::new(Mutex::new(write_half)));
+            let conn = self.new_conn(peer_addr.clone(), false, read_half, Arc::new(Mutex::new(write_half)));
             if let Some(old_conn) = conns.insert(peer_addr, conn) {
                 old_conn.read_task.abort();
             }
@@ -406,7 +408,7 @@ impl TcpServer {
     /// A connection with its reader (`TcpConnection.Receiver.run`). However the reading ends, the reader removes its
     /// own connection from the table, as the `finally` there does through `BaseServer.connectionClosed`. Call it with
     /// `self.conns` locked and insert the result before unlocking: a peer that closes at once must find it there.
-    fn new_conn(self: &Arc<Self>, peer: Address, read_half: SocketReader, write: Arc<Mutex<SocketWriter>>) -> Conn {
+    fn new_conn(self: &Arc<Self>, peer: Address, dialled: bool, read_half: SocketReader, write: Arc<Mutex<SocketWriter>>) -> Conn {
         // wrapped only now: the handshake is read unbuffered, so no byte of it is held here
         let mut read_half = BufReader::with_capacity(READ_BUFFER, read_half);
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -432,7 +434,7 @@ impl TcpServer {
             // Dropping the entry closes the write half; its `read_task` handle is this task, so it is not aborted.
             drop(server.take_connection(&peer, id).await);
         });
-        Conn { id, write, read_task }
+        Conn { id, dialled, write, read_task }
     }
 
     /// `BaseServer.getConnection(Address)`, `:317-344`: reuse an existing connection or dial one.
@@ -492,7 +494,7 @@ impl TcpServer {
             return Ok((existing.id, existing.write.clone()));
         }
         let write = Arc::new(Mutex::new(write_half));
-        let conn = self.new_conn(dest.clone(), read_half, write.clone());
+        let conn = self.new_conn(dest.clone(), true, read_half, write.clone());
         let id = conn.id;
         conns.insert(dest.clone(), conn);
         Ok((id, write))
@@ -607,6 +609,19 @@ impl TcpServer {
     /// The connection to `dest`, if there is one.
     pub(super) async fn connection_id(&self, dest: &Address) -> Option<u64> {
         self.conns.lock().await.get(dest).map(|c| c.id)
+    }
+
+    /// The connection to `dest`, if there is one and this side dialled it.
+    pub(super) async fn dialled_connection(&self, dest: &Address) -> Option<u64> {
+        self.conns.lock().await.get(dest).filter(|c| c.dialled).map(|c| c.id)
+    }
+
+    /// The connection to `dest`, if there is one and nothing is being written on it; nothing will be while the guard is
+    /// held.
+    pub(super) async fn quiet_connection(&self, dest: &Address) -> Option<(u64, OwnedMutexGuard<SocketWriter>)> {
+        let conns = self.conns.lock().await;
+        let conn = conns.get(dest)?;
+        Some((conn.id, conn.write.clone().try_lock_owned().ok()?))
     }
 
     /// `BaseServer.retainAll`: closes the connections to peers not in `peers`.

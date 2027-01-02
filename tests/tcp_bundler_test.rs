@@ -1,17 +1,19 @@
 //! `TCP`'s queues of messages waiting to be written, `TransferQueueBundler`'s part: what waits together leaves in one
 //! batch frame, in order, and a peer that does not read holds back only what is for it.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use jgroups::stack::BoxFuture;
 use jgroups::transport::Transport;
 use jgroups::transport::tcp::server::Received;
-use jgroups::transport::tcp::socket::PlainSockets;
+use jgroups::transport::tcp::socket::{Connection, Listener, PlainSockets, SocketFactory, SocketOptions};
 use jgroups::transport::tcp::{SocketSettings, Tcp, TcpConfig};
 use jgroups::wire::address::Address;
 use jgroups::wire::message::{Message, Payload, TRANSIENT_FLAG_DONT_BLOCK};
+use tokio::sync::Semaphore;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::timeout;
 
@@ -29,6 +31,11 @@ async fn node() -> (Arc<Tcp>, UnboundedReceiver<Received>) {
 
 fn member(n: u64) -> Address {
     Address::uuid(0, n as i64)
+}
+
+fn port(address: &Address) -> u16 {
+    let Address::IpAddress { port, .. } = address else { panic!("{address:?} has no port") };
+    *port
 }
 
 /// A message of `size` bytes that says which one it is.
@@ -75,12 +82,20 @@ impl Silent {
     }
 }
 
+/// What a connection begins with: who made it.
+fn handshake_of(socket: &mut TcpStream) -> Vec<u8> {
+    let mut handshake = vec![0; 8];
+    socket.read_exact(&mut handshake).unwrap();
+    let address = u16::from_be_bytes([handshake[6], handshake[7]]) as usize;
+    handshake.resize(8 + address, 0);
+    socket.read_exact(&mut handshake[8..]).unwrap();
+    handshake
+}
+
 /// The frames on a connection, its handshake read first, until it ends or nothing comes for a second.
 fn frames_of(mut socket: TcpStream) -> Vec<Vec<u8>> {
     socket.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
-    let mut head = [0; 8];
-    socket.read_exact(&mut head).unwrap();
-    socket.read_exact(&mut vec![0; u16::from_be_bytes([head[6], head[7]]) as usize]).unwrap();
+    handshake_of(&mut socket);
     let mut frames = Vec::new();
     let mut length = [0; 4];
     while socket.read_exact(&mut length).is_ok() {
@@ -188,6 +203,125 @@ async fn what_was_sent_to_a_member_reaches_it_before_the_view_without_it_closes_
     a.stop().await;
     b.stop().await;
     c.stop().await;
+}
+
+/// Sockets whose dials wait until they are let through.
+struct HeldDials(Arc<Semaphore>);
+
+impl SocketFactory for HeldDials {
+    fn bind(&self, addr: SocketAddr, options: SocketOptions) -> BoxFuture<'_, std::io::Result<Box<dyn Listener>>> {
+        PlainSockets.bind(addr, options)
+    }
+
+    fn connect(&self, addr: SocketAddr, options: SocketOptions) -> BoxFuture<'_, std::io::Result<Connection>> {
+        Box::pin(async move {
+            let _ = self.0.acquire().await.map_err(|_| std::io::ErrorKind::ConnectionRefused)?;
+            PlainSockets.connect(addr, options).await
+        })
+    }
+}
+
+/// A member that is dialling `peer` with a message of `size` bytes for it as the view without that peer comes.
+async fn dialling_as_it_leaves(peer: &Address, a: &Tcp, size: usize) {
+    a.remember_physical(member(2), peer.clone()).await;
+    Transport::set_view_members(a, &[member(1), member(2)]).await;
+    a.send_wire(Some(peer), &message(Some(member(2)), 1, 0, size)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    Transport::set_view_members(a, &[member(1)]).await;
+    assert_eq!(a.num_connections().await, 0);
+}
+
+// It is refused, or takes longer than the transport waits for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_back_at_its_address_keeps_the_connection_it_made() {
+    for refused in [true, false] {
+        // while both dial, the connection of the larger address is the one that stays
+        let (a, mut a_frames, dials, b) = loop {
+            let dials = Arc::new(Semaphore::new(0));
+            let (a, a_frames) = Tcp::bind_with(&config(), Arc::new(HeldDials(dials.clone()))).await.unwrap();
+            let (b, _) = node().await;
+            if port(a.local_address()) < port(b.local_address()) {
+                break (a, a_frames, dials, b);
+            }
+        };
+        dialling_as_it_leaves(b.local_address(), &a, 100).await;
+        b.send_wire(Some(a.local_address()), &message(Some(member(1)), 2, 0, 100)).await.unwrap();
+        receive(&a, &mut a_frames, 1).await;
+        if refused {
+            dials.close();
+        }
+        for _ in 0..100 {
+            assert_eq!(a.num_connections().await, 1, "refused: {refused}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        b.send_wire(Some(a.local_address()), &message(Some(member(1)), 2, 1, 100)).await.unwrap();
+        let (_, messages) = receive(&a, &mut a_frames, 1).await;
+        assert_eq!(number(&messages[0]), 1);
+        a.stop().await;
+        b.stop().await;
+    }
+}
+
+// What is left of the frame would be read as the next one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connection_with_half_a_frame_on_it_closes_whoever_made_it() {
+    let mut small = SocketSettings::default();
+    small.send_buf_size = 8192;
+    let (a, _a_frames, dials, b) = loop {
+        let dials = Arc::new(Semaphore::new(0));
+        let (a, a_frames) = Tcp::bind_configured(&config(), &small, Arc::new(HeldDials(dials.clone()))).await.unwrap();
+        let (b, _) = node().await;
+        if port(a.local_address()) < port(b.local_address()) {
+            break (a, a_frames, dials, b);
+        }
+    };
+    let silent = Silent::new();
+    b.send_wire(Some(&silent.address()), &message(Some(member(3)), 2, 0, 10)).await.unwrap();
+    let handshake = handshake_of(&mut silent.0.accept().unwrap().0);
+
+    // more than the two sockets hold
+    dialling_as_it_leaves(b.local_address(), &a, 8_000_000).await;
+    // who is back does not read
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let back = socket.connect((Ipv4Addr::LOCALHOST, port(a.local_address())).into()).await.unwrap();
+    let mut back = back.into_std().unwrap();
+    back.set_nonblocking(false).unwrap();
+    back.write_all(&handshake).unwrap();
+    while a.num_connections().await == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // the dial finds the connection there, and the frame goes over it
+    dials.add_permits(1);
+    let closed = async {
+        while a.num_connections().await > 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(Duration::from_secs(5), closed).await.expect("the connection closes");
+    back.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut read = Vec::new();
+    let _ = back.read_to_end(&mut read);
+    assert!((1000..8_000_000).contains(&read.len()), "{} bytes of the frame", read.len());
+    a.stop().await;
+    b.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connection_still_being_made_as_its_member_leaves_closes_after_the_last_message() {
+    let dials = Arc::new(Semaphore::new(0));
+    let (a, _a_frames) = Tcp::bind_with(&config(), Arc::new(HeldDials(dials.clone()))).await.unwrap();
+    let silent = Silent::new();
+    dialling_as_it_leaves(&silent.address(), &a, 100).await;
+    dials.add_permits(1);
+    let (socket, _) = silent.0.accept().unwrap();
+    // until it ends: `frames_of` gives a connection that stays open a second
+    let start = Instant::now();
+    let frames = tokio::task::spawn_blocking(move || frames_of(socket)).await.unwrap();
+    assert_eq!(frames.len(), 1);
+    assert!(start.elapsed() < Duration::from_secs(1), "the connection is still open");
+    assert_eq!(a.num_connections().await, 0);
+    a.stop().await;
 }
 
 // The sender computes after `send`, and its thread runs nothing else.

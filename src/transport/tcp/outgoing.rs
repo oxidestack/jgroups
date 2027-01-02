@@ -430,10 +430,13 @@ impl Outgoing {
         }
     }
 
-    /// Closes the connection to a peer that left once its queue is empty.
+    /// Closes the connection to a peer that left once its queue is empty. One that the peer has made since stays: it is
+    /// back at its address, and will be in a view.
     async fn part(&self, lane: &Arc<Lane>) {
-        let mut connection = self.server.connection_id(&lane.peer).await;
+        let left_with = self.server.connection_id(&lane.peer).await;
         let emptied = tokio::time::timeout(FLUSH, lane.emptied()).await.is_ok();
+        // held while the lane closes: no frame is cut off on this one
+        let whole = if emptied { None } else { self.server.quiet_connection(&lane.peer).await };
         {
             let mut lanes = self.lanes.write().unwrap_or_else(PoisonError::into_inner);
             if !lane.state().departed {
@@ -444,12 +447,12 @@ impl Outgoing {
             }
             lane.close();
         }
-        if !emptied || connection.is_none() {
-            // a frame may have been cut off: whatever connection it was on is of no more use. Or the member was still
-            // being dialled when it left.
-            connection = self.server.connection_id(&lane.peer).await;
-        }
-        if let Some(id) = connection {
+        let whole = whole.map(|(id, _)| id);
+        // a frame may have been cut off: the connection it was on is of no more use
+        let cut_off = if emptied { None } else { self.server.connection_id(&lane.peer).await.filter(|id| whole != Some(*id)) };
+        // the member may still have been dialled when it left
+        let dialled = self.server.dialled_connection(&lane.peer).await;
+        for id in [left_with, cut_off, dialled].into_iter().flatten() {
             self.server.remove_connection(&lane.peer, id).await;
         }
     }

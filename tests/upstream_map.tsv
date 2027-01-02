@@ -1237,6 +1237,9 @@ tcp_bundler_test::a_dead_peer_fails_no_send_and_the_stop_waits_for_none_that_han
 tcp_bundler_test::a_full_queue_drops_when_the_configuration_asks_for_it	own	-	-
 tcp_bundler_test::no_bundler_sends_each_message_in_a_frame_of_its_own	own	-	-
 tcp_bundler_test::the_capacity_and_the_send_queue_bound_what_waits	own	-	-
+tcp_bundler_test::a_member_back_at_its_address_keeps_the_connection_it_made	own	-	-
+tcp_bundler_test::a_connection_with_half_a_frame_on_it_closes_whoever_made_it	own	-	-
+tcp_bundler_test::a_connection_still_being_made_as_its_member_leaves_closes_after_the_last_message	own	-	-
 lib::protocols::frag4::tests::bytes_messages_are_cut_and_joined_as_java_does	own	-	-
 lib::protocols::frag4::tests::object_messages_are_cut_and_joined_as_java_does	own	-	-
 lib::protocols::frag4::tests::the_ids_are_javas	own	-	-
