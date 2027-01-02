@@ -1367,6 +1367,7 @@ lib::util::table::tests::a_purge_costs_what_it_removes_not_what_stays	own	-	-
 lib::util::table::tests::a_purge_counts_what_was_added_below_a_lowered_mark	own	-	-
 lib::util::table::tests::growing_compacting_and_delivering_clone_no_element	own	-	-
 lib::util::table::tests::the_count_is_the_recount_after_every_operation	own	-	-
+lib::util::table::tests::what_passes_leaves_the_window_as_adding_and_removing_it_does	own	-	-
 responses_test::add	ported	ResponsesTest#testAdd	-
 responses_test::clear	ported	ResponsesTest#testClear	-
 responses_test::wait_for_on_done	ported	ResponsesTest#testWaitForOnDone	-

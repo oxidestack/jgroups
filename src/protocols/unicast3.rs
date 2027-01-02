@@ -869,7 +869,11 @@ fn add_message(conn: &mut RecvConn, ready: &mut VecDeque<(Address, Message)>, fr
         return;
     }
     if !msg.is_flag_set(message::FLAG_OOB) {
-        conn.table.add(seqno, msg);
+        if conn.table.pass(seqno) {
+            ready.push_back((from, msg));
+        } else {
+            conn.table.add(seqno, msg);
+        }
     } else if conn.table.add(seqno, Message::dummy_oob()) {
         ready.push_back((from, msg));
     }

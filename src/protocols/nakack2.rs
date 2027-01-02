@@ -240,7 +240,11 @@ impl Nakack2 {
                 continue;
             }
             if !msg.is_flag_set(message::FLAG_OOB) {
-                table.add(seqno, msg);
+                if self.discards() && table.pass(seqno) {
+                    st.ready.push_back((sender_physical.clone(), msg));
+                } else {
+                    table.add(seqno, msg);
+                }
             } else if table.add(seqno, Message::dummy_oob()) {
                 st.ready.push_back((sender_physical.clone(), msg));
             }
