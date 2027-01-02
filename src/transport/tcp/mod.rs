@@ -646,7 +646,7 @@ impl Transport for Tcp {
         Box::pin(async move { Tcp::send_wire(self, physical_dest, msg).await })
     }
     fn send_now(&self, msg: &Message, waiting: &mut Vec<Address>) -> bool {
-        let header = self.header.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let header = self.header.read().unwrap_or_else(|e| e.into_inner());
         let header = header.as_deref();
         let Some(dest) = &msg.dest else {
             return self.outgoing.send_to_all_now(&self.targets(msg), msg, header, waiting);
