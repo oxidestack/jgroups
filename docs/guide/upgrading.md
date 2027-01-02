@@ -98,6 +98,11 @@ Behaviour changes with JGroups 5.3 ([the list](https://github.com/oxidestack/jgr
 - `MessageBatch::mode` is an `Option<Mode>`, set once, and `Mode::Mixed` is gone.
 - `TcpPingConfig` and `DnsPingConfig` have new fields; build them with `..Default::default()`.
   `parse_comma_delimited_hosts` takes the default port as its second argument.
+- Attributes that were accepted and ignored now act: `TCP`'s `max_length` and `log_accept_error`, `FD_SOCK2`'s
+  `linger`, `stagger_timeout`, `discovery_rsp_expiry_time` and `max_members_in_discovery_request` of the discovery
+  protocols, and `NAKACK2`'s `xmit_from_random_member` and `discard_delivered_msgs`. Check the values in your stack
+  configurations. `FilePingConfig`, `FdSock2Config` and `Nakack2Config` have new fields; build them with
+  `..Default::default()`.
 - Time attributes with a unit suffix (`2s`, `1m`) now take effect; before, they were ignored and the default was kept.
   So does `STABLE`'s `max_bytes` with `k`, `m` or `g`. Check the values in your stack configurations.
 - `NAKACK2.max_xmit_req_size` defaults to 1024.

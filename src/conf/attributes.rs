@@ -25,6 +25,34 @@ const SYSTEM: [(&str, &str, &str, bool); 9] = [
     ("FD_SOCK2", "external_port", "jgroups.external_port", false),
 ];
 
+/// The attributes JGroups acts on and this crate does not (`docs/stack-attributes.md`): a protocol and one of its
+/// attributes. Those the jar ignores too, and those of the JVM's own, which every shipped stack sets, are not here.
+const NOT_ACTED_ON: [(&str, &str); 12] = [
+    ("TCP", "conn_expire_time"),
+    ("TCP", "reaper_interval"),
+    ("TCP", "client_bind_addr"),
+    ("TCP", "client_bind_port"),
+    ("TCP", "defer_client_bind_addr"),
+    ("TCP", "message_processing_policy"),
+    ("TCP", "who_has_cache_timeout"),
+    ("NAKACK2", "become_server_queue_size"),
+    ("GMS", "membership_change_policy"),
+    ("DNS_PING", "dns_context_factory"),
+    ("FILE_PING", "discovery_rsp_expiry_time"),
+    ("SHARED_LOOPBACK", "message_processing_policy"),
+];
+
+/// A record for each attribute of `config` that is set and changes nothing here, naming the protocol.
+pub(crate) fn warn_without_effect(protocol: &str, config: &ProtocolConfig) {
+    for (name, value) in &config.attrs {
+        // off in every shipped stack; on, it asks for a server that would not be there
+        let diagnostics = name == "diag.enabled" && protocol == "TCP" && super::convert::parse_bool(value);
+        if diagnostics || NOT_ACTED_ON.contains(&(protocol, name.as_str())) {
+            log::warn!("{protocol}: the attribute {name} is set and has no effect in jgroups-rs");
+        }
+    }
+}
+
 /// The names `TP.createBundler` knows.
 const BUNDLERS: [&str; 23] = [
     "transfer-queue", "tq", "simplified-transfer-queue", "stq", "sender-sends", "ss", "ring-buffer", "rb",
