@@ -478,6 +478,8 @@ lib::util::digest::tests::upstream_digest_merge_family	ported	DigestTest#testMer
 lib::util::digest::tests::upstream_digest_set_digest_ignores_non_members	ported	DigestTest#testSetDigest,DigestTest#testSetDigest2,DigestTest#testReplace,DigestTest#testMutableCopy	-
 lib::util::digest::tests::upstream_digest_set_get_and_independence	ported	DigestTest#testSet,DigestTest#testImmutablity,DigestTest#testGet,DigestTest#testHighSeqnoAt,DigestTest#testHighSeqnoSeenAt,DigestTest#testSetHighestDeliveredAndSeenSeqnoAt	-
 lib::util::digest::tests::upstream_digest_streamable_roundtrips	ported	DigestTest#testStreamable,DigestTest#testViewBasedMarshalling,DigestTest#testViewId,DigestTest#testSerializedSize,DigestTest#testViewBasedMarshallingLargeView	-
+lib::util::fast_map::tests::addresses_that_differ_in_one_number_spread_over_the_buckets	own	-	-
+lib::util::fast_map::tests::a_plain_and_an_extended_uuid_of_the_same_bits_are_one_key	own	-	-
 lib::util::fixed_size_bitset::tests::cardinality_exact_word_multiple	own	-	-
 lib::util::fixed_size_bitset::tests::clear_range_out_of_bounds_is_a_noop	own	-	-
 lib::util::fixed_size_bitset::tests::clear_range_spanning_words	own	-	-

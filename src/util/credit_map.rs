@@ -4,12 +4,12 @@
 //! `util::credit::Credit`: a `tokio::sync::Mutex` for the synchronous state plus a `Notify` for
 //! cross-await wakeups, check/select/recheck.
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::sync::{Mutex, Notify};
 
+use crate::util::fast_map::HashMap;
 use crate::util::credit::Waiting;
 use crate::wire::address::Address;
 
@@ -34,7 +34,7 @@ impl CreditMap {
     pub fn new(max_credits: i64) -> CreditMap {
         CreditMap {
             max_credits,
-            state: Mutex::new(MapState { credits: HashMap::new(), min_credits: max_credits, accumulated_credits: 0, num_blockings: 0, done: false }),
+            state: Mutex::new(MapState { credits: HashMap::default(), min_credits: max_credits, accumulated_credits: 0, num_blockings: 0, done: false }),
             notify: Notify::new(),
             waiting: AtomicUsize::new(0),
         }

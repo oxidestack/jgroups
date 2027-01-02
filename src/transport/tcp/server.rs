@@ -10,7 +10,7 @@
 //! transport) and the `Reaper` (`conn_expire_time`/`reaperInterval`). The bounded send queue of
 //! `TcpConnectionNonBlocking` is `outgoing`'s.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::pin;
@@ -28,6 +28,7 @@ use super::connection;
 use super::socket::{
     Accepting, Connection, Listener, PlainSockets, SocketFactory, SocketOptions, SocketReader, SocketWriter, SOCK_CONN_TIMEOUT, timed_out,
 };
+use crate::util::fast_map::HashMap;
 use crate::wire::address::Address;
 
 /// What a dial may take beyond `sock_conn_timeout`: a TLS handshake, then writing this node's address and reading the
@@ -238,7 +239,7 @@ impl TcpServer {
 
         let server = Arc::new(TcpServer {
             local_addr,
-            conns: Mutex::new(HashMap::new()),
+            conns: Mutex::new(HashMap::default()),
             dialing: std::sync::Mutex::default(),
             accept_task: Mutex::new(None),
             up_tx,

@@ -11,11 +11,11 @@
 //! and nothing else, as upstream (`OOBTest#testNonBlockingUnicastOOBMessage`). Loopback takes the same policy
 //! (`MaxOneThreadPerSender.loopback`, `TP.loopback`, `TP.java:1116-1126`).
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
 
+use crate::util::fast_map::HashMap;
 use crate::protocols::fc::receipt::Owed;
 use crate::stack::BoxFuture;
 use crate::wire::address::Address;
@@ -51,7 +51,7 @@ impl MaxOneThreadPerSender {
 
     /// [`new`](Self::new) for a delivery that keeps what is owed past its return.
     pub(crate) fn owing(deliver: DeliverOwed) -> MaxOneThreadPerSender {
-        MaxOneThreadPerSender { deliver, mcasts: Mutex::new(HashMap::new()), ucasts: Mutex::new(HashMap::new()) }
+        MaxOneThreadPerSender { deliver, mcasts: Mutex::new(HashMap::default()), ucasts: Mutex::new(HashMap::default()) }
     }
 
     /// `process(Message, boolean oob)` and `loopback(Message, boolean oob)`, `MaxOneThreadPerSender.java:53-65`.

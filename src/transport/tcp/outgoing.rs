@@ -7,7 +7,7 @@
 //! gathers in the next frame. A queue that was quiet is written by the sender itself, as far as the socket takes it
 //! without waiting: a task would only run once the sender's own lets go of its thread.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
@@ -17,6 +17,7 @@ use tokio::task::AbortHandle;
 
 use super::SocketSettings;
 use super::server::{Attempt, SendError, TcpServer, Write};
+use crate::util::fast_map::HashMap;
 use crate::transport::bundler::{self, Bundle, BundlerConfig, TransportHeader};
 use crate::wire::address::Address;
 use crate::wire::message::{Message, TRANSIENT_FLAG_DONT_BLOCK};

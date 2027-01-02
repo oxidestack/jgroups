@@ -6,6 +6,7 @@ pub mod credit;
 pub mod credit_map;
 pub mod digest;
 pub mod expiry_cache;
+pub(crate) mod fast_map;
 pub mod fixed_size_bitset;
 pub mod lazy_removal_cache;
 pub mod max_one_thread_per_sender;

@@ -3,11 +3,12 @@
 //! [`LazyRemovalCache::remove_marked_elements`] or when a change finds more than `max_elements` entries. Upstream's
 //! `TP.logical_addr_cache` and `NameCache` are of this type.
 
-use std::collections::HashMap;
 use std::hash::Hash;
 use std::time::Duration;
 
 use tokio::time::Instant;
+
+use crate::util::fast_map::HashMap;
 
 struct Entry<V> {
     value: V,
@@ -25,7 +26,7 @@ pub struct LazyRemovalCache<K, V> {
 impl<K: Eq + Hash, V> LazyRemovalCache<K, V> {
     /// An empty cache. Over `max_elements` it drops the entries marked removable at least `max_age` ago.
     pub fn new(max_elements: usize, max_age: Duration) -> LazyRemovalCache<K, V> {
-        LazyRemovalCache { map: HashMap::new(), max_elements, max_age }
+        LazyRemovalCache { map: HashMap::default(), max_elements, max_age }
     }
 
     /// `add(K, V)`: stores a live entry, replacing the key's; true when the key was not there.

@@ -23,13 +23,14 @@
 //! previous-round bookkeeping, ported verbatim below) — avoids firing an `XMIT_REQ` for a message
 //! that's merely still in flight one interval behind.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::Mutex;
 
+use crate::util::fast_map::HashMap;
 use crate::conf::convert::read_duration;
 use crate::conf::ProtocolConfig;
 use crate::protocols::gms::ViewListener;
@@ -148,10 +149,10 @@ impl Nakack2 {
             state: Mutex::new(State {
                 next_seqno: 0,
                 sent: Table::new(0),
-                received: HashMap::new(),
-                xmit_task_map: HashMap::new(),
+                received: HashMap::default(),
+                xmit_task_map: HashMap::default(),
                 ready: VecDeque::new(),
-                stable_xmit_map: HashMap::new(),
+                stable_xmit_map: HashMap::default(),
                 num_resends: 0,
                 last_seqno_resent: 0,
                 skip_next_resend: false,

@@ -35,7 +35,7 @@
 //! start — including a dropped first message) asks for a resend via `SEND_FIRST_SEQNO`
 //! (`getReceiverEntry`, `UNICAST3.java:944-976`) instead of accepting it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -44,6 +44,7 @@ use tokio::sync::{Mutex, MutexGuard, Notify};
 
 use tokio::time::Instant;
 
+use crate::util::fast_map::HashMap;
 use crate::conf::convert::read_duration;
 use crate::conf::ProtocolConfig;
 use crate::protocols::gms::ViewListener;
@@ -270,9 +271,9 @@ impl Unicast3 {
             config,
             state: Mutex::new(State {
                 next_conn_id: 0,
-                send_conns: HashMap::new(),
-                recv_conns: HashMap::new(),
-                xmit_task_map: HashMap::new(),
+                send_conns: HashMap::default(),
+                recv_conns: HashMap::default(),
+                xmit_task_map: HashMap::default(),
                 ready: VecDeque::new(),
                 msg_cache: MessageCache::new(),
                 last_sync_sent: ExpiryCache::new(sync_min_interval),

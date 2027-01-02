@@ -26,13 +26,14 @@
 //! optimisation, and the eligible-member election. **Not ported**: JMX/`@ManagedAttribute`
 //! counters beyond what tests need, `suspect_history`/`printSuspectHistory` (diagnostics only).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::Mutex;
 
+use crate::util::fast_map::HashMap;
 use crate::conf::convert::read_duration;
 use crate::conf::ProtocolConfig;
 use crate::protocols::gms::ViewListener;
@@ -184,7 +185,7 @@ impl FdAll3 {
             tcp,
             config,
             suspect_target: std::sync::OnceLock::new(),
-            state: std::sync::Mutex::new(FdState { members: Vec::new(), timestamps: HashMap::new(), suspected_mbrs: HashSet::new() }),
+            state: std::sync::Mutex::new(FdState { members: Vec::new(), timestamps: HashMap::default(), suspected_mbrs: HashSet::new() }),
             mcast_sent: AtomicBool::new(false),
             heartbeat_sender: Mutex::new(None),
             timeout_checker: Mutex::new(None),

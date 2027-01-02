@@ -3,12 +3,12 @@
 //! matching upstream's "2nd line of defense" early return. See `fc`'s module doc comment for what's
 //! shared with `mfc::Mfc` and what's out of scope.
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
+use crate::util::fast_map::HashMap;
 use crate::protocols::gms::ViewListener;
 use crate::protocols::MemberAddress;
 use crate::stack::{BoxFuture, BuildError, Event, Protocol};
@@ -42,7 +42,7 @@ pub struct Ufc {
 impl Ufc {
     /// Builds the protocol over `tcp`.
     pub fn new(local_logical: Address, tcp: Arc<dyn Transport>, config: FlowControlConfig) -> Arc<Ufc> {
-        Arc::new(Ufc { local: MemberAddress::new(local_logical, tcp.local_address().clone()), tcp, config, sent: Mutex::new(HashMap::new()), received: ReceivedCredits::new(), running: AtomicBool::new(true) })
+        Arc::new(Ufc { local: MemberAddress::new(local_logical, tcp.local_address().clone()), tcp, config, sent: Mutex::new(HashMap::default()), received: ReceivedCredits::new(), running: AtomicBool::new(true) })
     }
 
     /// `UFC.getSenderCreditsFor(Address)`.
