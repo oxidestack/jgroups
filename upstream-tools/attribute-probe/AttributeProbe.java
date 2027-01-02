@@ -1,11 +1,14 @@
-// What UNICAST3 of the real JGroups sends of its own accord: its acks for single messages and for batches against
-// ack_threshold, its requests for a connection's first message against sync_min_interval, what xmits_enabled turns
-// off, and when max_retransmit_time closes a connection. UNICAST3 stands between two protocols of the probe, and its
-// retransmit task is run by hand ("tick"), so nothing depends on timing except the steps that sleep. stdout is
-// tests/vectors/attributes.vectors, which the tests of src/protocols/unicast3.rs and verify_suspect2.rs read.
-// VERIFY_SUSPECT2, asked whether it is alive, answers as num_msgs and use_mcast_rsps say.
+// What protocols of the real JGroups do with attributes. UNICAST3: its acks for single messages and for batches
+// against ack_threshold, its requests for a connection's first message against sync_min_interval, what xmits_enabled
+// turns off, and when max_retransmit_time closes a connection. It stands between two protocols of the probe, and its
+// retransmit task is run by hand ("tick"), so nothing depends on timing except the steps that sleep.
+// VERIFY_SUSPECT2, asked whether it is alive, answers as num_msgs and use_mcast_rsps say. NAKACK2 resends another
+// member's messages and asks a random member for missing ones as discard_delivered_msgs and xmit_from_random_member
+// say, and TCP closes a connection whose frame is longer than max_length. stdout is
+// tests/vectors/attributes.vectors, which the tests of src/protocols/unicast3.rs, verify_suspect2.rs, nakack2.rs and
+// src/transport/tcp read.
 //
-// A line is the settings, then one step, then what UNICAST3 sent in it.
+// A line is the settings, then one step, then what happened in it.
 
 import java.util.ArrayList;
 import java.util.List;
@@ -13,6 +16,8 @@ import java.util.StringJoiner;
 
 import org.jgroups.*;
 import org.jgroups.protocols.*;
+import org.jgroups.protocols.pbcast.NAKACK2;
+import org.jgroups.protocols.pbcast.NakAckHeader2;
 import org.jgroups.stack.Protocol;
 import org.jgroups.util.ByteArrayDataInputStream;
 import org.jgroups.util.ByteArrayDataOutputStream;
@@ -197,6 +202,96 @@ public class AttributeProbe {
         System.out.println(name + "\tconnections\t" + u.getNumSendConnections());
     }
 
+    /** Below NAKACK2: keeps what it sends of its own accord. */
+    public static class Wire extends Protocol {
+        final List<Message> sent = new ArrayList<>();
+        public Object down(Message m) { synchronized (sent) { sent.add(m); } return null; }
+        public Object down(Event e) { return null; }
+    }
+
+    static String who(Address a) {
+        return a == null ? "all" : a.equals(PEER) ? "peer" : a.equals(OTHER) ? "other" : "self";
+    }
+
+    /** NAKACK2 of a member of [self, PEER, OTHER]: what OTHER gets when it asks for PEER's delivered messages, and whom
+     * the member asks for the ones it misses. */
+    static void nakack(boolean discard, boolean random) throws Exception {
+        name = "discard_delivered_msgs=" + discard + ",xmit_from_random_member=" + random;
+        Wire wire = new Wire();
+        NAKACK2 n = new NAKACK2().setDiscardDeliveredMsgs(discard).setXmitFromRandomMember(random);
+        n.setXmitInterval(10);
+        n.setValue("use_mcast_xmit", false);
+        ch = new JChannel(new SHARED_LOOPBACK(), wire, n, new Above());
+        ch.connect("probe");
+        Address self = ch.getAddress();
+        n.down(new Event(Event.BECOME_SERVER));
+        n.down(new Event(Event.VIEW_CHANGE, View.create(self, 1, self, PEER, OTHER)));
+        n.down(new Event(Event.SET_DIGEST, new org.jgroups.util.Digest(new Address[]{self, PEER, OTHER}, new long[6])));
+        for (long s = 1; s <= 3; s++)
+            n.up(multicast(n, s));
+        synchronized (wire.sent) { wire.sent.clear(); }
+        SeqnoList asked = new SeqnoList(3, 1).add(1, 3);
+        n.up(new ObjectMessage(self, asked).setSrc(OTHER).putHeader(n.getId(), NakAckHeader2.createXmitRequestHeader(PEER)));
+        StringJoiner out = new StringJoiner(" ");
+        synchronized (wire.sent) {
+            for (Message m : wire.sent) {
+                NakAckHeader2 h = m.getHeader(n.getId());
+                if (h != null && h.getType() == NakAckHeader2.XMIT_RSP)
+                    out.add(h.getSeqno() + ":from=" + who(m.getSrc()) + ":to=" + who(m.getDest()));
+            }
+            wire.sent.clear();
+        }
+        System.out.println(name + "\tresent\t" + (out.length() == 0 ? "-" : out));
+        n.up(multicast(n, 5)); // 4 is missing
+        Thread.sleep(1000);
+        java.util.TreeSet<String> dests = new java.util.TreeSet<>();
+        synchronized (wire.sent) {
+            for (Message m : wire.sent) {
+                NakAckHeader2 h = m.getHeader(n.getId());
+                if (h != null && h.getType() == NakAckHeader2.XMIT_REQ)
+                    dests.add(who(m.getDest()));
+            }
+        }
+        System.out.println(name + "\tasks\t" + String.join(" ", dests));
+        close();
+    }
+
+    static Message multicast(NAKACK2 n, long seqno) {
+        return new BytesMessage(null, new byte[1]).setSrc(PEER).putHeader(n.getId(), NakAckHeader2.createMessageHeader(seqno));
+    }
+
+    /** Whether TCP reads on after a frame of `length` bytes: the connection is dialled by hand, as a member's is. */
+    static void maxLength(int maxLength, int length) throws Exception {
+        name = "max_length=" + maxLength;
+        TCP tcp = new TCP();
+        tcp.setBindAddr(java.net.InetAddress.getLoopbackAddress());
+        tcp.setBindPort(0);
+        tcp.setMaxLength(maxLength);
+        ch = new JChannel(tcp);
+        ch.connect("probe");
+        org.jgroups.stack.IpAddress at = (org.jgroups.stack.IpAddress) ch.down(new Event(Event.GET_PHYSICAL_ADDRESS, ch.getAddress()));
+        try (java.net.Socket s = new java.net.Socket(at.getIpAddress(), at.getPort())) {
+            java.io.DataOutputStream out = new java.io.DataOutputStream(s.getOutputStream());
+            out.write("bela".getBytes());
+            out.writeShort(Version.version);
+            out.writeShort(0); // what `writeAddress` writes before the address: its size
+            new org.jgroups.stack.IpAddress(java.net.InetAddress.getLoopbackAddress(), s.getLocalPort()).writeTo(out);
+            out.flush();
+            s.setSoTimeout(500);
+            java.io.DataInputStream in = new java.io.DataInputStream(s.getInputStream());
+            try { in.readFully(new byte[in.readInt()]); } catch (java.net.SocketTimeoutException ignored) { }
+            out.writeInt(length);
+            out.write(new byte[length]);
+            out.flush();
+            String after = "open";
+            try { if (in.read() < 0) after = "closed"; }
+            catch (java.net.SocketTimeoutException ignored) { }
+            catch (java.io.IOException e) { after = "closed"; }
+            System.out.println(name + "\tframe " + length + "\t" + after);
+        }
+        close();
+    }
+
     public static void main(String[] args) throws Exception {
         System.out.println("# UNICAST3 and VERIFY_SUSPECT2 of JGroups " + Version.printVersion() + ", upstream-tools/attribute-probe");
         acks(100); acks(5); acks(1); acks(0); acks(-1);
@@ -204,6 +299,8 @@ public class AttributeProbe {
         xmits(true); xmits(false);
         nonMember(60000); nonMember(400); nonMember(0);
         verify(1, false); verify(3, false); verify(1, true); verify(2, true);
+        nakack(true, false); nakack(false, false); nakack(true, true);
+        maxLength(0, 2000); maxLength(1000, 1000); maxLength(1000, 1001);
         System.exit(0);
     }
 }

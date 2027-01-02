@@ -131,9 +131,33 @@ const MAX_UPFRONT: usize = 64 * 1024;
 /// The length is the peer's claim. A negative one is an error, which ends the connection: it leaves no frame boundary
 /// to go on from. A large one reserves no more than `MAX_UPFRONT` and grows only as its bytes arrive.
 pub async fn read_frame<R: AsyncRead + Unpin>(input: &mut R) -> std::io::Result<Vec<u8>> {
+    read_frame_within(input, 0).await
+}
+
+/// A frame announced as longer than `max_length`.
+#[derive(Debug)]
+pub(crate) struct TooLong {
+    length: usize,
+    max_length: usize,
+}
+
+impl std::fmt::Display for TooLong {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the length of a message ({}) is bigger than the max accepted length ({})", self.length, self.max_length)
+    }
+}
+
+impl std::error::Error for TooLong {}
+
+/// [`read_frame`] for a server with a `max_length` (0 for none): `BaseServer.receive(Address, DataInput, int)` refuses
+/// a longer frame before it reads it (JGRP-2523).
+pub(crate) async fn read_frame_within<R: AsyncRead + Unpin>(input: &mut R, max_length: usize) -> std::io::Result<Vec<u8>> {
     let len = input.read_i32().await?;
     let len = usize::try_from(len)
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("negative frame length {len}")))?;
+    if max_length > 0 && len > max_length {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, TooLong { length: len, max_length }));
+    }
     if len <= MAX_UPFRONT {
         let mut buf = vec![0u8; len];
         input.read_exact(&mut buf).await?;

@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -163,6 +163,9 @@ pub struct TcpServer {
     sock_conn_timeout: AtomicU64,
     /// `peer_addr_read_timeout` in milliseconds, `0` for none.
     peer_addr_read_timeout: AtomicU64,
+    /// `max_length`; 0 for no limit.
+    max_length: AtomicUsize,
+    log_accept_error: AtomicBool,
     next_id: AtomicU64,
     refusals: std::sync::Mutex<Refusals>,
 }
@@ -227,6 +230,8 @@ impl TcpServer {
             waiting: std::sync::Mutex::default(),
             sock_conn_timeout: AtomicU64::new(SOCK_CONN_TIMEOUT.as_millis() as u64),
             peer_addr_read_timeout: AtomicU64::new(PEER_ADDR_READ_TIMEOUT.as_millis() as u64),
+            max_length: AtomicUsize::new(0),
+            log_accept_error: AtomicBool::new(true),
             next_id: AtomicU64::new(0),
             refusals: std::sync::Mutex::default(),
         });
@@ -248,6 +253,18 @@ impl TcpServer {
     /// set; zero for no limit. Connections accepted from now on use it.
     pub fn set_peer_addr_read_timeout(&self, timeout: Duration) {
         self.peer_addr_read_timeout.store(timeout.as_millis().min(u64::MAX.into()) as u64, Ordering::Relaxed);
+    }
+
+    /// `BaseServer.setMaxLength(int)`: a connection that announces a longer frame is closed; zero, the default, takes any
+    /// length. Connections made from now on use it.
+    pub fn set_max_length(&self, bytes: usize) {
+        self.max_length.store(bytes, Ordering::Relaxed);
+    }
+
+    /// `TcpServer.setLogAcceptError(boolean)`: whether a connection that could not be accepted is recorded, as it is
+    /// unless set.
+    pub fn set_log_accept_error(&self, record: bool) {
+        self.log_accept_error.store(record, Ordering::Relaxed);
     }
 
     fn dialing(&self) -> std::sync::MutexGuard<'_, HashMap<Address, DialSlot>> {
@@ -343,7 +360,8 @@ impl TcpServer {
     fn refused(&self, from: Option<SocketAddr>, error: &std::io::Error) {
         use std::io::ErrorKind::{ConnectionReset, UnexpectedEof};
         let level = if matches!(error.kind(), ConnectionReset | UnexpectedEof) { log::Level::Trace } else { log::Level::Warn };
-        if !log::log_enabled!(level) {
+        let silenced = level == log::Level::Warn && !self.log_accept_error.load(Ordering::Relaxed);
+        if silenced || !log::log_enabled!(level) {
             return;
         }
         // probes are traced, every one, and do not use up a warning's turn
@@ -374,10 +392,22 @@ impl TcpServer {
         let mut read_half = BufReader::with_capacity(READ_BUFFER, read_half);
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let server = self.clone();
+        let max_length = self.max_length.load(Ordering::Relaxed);
         let read_task = tokio::spawn(async move {
-            while let Ok(bytes) = connection::read_frame(&mut read_half).await {
-                if server.up_tx.send((peer.clone(), bytes)).is_err() {
-                    break;
+            loop {
+                match connection::read_frame_within(&mut read_half, max_length).await {
+                    Ok(bytes) => {
+                        if server.up_tx.send((peer.clone(), bytes)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        if error.get_ref().is_some_and(|e| e.is::<connection::TooLong>()) {
+                            let from = to_socket_addr(&peer).map_or_else(|_| "unknown".to_string(), |a| a.to_string());
+                            log::warn!("the connection to {from} is closed: {error}");
+                        }
+                        break;
+                    }
                 }
             }
             // Dropping the entry closes the write half; its `read_task` handle is this task, so it is not aborted.
