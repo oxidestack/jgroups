@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](../../../guide/upgrading.md) · [Русский](../../ru/guide/upgrading.md) · **中文** · [Español](../../es/guide/upgrading.md)
 <!-- languages:end -->
-<!-- translation of docs/guide/upgrading.md: 5485bb63ad05 -->
+<!-- translation of docs/guide/upgrading.md: f693cc22c2a5 -->
 
 如何把项目从它所依赖的 jgroups 版本升级到更新的版本。找到比你当前版本新的每个版本的章节，并按从旧到新的顺序逐一应用：从
 0.1.0 升级到更高版本，意味着要应用中间每个版本的章节，再应用目标版本的章节。无需任何改动的版本也会明确说明。然后一步
@@ -86,6 +86,10 @@ JGroups 5.3 带来的行为变化（[清单](https://github.com/oxidestack/jgrou
 - `MessageBatch::mode` 改为 `Option<Mode>`，只设置一次；`Mode::Mixed` 已删除。
 - `TcpPingConfig` 和 `DnsPingConfig` 新增字段；请用 `..Default::default()` 构造。
   `parse_comma_delimited_hosts` 的第二个参数是默认端口。
+- 过去被接受但忽略的属性现在生效：`TCP` 的 `max_length` 和 `log_accept_error`，`FD_SOCK2` 的 `linger`，发现协议的
+  `stagger_timeout`、`discovery_rsp_expiry_time` 和 `max_members_in_discovery_request`，以及 `NAKACK2` 的
+  `xmit_from_random_member` 和 `discard_delivered_msgs`。请检查协议栈配置中的取值。`FilePingConfig`、`FdSock2Config`
+  和 `Nakack2Config` 新增字段；请用 `..Default::default()` 构造。
 - 带单位后缀的时间属性（`2s`、`1m`）现在生效；此前它们被忽略并保留默认值。`STABLE` 带 `k`、`m`、`g` 的 `max_bytes`
   同样如此。请检查协议栈配置中的取值。
 - `NAKACK2.max_xmit_req_size` 默认为 1024。

@@ -22,7 +22,9 @@ factory, and a setting that would be ignored is not accepted.
 
 ## Attributes that do something
 
-The rest of a protocol's attributes are checked and then ignored.
+The rest of a protocol's attributes are checked and then ignored. Those under
+[behaviour of JGroups that is not ported](#ignored-behaviour-of-jgroups-that-is-not-ported) are recorded at warn level,
+with the protocol and the attribute, when a channel first connects; the others are not.
 
 | Protocol | Attributes that act |
 |---|---|
@@ -70,7 +72,7 @@ to that long. `ack_threshold="1"` acknowledges everything at once.
 | `thread_pool.*`, `async_executor.*`, `use_virtual_threads`, `thread_naming_pattern`, `time_service_interval`, `loopback_separate_thread`, `loopback_copy` | Java threads and copies; the crate's tasks run on tokio |
 | `bundler_type`, `bundler.capacity`, `bundler.drop_when_full`, `non_blocking_sends`, `max_send_queue` | Java's sender queues; a message is written by the task that sends it, and none is dropped for a full queue. A bundler name JGroups does not know is refused, a class name is accepted |
 | `buffered_input_stream_size`, `buffered_output_stream_size` | the buffers of Java's streams |
-| `diag.*` | JGroups's diagnostics server is not ported: nothing listens |
+| `diag.*` | JGroups's diagnostics server is not ported: nothing listens. `diag.enabled="true"` is recorded at warn level |
 | `stats`, `msg_stats.enabled`, `rtt.num_reqs`, `rtt.size`, `rtt.timeout`, `num_prev_mbrs`, `num_prev_views` | what JMX shows and starts |
 | `level`, `log_*` other than `TCP.log_accept_error`, `suppress_time_*`, `print_local_addr`, `print_physical_addrs`, `print_view_details` | what Java logs and prints |
 | `ergonomics`, `policies`, `after_creation_hook`, `local_transport_class`, `msg_factory_class`, `datasource_injecter_class` | Java classes and hooks |
@@ -81,6 +83,8 @@ to that long. `ack_threshold="1"` acknowledges everything at once.
 | `GMS.max_leave_attempts` | JGroups 5.3.16 does not read it either |
 | `GMS.use_flush_if_present` | `FLUSH` is not ported |
 | `FILE_PING.max_members_in_discovery_request` | `FILE_PING` reads its store: it sends no discovery request |
+| `TCP.receive_interfaces`, `receive_on_all_interfaces` | for multicast sockets; JGroups's `TCP` does not read them |
+| `NAKACK2.max_rebroadcast_timeout` | how long a flush waits for the missing messages; `FLUSH` is not ported |
 | `async_discovery`, `async_discovery_use_separate_thread_per_request`, `use_disk_cache` | how Java runs a discovery; there is no persistent cache |
 
 ## Ignored: behaviour of JGroups that is not ported
@@ -90,14 +94,12 @@ to that long. `ack_threshold="1"` acknowledges everything at once.
 | `TCP.conn_expire_time`, `reaper_interval` | closes connections idle for that long |
 | `TCP.client_bind_addr`, `client_bind_port`, `defer_client_bind_addr` | the local address of an outgoing connection |
 | `TCP.message_processing_policy` | a class that decides which thread delivers a message |
-| `TCP.receive_interfaces`, `receive_on_all_interfaces` | for multicast sockets |
 | `TCP.who_has_cache_timeout` | how often the address of a member is asked for |
 | `NAKACK2.become_server_queue_size` | how many multicasts are kept while joining |
-| `NAKACK2.max_rebroadcast_timeout` | how long a flush waits for the missing messages |
 | `GMS.membership_change_policy` | a class that orders the members of a view |
 | `FILE_PING.discovery_rsp_expiry_time` | how long a discovery takes answers |
 | `DNS_PING.dns_context_factory` | the Java class that does the DNS queries |
-| `JDBC_PING2.datasource_jndi_name` | a Java data source |
+| `JDBC_PING2.datasource_jndi_name` | a Java data source; not recorded, the application brings `JDBC_PING2` |
 
 ## What a protocol sends itself
 

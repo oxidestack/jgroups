@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](../../../guide/upgrading.md) · **Русский** · [中文](../../zh/guide/upgrading.md) · [Español](../../es/guide/upgrading.md)
 <!-- languages:end -->
-<!-- translation of docs/guide/upgrading.md: 5485bb63ad05 -->
+<!-- translation of docs/guide/upgrading.md: f693cc22c2a5 -->
 
 Как перевести проект с выпуска jgroups, от которого он зависит, на более новый. Найдите раздел каждого выпуска новее
 вашего и применяйте их от старого к новому: переход с 0.1.0 на более поздний выпуск означает раздел каждого
@@ -102,6 +102,11 @@
 - `MessageBatch::mode` теперь `Option<Mode>`, задаётся один раз; `Mode::Mixed` удалён.
 - В `TcpPingConfig` и `DnsPingConfig` появились новые поля; создавайте их с `..Default::default()`.
   `parse_comma_delimited_hosts` принимает порт по умолчанию вторым аргументом.
+- Атрибуты, которые принимались и игнорировались, теперь действуют: `max_length` и `log_accept_error` у `TCP`,
+  `linger` у `FD_SOCK2`, `stagger_timeout`, `discovery_rsp_expiry_time` и `max_members_in_discovery_request` у
+  протоколов обнаружения, `xmit_from_random_member` и `discard_delivered_msgs` у `NAKACK2`. Проверьте значения в
+  конфигурациях стека. В `FilePingConfig`, `FdSock2Config` и `Nakack2Config` появились новые поля; создавайте их с
+  `..Default::default()`.
 - Временные атрибуты с суффиксом единицы (`2s`, `1m`) теперь действуют; раньше они игнорировались и оставалось значение
   по умолчанию. То же с `max_bytes` у `STABLE` с `k`, `m` или `g`. Проверьте значения в конфигурациях стека.
 - `NAKACK2.max_xmit_req_size` по умолчанию равен 1024.

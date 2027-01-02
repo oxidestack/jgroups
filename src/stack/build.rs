@@ -97,6 +97,14 @@ pub(crate) async fn build_stack(
     previous: Option<&Arc<RunningStack>>,
 ) -> Result<(BuiltStack, Incoming), BuildError> {
     let (transport_plan, order) = plan_chain(stack)?;
+    // once for a channel: one that renews its stack has been told
+    if previous.is_none() {
+        for planned in std::iter::once(&transport_plan).chain(&order) {
+            if let Some(config) = &planned.config {
+                crate::conf::attributes::warn_without_effect(&planned.name, config);
+            }
+        }
+    }
     let is_coord = previous.map_or_else(|| Arc::new(AtomicBool::new(false)), |p| p.coordinator_flag().clone());
 
     if transport_plan.is("SHARED_LOOPBACK") {

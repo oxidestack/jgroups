@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](../../../guide/upgrading.md) · [Русский](../../ru/guide/upgrading.md) · [中文](../../zh/guide/upgrading.md) · **Español**
 <!-- languages:end -->
-<!-- translation of docs/guide/upgrading.md: 5485bb63ad05 -->
+<!-- translation of docs/guide/upgrading.md: f693cc22c2a5 -->
 
 Cómo pasar un proyecto de la versión de jgroups de la que depende a una más reciente. Busque la sección de cada
 versión posterior a la suya y aplíquelas de la más antigua a la más reciente: pasar de 0.1.0 a una versión posterior
@@ -104,6 +104,11 @@ Cambios de comportamiento con JGroups 5.3 ([la lista](https://github.com/oxidest
 - `MessageBatch::mode` es un `Option<Mode>` que se fija una sola vez, y `Mode::Mixed` desaparece.
 - `TcpPingConfig` y `DnsPingConfig` tienen campos nuevos; constrúyalos con `..Default::default()`.
   `parse_comma_delimited_hosts` recibe el puerto por defecto como segundo argumento.
+- Atributos que se aceptaban y se ignoraban ahora surten efecto: `max_length` y `log_accept_error` de `TCP`, `linger`
+  de `FD_SOCK2`, `stagger_timeout`, `discovery_rsp_expiry_time` y `max_members_in_discovery_request` de los protocolos
+  de descubrimiento, y `xmit_from_random_member` y `discard_delivered_msgs` de `NAKACK2`. Revise los valores de sus
+  configuraciones. `FilePingConfig`, `FdSock2Config` y `Nakack2Config` tienen campos nuevos; constrúyalos con
+  `..Default::default()`.
 - Los atributos de tiempo con sufijo de unidad (`2s`, `1m`) ahora surten efecto; antes se ignoraban y quedaba el valor
   por defecto. Igual `max_bytes` de `STABLE` con `k`, `m` o `g`. Revise los valores de sus configuraciones.
 - `NAKACK2.max_xmit_req_size` vale 1024 por defecto.
