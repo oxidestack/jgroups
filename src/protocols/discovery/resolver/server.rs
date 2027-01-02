@@ -2,6 +2,7 @@
 //! that does not fit.
 
 use std::collections::hash_map::RandomState;
+use std::collections::HashSet;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
@@ -91,8 +92,9 @@ fn services(servers: &[SocketAddr], name: &str, deadline: Instant) -> Vec<(Strin
     ask(servers, name, TYPE::SRV, deadline, service)
 }
 
-/// What `take` makes of the answer's first [`MAX_ANSWERS`] records; nothing where no server answers, as
-/// `DefaultDNSResolver` swallows `NamingException`.
+/// What `take` makes of the answer's first [`MAX_ANSWERS`] records, a record that repeats an earlier one left out, as
+/// the JNDI provider keeps it once; nothing where no server answers, as `DefaultDNSResolver` swallows
+/// `NamingException`.
 fn ask<T>(servers: &[SocketAddr], name: &str, record: TYPE, deadline: Instant, take: impl Fn(&RData) -> Option<T>) -> Vec<T> {
     let Ok(qname) = Name::new(name) else {
         log::warn!("DNS_PING: {name:?} is not a DNS name");
@@ -127,7 +129,9 @@ fn ask<T>(servers: &[SocketAddr], name: &str, record: TYPE, deadline: Instant, t
         if !ours(&answer) || !matches!(packet.rcode(), RCODE::NoError | RCODE::NameError) {
             continue;
         }
-        return packet.answers.iter().take(MAX_ANSWERS).filter_map(|r| take(&r.rdata)).collect();
+        let mut seen = HashSet::new();
+        let records = packet.answers.iter().take(MAX_ANSWERS).map(|r| &r.rdata);
+        return records.filter(|data| seen.insert(*data)).filter_map(take).collect();
     }
     Vec::new()
 }

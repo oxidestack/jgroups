@@ -1,17 +1,20 @@
-//! A name server for the tests: A and SRV records over UDP and TCP, and `NXDOMAIN` for a name it does not have.
+//! A name server for the tests: A, AAAA, CNAME and SRV records over UDP and TCP, and `NXDOMAIN` for a name it does not
+//! have.
 
 #![allow(dead_code)]
 
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
 use std::sync::{Arc, Mutex};
 
-use simple_dns::rdata::{RData, A, SRV};
+use simple_dns::rdata::{RData, A, AAAA, CNAME, SRV};
 use simple_dns::{Name, Packet, PacketFlag, ResourceRecord, CLASS, QTYPE, RCODE};
 
 enum Data {
     A(Ipv4Addr),
-    Srv(u16, String),
+    Aaaa(Ipv6Addr),
+    Cname(String),
+    Srv(u16, u16, String),
 }
 
 /// The records, by the name they are asked for under.
@@ -28,8 +31,23 @@ impl Zone {
         self
     }
 
-    pub fn srv(mut self, query: &str, port: u16, target: &str) -> Zone {
-        self.0.push((query.into(), Data::Srv(port, target.into())));
+    pub fn aaaa(mut self, host: &str, address: Ipv6Addr) -> Zone {
+        self.0.push((host.into(), Data::Aaaa(address)));
+        self
+    }
+
+    pub fn cname(mut self, alias: &str, host: &str) -> Zone {
+        self.0.push((alias.into(), Data::Cname(host.into())));
+        self
+    }
+
+    pub fn srv(self, query: &str, port: u16, target: &str) -> Zone {
+        self.srv_at(10, query, port, target)
+    }
+
+    /// [`srv`](Self::srv) with a priority of the caller's.
+    pub fn srv_at(mut self, priority: u16, query: &str, port: u16, target: &str) -> Zone {
+        self.0.push((query.into(), Data::Srv(priority, port, target.into())));
         self
     }
 
@@ -43,15 +61,32 @@ impl Zone {
         if !self.0.iter().any(|(n, _)| *n == name) {
             *answer.rcode_mut() = RCODE::NameError;
         }
-        for (_, data) in self.0.iter().filter(|(n, _)| *n == name) {
-            let rdata = match data {
-                Data::A(address) => RData::A(A::from(*address)),
-                Data::Srv(port, target) => {
-                    RData::SRV(SRV { priority: 10, weight: 100, port: *port, target: Name::new(target).ok()? })
+        // a CNAME is followed, as a recursive server does: its record, then those of the name it stands for
+        let mut owner = name.as_str();
+        for _ in 0..8 {
+            let mut next = None;
+            for (_, data) in self.0.iter().filter(|(n, _)| n == owner) {
+                let rdata = match data {
+                    Data::A(address) => RData::A(A::from(*address)),
+                    Data::Aaaa(address) => RData::AAAA(AAAA::from(*address)),
+                    Data::Cname(host) => {
+                        next = Some(host.as_str());
+                        RData::CNAME(CNAME(Name::new(host).ok()?))
+                    }
+                    Data::Srv(priority, port, target) => RData::SRV(SRV {
+                        priority: *priority,
+                        weight: 100,
+                        port: *port,
+                        target: Name::new(target).ok()?,
+                    }),
+                };
+                if next.is_some() || QTYPE::TYPE(rdata.type_code()) == question.qtype {
+                    answer.answers.push(ResourceRecord::new(Name::new(owner).ok()?, CLASS::IN, 0, rdata));
                 }
-            };
-            if QTYPE::TYPE(rdata.type_code()) == question.qtype {
-                answer.answers.push(ResourceRecord::new(question.qname.clone(), CLASS::IN, 0, rdata));
+            }
+            match next {
+                Some(host) => owner = host,
+                None => break,
             }
         }
         let bytes = answer.build_bytes_vec_compressed().ok()?;
