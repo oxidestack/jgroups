@@ -182,7 +182,12 @@ upstream-tools/frag4-join/run.sh              # requires Docker
 
 A run, not a fixture: three nodes of `jgroups-rs` and `jgroups-5.3.16.Final` over `TCP` with JGroups' own
 `sock_conn_timeout` of 2 s; the third is killed again and again, and the longest silence between the two others is
-measured. `CASES`, `KILLS`, `SOCK_CONN_TIMEOUT` and `MAX_GAP` change the run.
+measured. `CASES`, `KILLS`, `SOCK_CONN_TIMEOUT`, `CONN_CLOSE_TIMEOUT` and `MAX_GAP` change the run.
+
+A survivor left alone in its view fails the run, unless it had heard nothing from a JGroups member for 4 s before: that
+member's one sending thread was connecting to the dead one, and JGroups members lose each other the same way
+([why](../docs/behaviour-5.3.md#the-same-as-jgroups-worth-knowing)). The case of JGroups alone, in the same run, says how
+often.
 
 ```sh
 upstream-tools/kill-survivors/run.sh          # requires Docker and python3

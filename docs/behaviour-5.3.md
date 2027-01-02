@@ -124,6 +124,24 @@ ported class needs.
 ## The same as JGroups, worth knowing
 
 With the default `TCP.sock_conn_timeout` of 2 s, members of JGroups can stop hearing each other for many seconds after
-another member is killed, long enough to suspect one another: the bundler thread is connecting to the dead one. A
-`jgroups-rs` member keeps sending meanwhile, but does not receive from a JGroups member that stalls. Infinispan's
-stacks use 300 ms. `upstream-tools/kill-survivors` measures it.
+another member is killed, long enough to suspect one another: the bundler thread is connecting to the dead one. What it
+holds back are heartbeats, and then the answer to `VERIFY_SUSPECT2`, so a healthy member can end up alone in its view.
+
+The silence grows with each time a member is killed and started again at the same address. `UNICAST3` keeps the
+connection to a member that left for `conn_close_timeout` (240 s) and sends its last unacknowledged message again at
+every `xmit_interval`; each such connection is a message of its own to the dead address, and costs the bundler thread
+another `sock_conn_timeout`.
+
+A `jgroups-rs` member keeps sending meanwhile, and two of them never lost each other, but it does not receive from a
+JGroups member that stalls, and suspects it as another JGroups member would. Infinispan's stacks use 300 ms.
+`upstream-tools/kill-survivors` measures it. The longest silence between the survivors, and how many of the 6 kills in a
+row left one of them alone:
+
+| Survivors | Settings | Silence, 1st to 6th kill | Alone |
+|---|---|---|---|
+| JGroups, JGroups | default | 6, 8, 12, 15, 15, 15 s | 3 |
+| JGroups, JGroups | `TCP.sock_conn_timeout="300ms"` | 0.9, 1.2, 1.5, 2.1, 2.4, 2.4 s | 0 |
+| JGroups, JGroups | `UNICAST3.conn_close_timeout="1s"` | 6, 6, 8, 6, 6, 6 s | 1 |
+| `jgroups-rs`, JGroups | default | 6, 6, 8, 13, 13, 7 s | 2 |
+| JGroups, `jgroups-rs` | default | 4, 6, 11, 11, 9, 11 s | 4 |
+| `jgroups-rs`, `jgroups-rs` | default | 0.2 s each time | 0 |
