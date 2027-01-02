@@ -163,7 +163,7 @@ pub struct FdAll3 {
     /// `OnceLock` here too means a stack naming `FD_ALL3` without `VERIFY_SUSPECT2` degrades to "no
     /// suspicion ever escalates" instead of failing to build at all).
     suspect_target: std::sync::OnceLock<Arc<dyn SuspectTarget>>,
-    state: Mutex<FdState>,
+    state: std::sync::Mutex<FdState>,
     mcast_sent: AtomicBool,
     heartbeat_sender: Mutex<Option<TaskHandle>>,
     timeout_checker: Mutex<Option<TaskHandle>>,
@@ -184,7 +184,7 @@ impl FdAll3 {
             tcp,
             config,
             suspect_target: std::sync::OnceLock::new(),
-            state: Mutex::new(FdState { members: Vec::new(), timestamps: HashMap::new(), suspected_mbrs: HashSet::new() }),
+            state: std::sync::Mutex::new(FdState { members: Vec::new(), timestamps: HashMap::new(), suspected_mbrs: HashSet::new() }),
             mcast_sent: AtomicBool::new(false),
             heartbeat_sender: Mutex::new(None),
             timeout_checker: Mutex::new(None),
@@ -210,47 +210,34 @@ impl FdAll3 {
     pub async fn stop(self: &Arc<FdAll3>) {
         self.stop_heartbeat_sender().await;
         self.stop_timeout_checker().await;
-        self.state.lock().await.suspected_mbrs.clear();
+        self.state().suspected_mbrs.clear();
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, FdState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     #[cfg(test)]
-    async fn suspected(&self) -> HashSet<Address> {
-        self.state.lock().await.suspected_mbrs.clone()
+    fn suspected(&self) -> HashSet<Address> {
+        self.state().suspected_mbrs.clone()
     }
 
-    /// `FailureDetection.update(Address, boolean, boolean)`, `:66-80` (the `FD_ALL3` override,
-    /// `:68-80`, is the only one this crate ports). `skip_if_exists=false` sets the bit for an
-    /// already-known member; `skip_if_exists=true` (only used by `handleViewChange`, seeding new
-    /// members) never touches an existing entry's bit.
-    async fn update(&self, sender: Option<&Address>, skip_if_exists: bool) {
-        let Some(sender) = sender else { return };
-        if sender == &self.local_logical {
-            return;
-        }
-        let num_bits = self.config.num_bits();
-        let mut st = self.state.lock().await;
+    /// `FailureDetection.update(Address, false, false)` (`:66-80`, the `FD_ALL3` override) and `unsuspect(Address)`
+    /// (`:244-259`): something has come from `sender`.
+    fn heard_from(&self, sender: Option<&Address>) {
+        let Some(sender) = sender.filter(|s| **s != self.local_logical) else { return };
+        let mut st = self.state();
         match st.timestamps.get_mut(sender) {
             Some(bm) => {
-                if !skip_if_exists {
-                    bm.set();
-                }
+                bm.set();
             }
             None => {
-                st.timestamps.insert(sender.clone(), Bitmap::new(num_bits));
+                st.timestamps.insert(sender.clone(), Bitmap::new(self.config.num_bits()));
             }
         }
-    }
-
-    /// `FailureDetection.unsuspect(Address)`, `:244-259`. Returns whether the member actually was
-    /// suspected (matches upstream's return value, which callers here don't currently use but is
-    /// kept for parity and testability).
-    async fn unsuspect(&self, mbr: &Address) -> bool {
-        let mut st = self.state.lock().await;
-        st.suspected_mbrs.remove(mbr)
-    }
-
-    async fn has_suspected_mbrs(&self) -> bool {
-        !self.state.lock().await.suspected_mbrs.is_empty()
+        if !st.suspected_mbrs.is_empty() {
+            st.suspected_mbrs.remove(sender);
+        }
     }
 
     /// `FailureDetection.suspect(List<Address>)`, `:216-236`: only the first non-suspected member
@@ -260,7 +247,7 @@ impl FdAll3 {
             return;
         }
         let eligible_first = {
-            let mut st = self.state.lock().await;
+            let mut st = self.state();
             for s in &suspects {
                 st.suspected_mbrs.insert(s.clone());
             }
@@ -328,7 +315,7 @@ impl FdAll3 {
     async fn check_timeouts(&self) {
         let mut suspects = Vec::new();
         {
-            let mut st = self.state.lock().await;
+            let mut st = self.state();
             let members = st.members.clone();
             st.timestamps.retain(|k, _| members.contains(k));
             for (addr, bm) in st.timestamps.iter_mut() {
@@ -361,7 +348,7 @@ impl ViewListener for FdAll3 {
         Box::pin(async move {
             let num_bits = self.config.num_bits();
             let mbr_count = {
-                let mut st = self.state.lock().await;
+                let mut st = self.state();
                 st.members = members.to_vec();
                 st.suspected_mbrs.retain(|s| members.contains(s));
                 st.timestamps.retain(|k, _| members.contains(k));
@@ -391,27 +378,25 @@ impl Protocol for FdAll3 {
         msg.dest.is_some()
     }
 
-    /// `FailureDetection.up(Message)`, `:168-181`.
+    /// `FailureDetection.up(Message)`, `:168-181`. A heartbeat ends here.
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
-        Box::pin(async move {
-            let sender_logical = msg.src.clone();
-            let has_heartbeat = msg.get_header(PROT_ID_FD_ALL3).is_some();
-            if has_heartbeat {
-                self.update(sender_logical.as_ref(), false).await;
-                if let Some(s) = &sender_logical {
-                    self.unsuspect(s).await;
-                }
-                None // consume the heartbeat, don't pass it up
-            } else {
-                self.update(sender_logical.as_ref(), false).await;
-                if self.has_suspected_mbrs().await
-                    && let Some(s) = &sender_logical
-                {
-                    self.unsuspect(s).await;
-                }
-                Some((sender_physical, msg))
+        self.heard_from(msg.src.as_ref());
+        let passed = msg.get_header(PROT_ID_FD_ALL3).is_none().then_some((sender_physical, msg));
+        Box::pin(std::future::ready(passed))
+    }
+
+    /// `FailureDetection.up(MessageBatch)`, `:183-194`: a sender is noted once for the messages of its that came
+    /// together.
+    fn up_all<'a>(&'a self, mut messages: Vec<(Address, Message)>) -> BoxFuture<'a, Vec<(Address, Message)>> {
+        let mut last = None;
+        for (_, msg) in &messages {
+            if last != Some(&msg.src) {
+                self.heard_from(msg.src.as_ref());
+                last = Some(&msg.src);
             }
-        })
+        }
+        messages.retain(|(_, msg)| msg.get_header(PROT_ID_FD_ALL3).is_none());
+        Box::pin(std::future::ready(messages))
     }
 
     /// `FailureDetection.down(Message)`, `:162-166`: a multicast (dest==null) flowing down
@@ -525,7 +510,7 @@ mod tests {
     async fn a_heartbeat_is_one_multicast() {
         let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
         let fd = FdAll3::new(a(1), Arc::new(Sent { local: a(1), sent }), FdAll3Config::default());
-        fd.state.lock().await.members = vec![a(1), a(2), a(3)];
+        fd.state().members = vec![a(1), a(2), a(3)];
         fd.send_heartbeat().await;
 
         let (physical, msg) = received.try_recv().expect("a heartbeat");
@@ -548,13 +533,13 @@ mod tests {
         let (fd, _, _) = harness();
         fd.clone().on_view_change(&[a(1), a(2)]).await;
         {
-            let mut st = fd.state.lock().await;
+            let mut st = fd.state();
             st.timestamps.get_mut(&a(2)).unwrap().advance(); // simulate a missed heartbeat
         }
         // Re-running the view change with the same members must not reset a(2)'s existing bitmap
         // (`update(.., skip_if_exists=true)` in upstream's `handleViewChange`).
         fd.clone().on_view_change(&[a(1), a(2)]).await;
-        let st = fd.state.lock().await;
+        let st = fd.state();
         assert_eq!(st.timestamps.get(&a(2)).unwrap().index(), 1);
     }
 
@@ -571,7 +556,7 @@ mod tests {
         }
         assert!(called.load(Ordering::SeqCst));
         assert_eq!(*reported.lock().await, vec![a(2)]);
-        assert!(fd.suspected().await.contains(&a(2)));
+        assert!(fd.suspected().contains(&a(2)));
     }
 
     #[tokio::test]
@@ -579,7 +564,7 @@ mod tests {
         let (fd, _, _) = harness();
         fd.clone().on_view_change(&[a(1), a(2)]).await;
         {
-            let mut st = fd.state.lock().await;
+            let mut st = fd.state();
             st.suspected_mbrs.insert(a(2));
         }
         let mut msg = Message::empty(None);
@@ -587,7 +572,7 @@ mod tests {
         msg.put_header(PROT_ID_FD_ALL3, HeaderValue::Heartbeat(crate::wire::header::HeartbeatHeader));
         let out = fd.up_message(a(2), msg).await;
         assert!(out.is_none(), "a heartbeat message is consumed, not passed up");
-        assert!(!fd.suspected().await.contains(&a(2)));
+        assert!(!fd.suspected().contains(&a(2)));
     }
 
     #[tokio::test]
@@ -597,7 +582,7 @@ mod tests {
         let (fd, called, _) = harness();
         fd.clone().on_view_change(&[a(1), a(2), a(3)]).await;
         {
-            let mut st = fd.state.lock().await;
+            let mut st = fd.state();
             st.suspected_mbrs.insert(a(1)); // local itself already suspected
         }
         fd.suspect(vec![a(3)]).await;
