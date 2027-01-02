@@ -1,6 +1,6 @@
 //! `HeadersResizeTest` (`upstream/tests/junit-functional/org/jgroups/tests/HeadersResizeTest.java`, JGRP-2120):
 //! messages sent to a member arrive with their transport header. Upstream holds them back in a bundler of its own so
-//! that they leave as one batch; there is no bundler to replace here, each leaves as it is sent. A batch's messages
+//! that they leave as one batch; the bundler here holds nothing back while it has nothing to write. A batch's messages
 //! keeping their transport header is `wire::batch`'s test.
 
 use std::sync::Arc;

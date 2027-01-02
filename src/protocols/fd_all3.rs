@@ -318,7 +318,8 @@ impl FdAll3 {
         }
         let mut msg = Message::empty(None);
         msg.src = Some(self.local_logical.clone());
-        msg.transient_flags |= message::TRANSIENT_FLAG_DONT_LOOPBACK;
+        // a member that does not read must not hold up the heartbeat to the others
+        msg.transient_flags |= message::TRANSIENT_FLAG_DONT_LOOPBACK | message::TRANSIENT_FLAG_DONT_BLOCK;
         msg.put_header(PROT_ID_FD_ALL3, HeaderValue::Heartbeat(crate::wire::header::HeartbeatHeader));
         let _ = self.tcp.send_wire(None, &msg).await;
     }

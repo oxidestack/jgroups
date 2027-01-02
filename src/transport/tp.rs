@@ -4,7 +4,7 @@
 //! `upstream/src/org/jgroups/protocols/TP.java:1025-1058` (`down(Message)`) and `:1225-1268`
 //! (`receive`/`versionMatch`).
 //!
-//! Not ported here: the bundler (`TransferQueueBundler`), `MaxOneThreadPerSender` delivery, the
+//! Not here: the bundler (`bundler` and `tcp::outgoing`), `MaxOneThreadPerSender` delivery (`util`), the
 //! logical-to-physical `logical_addr_cache` (`LazyRemovalCache`, 2000 entries/360s expiry/60s
 //! reaper) — `Tcp`'s addresses are physical (`IpAddress`) end to end, so there is no logical
 //! address to resolve there (that arrives with GMS/UUID-based membership); the
@@ -15,6 +15,7 @@
 use std::borrow::Cow;
 
 use crate::wire::address::Address;
+use crate::wire::batch::MessageBatch;
 use crate::wire::header::{HeaderValue, TP_RTT_REQ, TP_RTT_RSP, TpHeader};
 use crate::wire::ids::PROT_ID_TP;
 use crate::wire::message::{self, FLAG_OOB, Message};
@@ -124,7 +125,7 @@ pub fn decode_received_all(sender: Address, bytes: &[u8], local_physical_addr: O
     if !version::is_binary_compatible(peer_version, version::VERSION, true, false) {
         return Vec::new();
     }
-    oob.into_iter().chain(reg).flat_map(|b| b.iter().cloned().collect::<Vec<_>>()).map(|m| (sender.clone(), m)).collect()
+    oob.into_iter().chain(reg).flat_map(MessageBatch::into_messages).map(|m| (sender.clone(), m)).collect()
 }
 
 /// `TP.passMessageUp` with `rtt.enabled`: takes the messages of a round-trip-time measurement in `cluster` out of

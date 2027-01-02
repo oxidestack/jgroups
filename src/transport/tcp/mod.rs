@@ -11,6 +11,7 @@
 //! of it. So `Tcp` exposes its natural async API directly (`down_message`/`recv`).
 
 pub mod connection;
+mod outgoing;
 pub mod server;
 pub mod socket;
 #[cfg(feature = "tls")]
@@ -19,7 +20,6 @@ pub mod tls;
 use crate::conf::bind_addr::StackType;
 use std::collections::HashSet;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,13 +29,14 @@ use tokio::time::Instant;
 use crate::conf::ProtocolConfig;
 use crate::util::expiry_cache::ExpiryCache;
 use crate::util::lazy_removal_cache::LazyRemovalCache;
-use crate::transport::bundler::BundlerConfig;
+use crate::transport::bundler::TransportHeader;
 use crate::transport::tp;
 use crate::transport::{AddressFinder, BoxFuture, Transport};
 use crate::wire::address::Address;
 use crate::wire::header::{HeaderValue, TpHeader};
 use crate::wire::ids::PROT_ID_TP;
 use crate::wire::message::{self, Message};
+use outgoing::Outgoing;
 use server::TcpServer;
 use socket::{PlainSockets, SocketFactory};
 
@@ -135,6 +136,21 @@ pub struct SocketSettings {
     /// `TP.logical_addr_cache_reaper_interval`: how often those addresses are looked for; `None` is the default of a
     /// minute, zero never.
     pub logical_addr_cache_reaper_interval: Option<Duration>,
+    /// `bundler.max_size`: the largest frame several messages leave in; a larger message leaves alone. `None` is the
+    /// default of 64000.
+    pub bundler_max_size: Option<usize>,
+    /// `bundler.drop_when_full`: a message for a peer whose queue is full is dropped, for retransmission to bring. Off
+    /// unless set: sending waits. JGroups drops by default.
+    pub bundler_drop_when_full: bool,
+    /// `bundler.capacity`: how many messages may wait for one peer, within the megabyte that bounds them all the same;
+    /// `None` is the default of 16384.
+    pub bundler_capacity: Option<usize>,
+    /// `bundler_type` is `no-bundler` or `async-no-bundler`: each message leaves in a frame of its own. Every other
+    /// bundler of JGroups is this one.
+    pub no_bundler: bool,
+    /// `TCP.non_blocking_sends` with its `max_send_queue`: a message for a peer that has this many frames waiting is
+    /// dropped.
+    pub max_send_queue: Option<usize>,
 }
 
 impl SocketSettings {
@@ -167,6 +183,13 @@ impl SocketSettings {
             .map(|v| v.trim().parse().map_err(|_| TcpConfigError(format!("invalid logical_addr_cache_max_size: {v:?}"))))
             .transpose()?;
         let flag = |name: &str| cfg.get(name).is_some_and(crate::conf::convert::parse_bool);
+        // `new ArrayBlockingQueue(capacity)` takes none below one
+        let capacity = |name: &str| {
+            cfg.get(name)
+                .map(|v| v.trim().parse().ok().filter(|n| *n > 0).ok_or_else(|| TcpConfigError(format!("invalid {name}: {v:?}"))))
+                .transpose()
+        };
+        let max_send_queue = capacity("max_send_queue")?.unwrap_or(128);
         Ok(SocketSettings {
             logical_addr_cache_max_size,
             logical_addr_cache_expiration: time("logical_addr_cache_expiration")?,
@@ -181,6 +204,11 @@ impl SocketSettings {
             peer_addr_read_timeout,
             rtt_enabled: flag("rtt.enabled"),
             rtt_oob: flag("rtt.oob"),
+            bundler_max_size: Some(number("bundler.max_size")?).and_then(|size| usize::try_from(size).ok()).filter(|size| *size > 0),
+            bundler_drop_when_full: flag("bundler.drop_when_full"),
+            bundler_capacity: capacity("bundler.capacity")?,
+            no_bundler: matches!(cfg.get("bundler_type"), Some("no-bundler" | "nb" | "async-no-bundler" | "anb")),
+            max_send_queue: flag("non_blocking_sends").then_some(max_send_queue),
         })
     }
 }
@@ -206,7 +234,7 @@ pub struct Tcp {
     /// Set by `Event.CONNECT` (`Transport::connect`), read on every send (`TP.cluster_name`).
     cluster_name: std::sync::Mutex<Option<String>>,
     /// The `TpHeader` of that name, built once and written into every frame.
-    header: std::sync::RwLock<Option<Arc<(i16, HeaderValue)>>>,
+    header: std::sync::RwLock<Option<Arc<TransportHeader>>>,
     /// `TP.logical_addr_cache`: the logical-to-physical address mapping the transport itself owns
     /// upstream (`TP.java`'s `addPhysicalAddressToCache`/`getPhysicalAddressFromCache`, populated by
     /// `Event.SET_PHYSICAL_ADDRESS` from discovery and by every GMS exchange that carries both a
@@ -232,7 +260,8 @@ pub struct Tcp {
     /// computed from the *configured* port, not wherever this node itself actually landed.
     configured_bind_port: u16,
     configured_port_range: u16,
-    queue: SendQueue,
+    /// `TP.bundler`.
+    outgoing: Arc<Outgoing>,
     /// `rtt.oob` when `rtt.enabled`.
     rtt: Option<bool>,
 }
@@ -310,31 +339,6 @@ impl Lookup {
     }
 }
 
-/// The messages in [`Tcp::send_wire`], what `RED` takes for the bundler's queue. Counted once someone asks.
-#[derive(Default)]
-struct SendQueue {
-    watched: AtomicBool,
-    size: AtomicUsize,
-}
-
-impl SendQueue {
-    fn enter(&self) -> Option<Queued<'_>> {
-        self.watched.load(Ordering::Relaxed).then(|| {
-            self.size.fetch_add(1, Ordering::Relaxed);
-            Queued(&self.size)
-        })
-    }
-}
-
-/// One message in the queue, out of it when dropped: sent, failed or given up.
-struct Queued<'a>(&'a AtomicUsize);
-
-impl Drop for Queued<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
 impl Tcp {
     /// `TCP.start()`: binds the server socket (`:121-135`) — this port has no separate
     /// connect/start split (no `handleConnect`/`handleDisconnect` lifecycle), so `bind` both opens the listener and is ready to send.
@@ -376,7 +380,6 @@ impl Tcp {
         let reaper = spawn_reaper(&logical_addr_cache, settings.logical_addr_cache_reaper_interval.unwrap_or(ADDRESS_REAPER_INTERVAL));
         Ok((
             Tcp {
-                server,
                 bind_ip: config.bind_addr,
                 cluster_name: std::sync::Mutex::new(None),
                 header: Default::default(),
@@ -386,7 +389,8 @@ impl Tcp {
                 members: Default::default(),
                 configured_bind_port: config.bind_port,
                 configured_port_range: config.port_range,
-                queue: SendQueue::default(),
+                outgoing: Outgoing::new(server.clone(), settings),
+                server,
                 rtt: settings.rtt_enabled.then_some(settings.rtt_oob),
             },
             up_rx,
@@ -428,7 +432,8 @@ impl Tcp {
     /// `TP.sendToAll`: to each member of the view in turn (before the first view, to every address known), dialling
     /// those without a connection, and one lookup for those without an address. A dial holds back neither the caller
     /// nor the other members: what is for a peer being dialled waits for it in a queue of its own.
-    async fn send_to_members(&self, sender: Option<&Address>, frame: &[u8]) {
+    async fn send_to_members(&self, msg: &Message, header: Option<&TransportHeader>) {
+        let sender = msg.src.as_ref();
         let members = self.members.read().unwrap_or_else(|e| e.into_inner()).clone();
         let mut targets = Vec::new();
         let mut missing = Vec::new();
@@ -448,9 +453,8 @@ impl Tcp {
                 }
             }
         }
-        for target in targets.iter().filter(|t| *t != self.local_address()) {
-            self.server.post(target, frame).await;
-        }
+        targets.retain(|t| t != self.local_address());
+        self.outgoing.send_to_all(&targets, msg, header).await;
         if !missing.is_empty() {
             let finder = self.lookup.lock().unwrap_or_else(|e| e.into_inner()).ask_all();
             if let Some(finder) = finder {
@@ -468,14 +472,14 @@ impl Tcp {
             cache.retain_all(members);
             members.iter().filter_map(|m| cache.get(m).cloned()).collect()
         };
-        self.server.retain(&peers).await;
+        self.outgoing.retain(&peers).await;
     }
 
     /// Sets the cluster name the transport header carries and incoming messages are filtered on.
     pub fn set_cluster_name(&self, name: &str) {
         *self.cluster_name.lock().unwrap() = Some(name.to_string());
         let header = (PROT_ID_TP, HeaderValue::Tp(TpHeader::new(name)));
-        *self.header.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(header));
+        *self.header.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(TransportHeader::new(header, name)));
     }
 
     fn cluster_name(&self) -> Option<String> {
@@ -521,25 +525,28 @@ impl Tcp {
     /// connection-map key. With a logical UUID identity above the transport, the two addresses
     /// diverge and must be resolved separately; `down_message` keeps its physical-only behaviour,
     /// which those tests pin.
+    ///
+    /// The message is queued for its peer and leaves with what else waits for it: `Ok` says no more than
+    /// that, as `TP.down` does, whose bundler logs what it cannot send. With a full queue this waits, unless the
+    /// message is marked `DONT_BLOCK`, which drops it.
     pub async fn send_wire(&self, physical_dest: Option<&Address>, msg: &Message) -> std::io::Result<()> {
-        let multicast = msg.dest.is_none();
-        // room for the header and the frame's own bytes, so the payload is not copied again as the buffer grows
-        let mut buf = Vec::with_capacity(msg.size() + 64);
         // `TP.down` puts the `TpHeader` (cluster name) on *every* outgoing message, under `TP`'s
         // protocol id, 57 (`TP.java:695,1027`); a JGroups peer drops a frame without it
         // (`JGRP000027 ... hdr is null`). Protocols that send past `down_message` (discovery,
         // STABLE, UNICAST3 retransmissions, ...) get it here.
         // It is written into the frame: putting it on the message would copy the message and its payload.
-        match self.header.read().unwrap_or_else(|e| e.into_inner()).clone() {
-            Some(header) => message::write_message_with_header(msg, &header, multicast, &mut buf),
-            None => message::write_message(msg, multicast, &mut buf),
+        let header = self.header.read().unwrap_or_else(|e| e.into_inner()).clone();
+        match physical_dest {
+            None => self.send_to_members(msg, header.as_deref()).await,
+            // handed back as received
+            Some(peer) if peer == self.local_address() => {
+                let mut buf = Vec::with_capacity(msg.size() + 64);
+                message::write_message(msg, msg.dest.is_none(), &mut buf);
+                return self.server.send(physical_dest, &buf).await;
+            }
+            Some(peer) => self.outgoing.send(peer, msg, header.as_deref()).await,
         }
-        let _queued = self.queue.enter();
-        if physical_dest.is_none() {
-            self.send_to_members(msg.src.as_ref(), &buf).await;
-            return Ok(());
-        }
-        self.server.send(physical_dest, &buf).await
+        Ok(())
     }
 
     /// `TP.receive(Address sender, DataInput in)` (`:1251-1268`): version check, own-message drop,
@@ -567,6 +574,7 @@ impl Tcp {
         if let Some(reaper) = &self.reaper {
             reaper.abort();
         }
+        self.outgoing.stop().await;
         self.server.stop().await
     }
 }
@@ -590,8 +598,7 @@ impl Transport for Tcp {
         Box::pin(Tcp::set_view_members(self, members))
     }
     fn send_queue(&self) -> Option<(usize, usize)> {
-        self.queue.watched.store(true, Ordering::Relaxed);
-        Some((self.queue.size.load(Ordering::Relaxed), BundlerConfig::default().capacity))
+        Some(self.outgoing.fill())
     }
     fn decode_received_all(&self, sender: Address, bytes: &[u8]) -> Vec<(Address, Message)> {
         tp::decode_received_all(sender, bytes, Some(self.local_address()))
@@ -922,22 +929,5 @@ mod tests {
     #[tokio::test]
     async fn a_host_name_with_both_kinds_of_address_is_taken_as_ipv4() {
         assert_eq!(listening_on(r#"bind_addr="localhost""#, &[]).await, std::net::Ipv4Addr::LOCALHOST);
-    }
-}
-
-#[cfg(test)]
-mod send_queue_tests {
-    use super::*;
-
-    #[test]
-    fn the_send_queue_counts_what_is_in_it_once_watched() {
-        let queue = SendQueue::default();
-        assert!(queue.enter().is_none());
-        queue.watched.store(true, Ordering::Relaxed);
-        let first = queue.enter();
-        let second = queue.enter();
-        assert_eq!(queue.size.load(Ordering::Relaxed), 2);
-        drop((first, second));
-        assert_eq!(queue.size.load(Ordering::Relaxed), 0);
     }
 }

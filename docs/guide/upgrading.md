@@ -103,6 +103,10 @@ Behaviour changes with JGroups 5.3 ([the list](https://github.com/oxidestack/jgr
   protocols, and `NAKACK2`'s `xmit_from_random_member` and `discard_delivered_msgs`. Check the values in your stack
   configurations. `FilePingConfig`, `FdSock2Config` and `Nakack2Config` have new fields; build them with
   `..Default::default()`.
+- `TCP` sends through a queue for each peer. `send` returns once the message is queued, waits while the queue of a peer
+  is full, and does not fail because a write did: the message is retransmitted. `bundler_type`, `bundler.capacity`,
+  `bundler.max_size`, `bundler.drop_when_full`, `non_blocking_sends` and `max_send_queue`, ignored before, now act; the
+  values of JGroups' defaults change nothing, except that `bundler.drop_when_full="true"` drops instead of waiting.
 - Time attributes with a unit suffix (`2s`, `1m`) now take effect; before, they were ignored and the default was kept.
   So does `STABLE`'s `max_bytes` with `k`, `m` or `g`. Check the values in your stack configurations.
 - `NAKACK2.max_xmit_req_size` defaults to 1024.

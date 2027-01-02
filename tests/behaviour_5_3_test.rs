@@ -13,7 +13,7 @@ use jgroups::protocols::fd_all3::FdAll3Config;
 use jgroups::protocols::fd_all3::SuspectTarget;
 use jgroups::protocols::gms::{Gms, GmsConfig, ViewListener};
 use jgroups::protocols::merge3::{Merge3, Merge3Config};
-use jgroups::protocols::nakack2::Nakack2Config;
+use jgroups::protocols::nakack2::{Nakack2, Nakack2Config};
 use jgroups::protocols::stable::StableConfig;
 use jgroups::protocols::unicast3::{Unicast3, Unicast3Config};
 use jgroups::protocols::verify_suspect2::{VerifySuspect2, VerifySuspect2Config};
@@ -23,8 +23,8 @@ use jgroups::stack::{BoxFuture, Protocol, ProtocolClass, ProtocolStack, StackPro
 use jgroups::transport::Transport;
 use jgroups::util::seqno_list::SeqnoList;
 use jgroups::wire::address::Address;
-use jgroups::wire::header::{HeaderValue, MergeHeader, UnicastHeader3, VerifyHeader, VERIFY_ARE_YOU_DEAD};
-use jgroups::wire::ids::{PROT_ID_MERGE3, PROT_ID_UNICAST3, PROT_ID_VERIFY_SUSPECT2};
+use jgroups::wire::header::{HeaderValue, MergeHeader, NakAckHeader2, UnicastHeader3, VerifyHeader, VERIFY_ARE_YOU_DEAD};
+use jgroups::wire::ids::{PROT_ID_MERGE3, PROT_ID_NAKACK2, PROT_ID_UNICAST3, PROT_ID_VERIFY_SUSPECT2};
 use jgroups::wire::message::{Message, ObjectPayload, TRANSIENT_FLAG_DONT_BLOCK};
 
 fn vectors(prefix: &str) -> Vec<(String, String)> {
@@ -283,6 +283,15 @@ async fn control_messages_are_marked_dont_block_as_jgroups_marks_them() {
     // one message is fewer than `ack_threshold`: its ack is sent as the protocol stops
     unicast.stop().await;
 
+    // one multicast of ours, which the peer asks for again
+    let multicast = Nakack2::new(us.clone(), dynamic.clone(), Nakack2Config::default());
+    multicast.down_message(Message::bytes(None, b"1".to_vec())).await.unwrap();
+    let mut missing = SeqnoList::new(1, 1);
+    missing.add(1);
+    let mut request = received(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_xmit_request_header(us.clone())));
+    request.payload = Message::object(None, ObjectPayload::SeqnoList(missing)).payload;
+    multicast.up_message(from.clone(), request).await;
+
     let verify = VerifySuspect2::new(us.clone(), dynamic.clone(), VerifySuspect2Config::default());
     let ask = HeaderValue::Verify(VerifyHeader { kind: VERIFY_ARE_YOU_DEAD, from: Some(peer.clone()) });
     verify.up_message(from.clone(), received(PROT_ID_VERIFY_SUSPECT2, ask)).await;
@@ -313,6 +322,8 @@ async fn control_messages_are_marked_dont_block_as_jgroups_marks_them() {
     for key in keys {
         assert_eq!(sent.get(key), java.get(key), "{key}");
     }
+    // not in the vectors: `NAKACK2.sendXmitRsp` marks the copy
+    assert_eq!(sent.get("NAKACK2.3"), Some(&BTreeSet::from([true])));
 }
 
 /// JGroups 5.3 reads every time attribute with a unit suffix: each value of the jar's table lands in the field its

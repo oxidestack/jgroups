@@ -268,6 +268,7 @@ impl Nakack2 {
         let Some(physical) = self.tcp.physical_for(&requester).await else { return };
         for (seqno, mut copy) in copies {
             copy.dest = Some(requester.clone());
+            copy.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
             copy.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2 { kind: NAKACK_XMIT_RSP, seqno, sender: None }));
             let _ = self.tcp.send_wire(Some(&physical), &copy).await;
         }
@@ -327,6 +328,7 @@ impl Nakack2 {
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
         msg.set_flag(message::FLAG_NO_FC);
+        msg.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
         msg.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_xmit_request_header(sender.clone())));
         let _ = self.tcp.send_wire(Some(&physical), &msg).await;
     }
@@ -419,6 +421,7 @@ impl Nakack2 {
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
         msg.set_flag(message::FLAG_NO_FC);
+        msg.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
         msg.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2 { kind: NAKACK_HIGHEST_SEQNO, seqno, sender: None }));
         let _ = self.tcp.send_wire(None, &msg).await;
     }

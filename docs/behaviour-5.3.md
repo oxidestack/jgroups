@@ -33,7 +33,8 @@ git diff -w -U0 jgroups-5.2.28.Final jgroups-5.3.16.Final -- src/org/jgroups |
 | `max_block_time` defaults to 5000 ms and `min_threshold` to 0.20 | `FlowControl` | `protocols/fc/flow_control.rs` |
 | A `TpHeader` already on a message is kept | `TP.down` | `transport/tp.rs` |
 | `Membership.nextCoord`, `Responses.add`, `clear`, `done` | `Membership`, `Responses` | `util/membership.rs`, `protocols/discovery/responses.rs` |
-| `DONT_BLOCK` on acks, retransmissions and requests for the first seqno; on the verification messages; on `INFO` and `VIEW_RSP`; on `FD_SOCK2`'s `UNSUSPECT` | `UNICAST3`, `VERIFY_SUSPECT2`, `MERGE3`, `FD_SOCK2` | `protocols/` |
+| `DONT_BLOCK` on acks, retransmissions and requests for the first seqno; on the verification messages; on `INFO` and `VIEW_RSP`; on `FD_SOCK2`'s `UNSUSPECT`; on retransmissions, requests for them and the highest seqno of `NAKACK2`; on `STABILITY`, credits and the cached discovery response; on the messages of `GMS` | `UNICAST3`, `VERIFY_SUSPECT2`, `MERGE3`, `FD_SOCK2`, `NAKACK2`, `STABLE`, `FlowControl`, `Discovery`, `GMS`, `CoordGmsImpl`, `Leaver` | `protocols/` |
+| A full send queue drops a message marked `DONT_BLOCK`, and any message with `drop_when_full` | `TransferQueueBundler.send` | `transport/tcp/outgoing.rs` |
 
 `tests/behaviour_5_3_test.rs` and `tests/tcp_5_3_test.rs` hold the flags, the time attributes, the hosts, `TCP`'s
 answers, the name and the round-trip-time response to tables recorded from the jar.
@@ -42,7 +43,6 @@ answers, the name and the round-trip-time response to tables recorded from the j
 
 | Change in JGroups | Java | Why |
 |---|---|---|
-| The transient flag `DONT_BLOCK` honoured by the bundler (a message is dropped from a full queue), and set on the control messages of `GMS`, `NAKACK2`, `STABLE`, `FlowControl`, `FD_SOCK2` and `Discovery` | `Message`, `TransferQueueBundler`, those protocols | Never on the wire, and the crate has no bundler queue to block on |
 | The measuring side of round-trip times (`RTT.rtt`, `num_reqs`, `size`, `timeout`) | `RTT` | A management operation |
 | The delivery loop goes round again while a window still yields a batch | `NAKACK2`, `UNICAST3` | The crate removes everything deliverable at once |
 | `TCPPING` finds `initial_hosts_file` on the class path too, and warns of a `bind_port` of 0 | `TCPPING` | The crate reads a file path |
@@ -71,7 +71,7 @@ are the two tables before this one.
 | `Discovery`, `PingData` | 27 | Response list, `return_entire_cache`, `max_rank_to_reply`, overwrite, `send_cache_on_join` ported; accessors |
 | `TCPPING` | 9 | Host list and `initial_hosts_file` ported; class path and warning (rows above) |
 | `TP`, `TpHeader` | 57 | Header and wire ported, `rtt.enabled` answers, `TpHeader` kept; statistics, thread pools, executor, probe keys |
-| `TransferQueueBundler`, `Bundler` | 13 | `DONT_BLOCK` in the bundler (rows above); thread handling |
+| `TransferQueueBundler`, `Bundler` | 13 | `DONT_BLOCK` and `drop_when_full` (ported); thread handling |
 | `BasicTCP`, `blocks.cs.*` | 42 | `tcp_nodelay`, `FAIL`, timeout retry ported; locks; `receive` with a length (Java API); non-blocking queue |
 | `FlowControl`, `MFC` | 26 | Defaults and the `DONT_BLOCK` drop ported; `DONT_BLOCK` on credits; counters, multicast addresses |
 | `FD_SOCK2` | 9 | `DONT_BLOCK`; log text, visibility |
@@ -97,8 +97,12 @@ ported class needs.
 
 ## Differences found on the way, present before 5.3
 
-- A multicast to a member whose connection is being made waits in a queue of that member's own; JGroups' bundler
-  thread makes the connection itself, and what is for the other members waits for it.
+- Each peer has a queue and a writer of its own ([Sending over `TCP`](stack-attributes.md#sending-over-tcp)). JGroups'
+  bundler thread dials and writes for all of them in turn, and what is for the other members waits for the one that is
+  slow. `bundler.max_size` bounds a frame; JGroups' bounds what it has gathered for all destinations.
+- A full queue makes the sender wait, unless the message is marked `DONT_BLOCK` or `bundler.drop_when_full` is set.
+  JGroups drops by default. What the crate's own protocols send while receiving is marked `DONT_BLOCK`, the few
+  messages JGroups leaves unmarked too, so the receiving side never waits for a peer.
 - A connection that has not said who it is is dropped after `peer_addr_read_timeout` (1 s) for the TLS handshake and
   for the address each as a whole; Java bounds each read.
 - No TLS session is resumed, so the peer's certificate is checked on every connection. JSSE resumes TLS 1.3 sessions,

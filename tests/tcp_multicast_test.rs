@@ -100,9 +100,14 @@ async fn a_member_being_dialled_holds_back_neither_the_sender_nor_the_others() {
         a.send_wire(None, &multicast(&[n])).await.unwrap();
     }
     assert!(start.elapsed() < Duration::from_millis(500), "the sender waited {:?}", start.elapsed());
-    for n in 0..100u8 {
-        assert_eq!(received(&b, &mut b_rx).await, [n]);
+    // those that waited together share a frame
+    let mut messages = Vec::new();
+    while messages.len() < 100 {
+        let (sender, bytes) = timeout(Duration::from_secs(1), b_rx.recv()).await.expect("nothing arrived").unwrap();
+        messages.extend(b.decode_received_all(sender, &bytes).into_iter().map(|(_, msg)| msg));
     }
+    let sent: Vec<Message> = (0..100).map(|n| multicast(&[n])).collect();
+    assert!(messages.iter().map(|m| &m.payload).eq(sent.iter().map(|m| &m.payload)));
     assert_eq!(b.num_connections().await, 1);
     a.stop().await;
     b.stop().await;

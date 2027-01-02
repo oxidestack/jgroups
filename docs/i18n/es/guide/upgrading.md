@@ -109,6 +109,11 @@ Cambios de comportamiento con JGroups 5.3 ([la lista](https://github.com/oxidest
   de descubrimiento, y `xmit_from_random_member` y `discard_delivered_msgs` de `NAKACK2`. Revise los valores de sus
   configuraciones. `FilePingConfig`, `FdSock2Config` y `Nakack2Config` tienen campos nuevos; constrúyalos con
   `..Default::default()`.
+- `TCP` envía a través de una cola por cada par. `send` retorna en cuanto el mensaje está en la cola, espera mientras la
+  cola de un par está llena y no falla porque falle una escritura: el mensaje se retransmite. `bundler_type`,
+  `bundler.capacity`, `bundler.max_size`, `bundler.drop_when_full`, `non_blocking_sends` y `max_send_queue`, antes
+  ignorados, ahora surten efecto; los valores por defecto de JGroups no cambian nada, salvo que
+  `bundler.drop_when_full="true"` descarta en lugar de esperar.
 - Los atributos de tiempo con sufijo de unidad (`2s`, `1m`) ahora surten efecto; antes se ignoraban y quedaba el valor
   por defecto. Igual `max_bytes` de `STABLE` con `k`, `m` o `g`. Revise los valores de sus configuraciones.
 - `NAKACK2.max_xmit_req_size` vale 1024 por defecto.

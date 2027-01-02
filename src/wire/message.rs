@@ -443,6 +443,11 @@ impl Message {
     /// for the whole batch instead of per message. `src` is written only when it differs from the batch's `src` (or
     /// when the batch's `src` is itself absent). Every header is written, the `TpHeader` included.
     pub fn write_to_no_addrs(&self, batch_src: Option<&Address>, out: &mut Vec<u8>) {
+        self.write_no_addrs_with(batch_src, None, out);
+    }
+
+    /// [`write_to_no_addrs`](Self::write_to_no_addrs) as if the message had `extra` after its own headers.
+    pub(crate) fn write_no_addrs_with(&self, batch_src: Option<&Address>, extra: Option<&(i16, HeaderValue)>, out: &mut Vec<u8>) {
         let write_src_addr = batch_src.is_none() || (self.src.is_some() && self.src.as_ref() != batch_src);
         let mut leading = 0u8;
         if write_src_addr {
@@ -453,7 +458,7 @@ impl Message {
         if write_src_addr {
             address::write_address(self.src.as_ref(), out);
         }
-        self.write_headers(None, out);
+        self.write_headers(extra, out);
         self.write_payload(out);
     }
 
