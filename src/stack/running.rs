@@ -15,7 +15,7 @@ use super::protocol_stack::{cannot_insert_below_transport, not_found, Position};
 use super::registry::{self, ProtocolClass};
 use super::{BoxFuture, BuildError, Event, Protocol};
 use crate::conf::ProtocolConfig;
-use crate::protocols::fc::receipt::{is_flow_control, Owed, Receipt, Tally};
+use crate::protocols::fc::receipt::{is_flow_control, Receipt, Tally};
 use crate::protocols::discovery::Discovery;
 use crate::protocols::gms::MembershipListener;
 use crate::transport::tcp::server::Received;
@@ -336,8 +336,8 @@ impl RunningStack {
     // ------------------------------- messages -------------------------------
 
     /// The receive task: decodes each frame, takes its messages up the stack and hands `deliver` those that come out at
-    /// the top, each with what flow control is owed once it is done with. What a protocol consumed is paid for here.
-    pub(crate) async fn run(self: Arc<Self>, mut incoming: Incoming, deliver: impl Fn(Message, Option<Owed>)) {
+    /// the top, with what flow control is owed once it is done with them. What a protocol consumed is paid for here.
+    pub(crate) async fn run(self: Arc<Self>, mut incoming: Incoming, deliver: impl Fn(Vec<(Address, Message)>, Tally)) {
         let mut next: Option<Vec<(Address, Message)>> = None;
         loop {
             let (from, mut messages) = tokio::select! {
@@ -371,23 +371,10 @@ impl RunningStack {
                     }
                 }
             }
-            let (mut out, tally) = up(&self.chain(), from, messages).await;
+            let (out, tally) = up(&self.chain(), from, messages).await;
             // with nothing to deliver, the tally is paid as it drops
-            if tally.is_empty() {
-                for (_, msg) in out {
-                    deliver(msg, None);
-                }
-            } else if out.len() == 1 {
-                if let Some((_, msg)) = out.pop() {
-                    let owed = tally.take_for(&msg);
-                    deliver(msg, owed);
-                }
-            } else if !out.is_empty() {
-                let shares = tally.share();
-                for (_, msg) in out {
-                    let owed = shares.of(&msg);
-                    deliver(msg, owed);
-                }
+            if !out.is_empty() {
+                deliver(out, tally);
             }
         }
     }

@@ -133,10 +133,6 @@ impl Tally {
         }
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.first.is_none()
-    }
-
     /// The only message of a pass, or a looped back copy: what it takes with it. The rest is paid.
     pub(crate) fn take_for(self, msg: &Message) -> Option<Owed> {
         let (sender, multicast, oob) = (msg.src.as_ref()?, msg.dest.is_none(), msg.is_flag_set(crate::wire::message::FLAG_OOB));
