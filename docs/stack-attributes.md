@@ -34,7 +34,7 @@ The rest of a protocol's attributes are checked and then ignored.
 | `FILE_PING` | `location`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join`, `remove_all_data_on_view_change`, `remove_old_coords_on_view_change`, `update_store_on_view_change`, `write_data_on_find`, `register_shutdown_hook`, `info_writer_max_writes_after_view`, `info_writer_sleep_time`, `stagger_timeout` |
 | `JDBC_PING2` | those of `FILE_PING`, `connection_driver`, `connection_url`, `connection_username`, `connection_password`, `call_insert_sp`, `insert_sp` and the `*_sql` statements |
 | `MERGE3` | `min_interval`, `max_interval`, `check_interval`, `max_participants_in_merge` |
-| `FD_SOCK2` | `bind_addr`, `external_addr`, `external_port`, `offset`, `port_range`, `min_port`, `max_port`, `client_bind_port`, `connect_timeout`, `suspect_msg_interval` |
+| `FD_SOCK2` | `bind_addr`, `external_addr`, `external_port`, `offset`, `port_range`, `min_port`, `max_port`, `client_bind_port`, `connect_timeout`, `suspect_msg_interval`, `linger` |
 | `FD_ALL3` | `timeout`, `interval` |
 | `VERIFY_SUSPECT2` | `timeout`, `num_msgs`, `use_mcast_rsps` |
 | `NAKACK2` | `xmit_interval`, `max_xmit_req_size`, `resend_last_seqno`, `resend_last_seqno_max_times` |
@@ -92,7 +92,6 @@ to that long. `ack_threshold="1"` acknowledges everything at once.
 | `TCP.message_processing_policy` | a class that decides which thread delivers a message |
 | `TCP.receive_interfaces`, `receive_on_all_interfaces` | for multicast sockets |
 | `TCP.who_has_cache_timeout` | how often the address of a member is asked for |
-| `FD_SOCK2.linger` | `SO_LINGER` of its sockets |
 | `NAKACK2.become_server_queue_size` | how many multicasts are kept while joining |
 | `NAKACK2.xmit_from_random_member`, `discard_delivered_msgs` | asks any member for a lost message instead of its sender, and keeps delivered ones for that |
 | `NAKACK2.max_rebroadcast_timeout` | how long a flush waits for the missing messages |

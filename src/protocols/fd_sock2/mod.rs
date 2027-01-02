@@ -13,7 +13,7 @@
 //! learns the cluster's name and a member's address by asking, and by taking the place of a watched member's
 //! connection and closing it makes a live member suspected, which `VERIFY_SUSPECT2` then checks over the transport.
 //!
-//! Needs `TCP`: `SHARED_LOOPBACK` has no IP address to listen on. Not ported: `linger`, the suspect history and the JMX operations.
+//! Needs `TCP`: `SHARED_LOOPBACK` has no IP address to listen on. Not ported: the suspect history and the JMX operations.
 
 mod server;
 
@@ -51,6 +51,8 @@ pub struct FdSock2Config {
     /// `external_port`: the port that goes with [`external_addr`](Self::external_addr); `0` is the bound one. It says
     /// nothing without that address, as in JGroups.
     pub external_port: u16,
+    /// `linger`: `SO_LINGER` of the connections in seconds, from 0 up; -1, the default, leaves it off.
+    pub linger: i32,
     /// `offset`: from the transport's port to the first port tried (default 100).
     pub offset: u32,
     /// `port_range`: how many further ports are tried (default 3).
@@ -73,6 +75,7 @@ impl Default for FdSock2Config {
             bind_addr: None,
             external_addr: None,
             external_port: 0,
+            linger: -1,
             offset: 100,
             port_range: 3,
             client_bind_port: 0,
@@ -109,6 +112,7 @@ impl FdSock2Config {
             out.external_addr = Some(resolved.map_err(|e| BuildError(format!("FD_SOCK2: external_addr: {e}")))?);
         }
         read(cfg, "external_port", &mut out.external_port)?;
+        read(cfg, "linger", &mut out.linger)?;
         read(cfg, "offset", &mut out.offset)?;
         read(cfg, "port_range", &mut out.port_range)?;
         read(cfg, "client_bind_port", &mut out.client_bind_port)?;
@@ -125,6 +129,11 @@ impl FdSock2Config {
             return Err(BuildError("FD_SOCK2: max_port is 0".into()));
         }
         Ok(out)
+    }
+
+    /// [`linger`](Self::linger) as a socket takes it.
+    fn linger_option(&self) -> Option<Duration> {
+        u64::try_from(self.linger).ok().map(Duration::from_secs)
     }
 
     /// `computeBindPorts`: the ports of the member whose transport is on `transport_port`.
@@ -290,8 +299,12 @@ impl FdSock2 {
             IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
             IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
         });
-        let settings =
-            Settings { connect_timeout: self.config.connect_timeout, client_bind_port: self.config.client_bind_port, external };
+        let settings = Settings {
+            connect_timeout: self.config.connect_timeout,
+            client_bind_port: self.config.client_bind_port,
+            external,
+            linger: self.config.linger_option(),
+        };
         let (incoming, mut frames) = mpsc::channel(64);
         let server = Server::bind(listen, &ports, settings, incoming)
             .await
