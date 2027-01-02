@@ -1,7 +1,7 @@
 //! Discovery protocols. `org.jgroups.protocols.Discovery` (the shared base class) is mostly out of
 //! scope — see `tcpping.rs`'s module doc comment — but its actual request/response wire behaviour
 //! (`Discovery.handle`, `TCPPING.findMembers`, with a `Responses` collector) is ported here.
-//! Anything multi-round (`num_discovery_runs > 1`) and `stagger_timeout` are out of scope; see `responses.rs`'s doc comment for why
+//! Anything multi-round (`num_discovery_runs > 1`) is out of scope; see `responses.rs`'s doc comment for why
 //! `Responses` itself is a non-blocking stand-in rather than a literal port.
 //!
 //! **`send_discovery_requests`/`handle_ping_message` take a `prot_id`**: `Discovery.java`'s own `findMembers`/`handle` are shared by every subclass, but each
@@ -12,9 +12,12 @@
 //! parameter differs; the wire logic itself is not duplicated per protocol.
 
 use std::collections::HashSet;
+use std::hash::{BuildHasher, RandomState};
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
+use crate::conf::ProtocolConfig;
 use crate::stack::BoxFuture;
 use crate::transport::Transport;
 
@@ -49,9 +52,20 @@ pub trait Discovery: Send + Sync {
     fn find_members<'a>(&'a self, cluster_name: &'a str, break_on_coord_rsp: bool, timeout: Duration) -> BoxFuture<'a, Responses>;
 }
 
+/// The `Discovery` defaults the protocols share.
+pub(crate) const DISCOVERY_RSP_EXPIRY_TIME: Duration = Duration::from_secs(60);
+pub(crate) const MAX_MEMBERS_IN_DISCOVERY_REQUEST: i32 = 500;
+
+/// A time of a `Discovery` attribute in milliseconds, `None` when left out; `Discovery.init` refuses a negative
+/// `stagger_timeout`, and no time here is one.
+pub(crate) fn millis(cfg: &ProtocolConfig, name: &str) -> Result<Option<Duration>, String> {
+    let parse = |v: &str| v.trim().parse().map(Duration::from_millis).map_err(|_| format!("invalid {name}: {v:?}"));
+    cfg.get(name).map(parse).transpose()
+}
+
 /// `Discovery.max_members_in_discovery_request`: a request names the members it is for only up to this many.
-pub(crate) fn wanted(members: &[Address]) -> Option<&[Address]> {
-    (members.len() <= 500).then_some(members)
+pub(crate) fn wanted(members: &[Address], max: i32) -> Option<&[Address]> {
+    usize::try_from(max).is_ok_and(|max| members.len() <= max).then_some(members)
 }
 
 /// `TCPPING.findMembers`, `protocols/TCPPING.java:180-211`, restricted to the parts discovery
@@ -170,12 +184,27 @@ pub(crate) struct Answers {
     pub return_entire_cache: bool,
     /// `Discovery.max_rank_to_reply`; 0 answers whatever the rank.
     pub max_rank_to_reply: usize,
+    /// `Discovery.stagger_timeout` and the transport the delayed answer goes out on; `None` answers at once.
+    pub stagger: Option<(Arc<dyn Transport>, Duration)>,
 }
 
 impl Answers {
     /// `Util.getRank`: the place in the view, 1 for the coordinator, 0 outside it.
     fn rank(&self, member: &Address) -> usize {
         self.members.iter().position(|m| m == member).map_or(0, |i| i + 1)
+    }
+
+    /// `Discovery.sendDiscoveryResponse`'s `sleep_time`: members of the view answer one after the other, the
+    /// coordinator at once; one outside it picks a time in the window.
+    fn stagger_delay(&self, local: &Address, window: Duration) -> Duration {
+        let window = window.as_millis().min(u64::MAX.into()) as u64;
+        let (rank, size) = (self.rank(local) as u64, self.members.len() as u64);
+        let millis = match rank {
+            // `Util.random(n)`: 1 to n
+            0 => RandomState::new().hash_one(0u8) % window.max(1) + 1,
+            _ => (window.saturating_mul(rank) / size).saturating_sub(window / size),
+        };
+        Duration::from_millis(millis)
     }
 
     /// The `PingData` of `member` as this node reports it.
@@ -197,14 +226,26 @@ impl Answers {
 }
 
 /// `Discovery.sendDiscoveryResponse(List<PingData>, Address)`.
+#[allow(clippy::too_many_arguments)]
 async fn send_response(
-    tcp: &dyn Transport, requester: &[PingData], list: Vec<PingData>, sender_physical: &Address, local_logical: &Address,
-    cluster_name: &str, prot_id: i16,
+    tcp: &dyn Transport, answers: &Answers, requester: &[PingData], list: Vec<PingData>, sender_physical: &Address,
+    local_logical: &Address, cluster_name: &str, prot_id: i16,
 ) {
     // Addressed to the requester's logical address (`msg.getSrc()`), which a JGroups peer checks
     // (`TP.unicastDestMismatch`) before accepting a unicast frame. Falls back to our own address when the request
     // carried no `PingData` (nothing to learn the requester's logical address from).
     let dest = requester.first().and_then(|d| d.sender.clone()).unwrap_or_else(|| local_logical.clone());
+    if let Some((transport, window)) = &answers.stagger {
+        let delay = answers.stagger_delay(local_logical, *window);
+        let (transport, physical) = (transport.clone(), sender_physical.clone());
+        let (local, cluster) = (local_logical.clone(), cluster_name.to_string());
+        // off the receive path: the sender of the request waits, nobody else
+        tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            send_response_to(&*transport, dest, list, &physical, &local, &cluster, prot_id).await;
+        });
+        return;
+    }
     send_response_to(tcp, dest, list, sender_physical, local_logical, cluster_name, prot_id).await;
 }
 
@@ -288,7 +329,7 @@ pub(crate) async fn handle_ping(
                 // JGRP-1492, JGRP-2741: one response naming this member and every member of the view whose address is
                 // known, whatever the request names
                 let list = answers.entire_cache(tcp, local_logical, local_physical).await;
-                send_response(tcp, &data, list, sender_physical, local_logical, cluster_name, prot_id).await;
+                send_response(tcp, answers, &data, list, sender_physical, local_logical, cluster_name, prot_id).await;
                 return DiscoveryEvent::RequestAnswered(data);
             }
             if answers.max_rank_to_reply > 0 && hdr.initial_discovery && answers.rank(local_logical) > answers.max_rank_to_reply {
@@ -302,7 +343,7 @@ pub(crate) async fn handle_ping(
             }
 
             let response = answers.describe(local_logical, local_logical, local_physical.clone());
-            send_response(tcp, &data, vec![response], sender_physical, local_logical, cluster_name, prot_id).await;
+            send_response(tcp, answers, &data, vec![response], sender_physical, local_logical, cluster_name, prot_id).await;
 
             DiscoveryEvent::RequestAnswered(data)
         }
