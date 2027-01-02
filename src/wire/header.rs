@@ -393,7 +393,7 @@ pub struct NakAckHeader2 {
     /// The message's sequence number (`NAKACK_MSG`, `NAKACK_XMIT_RSP`, `NAKACK_HIGHEST_SEQNO`); `-1` otherwise.
     pub seqno: i64,
     /// The original sender whose messages a retransmission request (`NAKACK_XMIT_REQ`) asks for.
-    pub sender: Option<Address>,
+    pub sender: Option<Box<Address>>,
 }
 
 /// `NakAckHeader2.MSG`: a multicast message with its sequence number.
@@ -412,7 +412,7 @@ impl NakAckHeader2 {
     }
     /// `NakAckHeader2.createXmitRequestHeader`: a retransmission request for `sender`'s messages.
     pub fn create_xmit_request_header(sender: Address) -> NakAckHeader2 {
-        NakAckHeader2 { kind: NAKACK_XMIT_REQ, seqno: -1, sender: Some(sender) }
+        NakAckHeader2 { kind: NAKACK_XMIT_REQ, seqno: -1, sender: Some(Box::new(sender)) }
     }
     /// `NakAckHeader2.createXmitResponseHeader`: the header of a retransmitted message.
     pub fn create_xmit_response_header() -> NakAckHeader2 {
@@ -431,7 +431,7 @@ impl Header for NakAckHeader2 {
     fn serialized_size(&self) -> usize {
         1 + match self.kind {
             NAKACK_MSG | NAKACK_XMIT_RSP | NAKACK_HIGHEST_SEQNO => size_long(self.seqno),
-            NAKACK_XMIT_REQ => address::size(self.sender.as_ref()),
+            NAKACK_XMIT_REQ => address::size(self.sender.as_deref()),
             _ => 0,
         }
     }
@@ -439,7 +439,7 @@ impl Header for NakAckHeader2 {
         out.write_byte(self.kind);
         match self.kind {
             NAKACK_MSG | NAKACK_XMIT_RSP | NAKACK_HIGHEST_SEQNO => write_long_compressed(self.seqno, out),
-            NAKACK_XMIT_REQ => address::write_address(self.sender.as_ref(), out),
+            NAKACK_XMIT_REQ => address::write_address(self.sender.as_deref(), out),
             _ => {}
         }
     }
@@ -451,7 +451,7 @@ fn read_nakack_header2(inp: &mut WireReader<'_>) -> WireResult<NakAckHeader2> {
     let mut sender = None;
     match kind {
         NAKACK_MSG | NAKACK_XMIT_RSP | NAKACK_HIGHEST_SEQNO => seqno = try_read_long_compressed(inp)?,
-        NAKACK_XMIT_REQ => sender = address::try_read_address(inp)?,
+        NAKACK_XMIT_REQ => sender = address::try_read_address(inp)?.map(Box::new),
         _ => {}
     }
     Ok(NakAckHeader2 { kind, seqno, sender })
@@ -1014,7 +1014,7 @@ pub enum HeaderValue {
     /// `FD_ALL3`'s heartbeat.
     Heartbeat(HeartbeatHeader),
     /// `VERIFY_SUSPECT2`'s header.
-    Verify(VerifyHeader),
+    Verify(Box<VerifyHeader>),
     /// `FD_SOCK2`'s header.
     FdSock2(Box<FdSock2Header>),
     /// `NAKACK2`'s header.
@@ -1022,11 +1022,11 @@ pub enum HeaderValue {
     /// `UNICAST3`'s header.
     Unicast(UnicastHeader3),
     /// `STABLE`'s header.
-    Stable(StableHeader),
+    Stable(Box<StableHeader>),
     /// `MERGE3`'s header.
-    Merge(MergeHeader),
+    Merge(Box<MergeHeader>),
     /// `GMS`'s header.
-    Gms(GmsHeader),
+    Gms(Box<GmsHeader>),
     /// `UFC`'s or `MFC`'s header.
     Fc(FcHeader),
     /// `FRAG2`'s header.
@@ -1135,12 +1135,12 @@ pub fn try_read_header(magic_id: i16, inp: &mut WireReader<'_>) -> WireResult<He
         MAGIC_HDR_TP => HeaderValue::Tp(read_tp_header(inp)?),
         MAGIC_HDR_PING => HeaderValue::Ping(read_ping_header(inp)?),
         MAGIC_HDR_HEARTBEAT => HeaderValue::Heartbeat(read_heartbeat_header(inp)?),
-        MAGIC_HDR_VERIFY => HeaderValue::Verify(read_verify_header(inp)?),
+        MAGIC_HDR_VERIFY => HeaderValue::Verify(Box::new(read_verify_header(inp)?)),
         MAGIC_HDR_NAKACK2 => HeaderValue::NakAck(read_nakack_header2(inp)?),
         MAGIC_HDR_UNICAST3 => HeaderValue::Unicast(read_unicast_header3(inp)?),
-        MAGIC_HDR_STABLE => HeaderValue::Stable(read_stable_header(inp)?),
-        MAGIC_HDR_MERGE => HeaderValue::Merge(read_merge_header(inp)?),
-        MAGIC_HDR_GMS => HeaderValue::Gms(read_gms_header(inp)?),
+        MAGIC_HDR_STABLE => HeaderValue::Stable(Box::new(read_stable_header(inp)?)),
+        MAGIC_HDR_MERGE => HeaderValue::Merge(Box::new(read_merge_header(inp)?)),
+        MAGIC_HDR_GMS => HeaderValue::Gms(Box::new(read_gms_header(inp)?)),
         MAGIC_HDR_FC => HeaderValue::Fc(read_fc_header(inp)?),
         MAGIC_HDR_FRAG => HeaderValue::Frag(read_frag_header(inp)?),
         MAGIC_HDR_REQUEST_CORRELATOR => HeaderValue::RequestCorrelator(read_request_correlator_header(inp)?),
@@ -1197,6 +1197,13 @@ mod tests {
         assert!(r.is_empty());
     }
 
+    /// Every message that is received has an allocation with room for its headers, and is moved with it in the
+    /// windows and queues. A variant that outgrows the common ones is boxed.
+    #[test]
+    fn a_header_is_no_larger_than_those_every_message_carries() {
+        assert!(size_of::<(i16, HeaderValue)>() <= 48, "{}", size_of::<(i16, HeaderValue)>());
+    }
+
     #[test]
     fn every_header_round_trips() {
         let u1 = Address::uuid(0x0102030405060708, 0x1112131415161718);
@@ -1208,8 +1215,8 @@ mod tests {
         roundtrip(&HeaderValue::Ping(PingHeader::new(PING_GET_MBRS_REQ).cluster_name(Some("bla"))));
         roundtrip(&HeaderValue::Ping(PingHeader::new(PING_GET_MBRS_RSP)));
         roundtrip(&HeaderValue::Heartbeat(HeartbeatHeader));
-        roundtrip(&HeaderValue::Verify(VerifyHeader { kind: VERIFY_ARE_YOU_DEAD, from: Some(u1.clone()) }));
-        roundtrip(&HeaderValue::Verify(VerifyHeader { kind: VERIFY_I_AM_NOT_DEAD, from: None }));
+        roundtrip(&HeaderValue::Verify(Box::new(VerifyHeader { kind: VERIFY_ARE_YOU_DEAD, from: Some(u1.clone()) })));
+        roundtrip(&HeaderValue::Verify(Box::new(VerifyHeader { kind: VERIFY_I_AM_NOT_DEAD, from: None })));
         roundtrip(&HeaderValue::NakAck(NakAckHeader2::create_message_header(322649)));
         roundtrip(&HeaderValue::NakAck(NakAckHeader2::create_xmit_request_header(u1.clone())));
         roundtrip(&HeaderValue::NakAck(NakAckHeader2::create_xmit_response_header()));
@@ -1218,15 +1225,15 @@ mod tests {
         roundtrip(&HeaderValue::Unicast(UnicastHeader3::create_send_first_seqno_header(100)));
         roundtrip(&HeaderValue::Unicast(UnicastHeader3::create_xmit_req_header()));
         roundtrip(&HeaderValue::Unicast(UnicastHeader3::create_close_header(7)));
-        roundtrip(&HeaderValue::Stable(StableHeader { kind: STABLE_GOSSIP, view_id: Some(vid.clone()) }));
-        roundtrip(&HeaderValue::Stable(StableHeader { kind: STABILITY, view_id: None }));
-        roundtrip(&HeaderValue::Merge(MergeHeader::create_info(vid.clone(), "A", Address::ip4(192, 168, 1, 5, 7800))));
-        roundtrip(&HeaderValue::Merge(MergeHeader::create_view_request()));
-        roundtrip(&HeaderValue::Merge(MergeHeader::create_view_response()));
-        roundtrip(&HeaderValue::Gms(GmsHeader::with_member(GMS_JOIN_REQ, u1.clone(), true)));
+        roundtrip(&HeaderValue::Stable(Box::new(StableHeader { kind: STABLE_GOSSIP, view_id: Some(vid.clone()) })));
+        roundtrip(&HeaderValue::Stable(Box::new(StableHeader { kind: STABILITY, view_id: None })));
+        roundtrip(&HeaderValue::Merge(Box::new(MergeHeader::create_info(vid.clone(), "A", Address::ip4(192, 168, 1, 5, 7800)))));
+        roundtrip(&HeaderValue::Merge(Box::new(MergeHeader::create_view_request())));
+        roundtrip(&HeaderValue::Merge(Box::new(MergeHeader::create_view_response())));
+        roundtrip(&HeaderValue::Gms(Box::new(GmsHeader::with_member(GMS_JOIN_REQ, u1.clone(), true))));
         let mut gms_merge = GmsHeader::new(GMS_MERGE_REQ);
         gms_merge.merge_id = Some(MergeId { initiator: Some(u1.clone()), id: 1 });
-        roundtrip(&HeaderValue::Gms(gms_merge));
+        roundtrip(&HeaderValue::Gms(Box::new(gms_merge)));
         roundtrip(&HeaderValue::Fc(FcHeader { kind: FC_REPLENISH }));
         roundtrip(&HeaderValue::Fc(FcHeader { kind: FC_CREDIT_REQUEST }));
         let mut frag = FragHeader::new(12345, 2, 5);

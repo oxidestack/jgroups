@@ -268,7 +268,7 @@ impl Nakack2 {
         self.tcp.remember_physical(requester.clone(), sender_physical).await;
         // whose messages are asked for: our own, or another member's that we still hold
         let original = match msg.get_header(PROT_ID_NAKACK2) {
-            Some(HeaderValue::NakAck(hdr)) => hdr.sender.as_ref().filter(|s| **s != self.local_logical),
+            Some(HeaderValue::NakAck(hdr)) => hdr.sender.as_deref().filter(|s| **s != self.local_logical),
             _ => None,
         };
         let copies: Vec<(i64, Message)> = {

@@ -114,7 +114,7 @@ fn smallest(addrs: &[&Address]) -> Address {
 fn info_msg(src: &Address, view: &View) -> Message {
     let mut msg = Message::empty(None);
     msg.src = Some(src.clone());
-    msg.put_header(PROT_ID_MERGE3, HeaderValue::Merge(MergeHeader::create_info_bare(view.view_id.clone())));
+    msg.put_header(PROT_ID_MERGE3, HeaderValue::Merge(Box::new(MergeHeader::create_info_bare(view.view_id.clone()))));
     msg
 }
 

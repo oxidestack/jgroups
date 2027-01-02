@@ -427,7 +427,7 @@ impl Gms {
         let mut get_digest_req = Message::empty(None);
         get_digest_req.set_flag(message::FLAG_OOB);
         get_digest_req.transient_flags |= message::TRANSIENT_FLAG_DONT_LOOPBACK;
-        get_digest_req.put_header(PROT_ID_GMS, HeaderValue::Gms(hdr));
+        get_digest_req.put_header(PROT_ID_GMS, HeaderValue::Gms(Box::new(hdr)));
         self.send_multicast(current_mbrs, get_digest_req).await;
         // add my own digest first: read after the request was sent, so that message is in it
         let own = self.own_digest().await;
@@ -528,7 +528,7 @@ impl Gms {
         if hdr.kind == GMS_GET_DIGEST_RSP {
             msg.set_flag(message::FLAG_NO_FC);
         }
-        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(hdr));
+        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(Box::new(hdr)));
         self.send_reliable(&physical, msg).await;
     }
 

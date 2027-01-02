@@ -315,7 +315,7 @@ impl Merge3 {
             let mut msg = Message::empty(Some(target));
             msg.src = Some(self.local_logical.clone());
             msg.transient_flags |= message::TRANSIENT_FLAG_DONT_LOOPBACK | message::TRANSIENT_FLAG_DONT_BLOCK;
-            msg.put_header(PROT_ID_MERGE3, HeaderValue::Merge(hdr.clone()));
+            msg.put_header(PROT_ID_MERGE3, HeaderValue::Merge(Box::new(hdr.clone())));
             let _ = self.tcp.send_wire(Some(&physical), &msg).await;
         }
     }
@@ -364,7 +364,7 @@ impl Merge3 {
             let Some(physical) = self.tcp.physical_for(target).await else { continue };
             let mut msg = Message::empty(Some(target.clone()));
             msg.src = Some(self.local_logical.clone());
-            msg.put_header(PROT_ID_MERGE3, HeaderValue::Merge(MergeHeader::create_view_request()));
+            msg.put_header(PROT_ID_MERGE3, HeaderValue::Merge(Box::new(MergeHeader::create_view_request())));
             let _ = self.tcp.send_wire(Some(&physical), &msg).await;
         }
 
@@ -529,7 +529,7 @@ impl Protocol for Merge3 {
                     let mut reply = Message::bytes(Some(sender.clone()), marshal_view(view.as_ref()));
                     reply.src = Some(self.local_logical.clone());
                     reply.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
-                    reply.put_header(PROT_ID_MERGE3, HeaderValue::Merge(MergeHeader::create_view_response()));
+                    reply.put_header(PROT_ID_MERGE3, HeaderValue::Merge(Box::new(MergeHeader::create_view_response())));
                     if let Some(physical) = self.tcp.physical_for(&sender).await {
                         let _ = self.tcp.send_wire(Some(&physical), &reply).await;
                     }
@@ -671,7 +671,7 @@ mod tests {
 
         let mut req = Message::empty(Some(local1.clone()));
         req.src = Some(local2.clone());
-        req.put_header(PROT_ID_MERGE3, HeaderValue::Merge(MergeHeader::create_view_request()));
+        req.put_header(PROT_ID_MERGE3, HeaderValue::Merge(Box::new(MergeHeader::create_view_request())));
         let out = m3.up_message(local2.clone(), req).await;
         assert!(out.is_none());
         // The reply went out over `SharedLoopback`'s routing table; nothing more to assert here

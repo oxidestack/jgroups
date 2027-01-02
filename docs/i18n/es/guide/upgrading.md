@@ -77,6 +77,8 @@ El código que usa el módulo `wire` o los tipos de descubrimiento cambia con é
 - Un mensaje de descubrimiento lleva una lista: `PingData::write_streamable` y `read_streamable` dejan paso a
   `discovery::marshal` y `discovery::unmarshal`, y las variantes de `DiscoveryEvent` contienen un `Vec<PingData>`.
 - `HeaderValue` tiene dos variantes nuevas: `Application`, para las cabeceras que registra una aplicación, y `FdSock2`.
+- `HeaderValue::Gms`, `Merge`, `Stable` y `Verify` contienen un `Box` con su cabecera, y `NakAckHeader2::sender` es un
+  `Option<Box<Address>>`: envuelva lo que construya en `Box::new`. La lectura de sus campos no cambia.
 - `Address` tiene una variante nueva, `IpAddressNoHost`, una `IpAddress` con puerto y sin host: un `match` exhaustivo
   sobre `Address` necesita una rama para ella.
 - `JChannel::local_address` y `physical_address`, y `ProtocolContext::local_address`, devuelven un `Address` en lugar

@@ -227,7 +227,7 @@ impl Stable {
         // JGroups does not mark it, and drops it all the same: its queue does unless told otherwise. So with the other
         // messages that the receive task sends: it does not wait for a peer.
         msg.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
-        msg.put_header(PROT_ID_STABLE, HeaderValue::Stable(StableHeader { kind: STABLE_GOSSIP, view_id: Some(view.view_id.clone()) }));
+        msg.put_header(PROT_ID_STABLE, HeaderValue::Stable(Box::new(StableHeader { kind: STABLE_GOSSIP, view_id: Some(view.view_id.clone()) })));
         let _ = self.tcp.send_wire(Some(&physical), &msg).await;
     }
 
@@ -293,7 +293,7 @@ impl Stable {
         msg.set_flag(message::FLAG_NO_RELAY);
         msg.set_flag(message::FLAG_NO_FC);
         msg.transient_flags |= message::TRANSIENT_FLAG_DONT_LOOPBACK | message::TRANSIENT_FLAG_DONT_BLOCK;
-        msg.put_header(PROT_ID_STABLE, HeaderValue::Stable(StableHeader { kind: STABILITY, view_id: Some(view_id) }));
+        msg.put_header(PROT_ID_STABLE, HeaderValue::Stable(Box::new(StableHeader { kind: STABILITY, view_id: Some(view_id) })));
         // The header carries the full `ViewId` (creator included): `STABLE.handleStabilityMessage` on a
         // JGroups peer calls `ViewId.equals`, which dereferences the creator (`ViewId.java:87`).
         let _ = self.tcp.send_wire(None, &msg).await;

@@ -1277,6 +1277,7 @@ lib::protocols::fd_sock2::server::tests::two_ends_share_one_connection_and_only_
 lib::protocols::fd_sock2::server::tests::two_ends_that_dial_at_once_keep_the_same_connection	own	-	-
 lib::wire::header::tests::an_fd_sock2_header_that_claims_more_than_it_carries_is_an_error	own	-	-
 lib::wire::header::tests::fd_sock2_headers_match_the_jar	own	-	-
+lib::wire::header::tests::a_header_is_no_larger_than_those_every_message_carries	own	-	-
 fd_sock2_socket_closing_test::socket_closing	adapted	FD_SOCK2_Test#testSocketClosing	a disconnected channel cannot connect again, so each of the 1000 runs is a new channel; the port is asked for back after each
 fd_sock2_test::a_killed_coordinator_is_suspected_and_removed	own	-	-
 fd_sock2_test::a_killed_last_member_is_suspected_and_removed	own	-	-

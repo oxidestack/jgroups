@@ -57,7 +57,7 @@ fn create_messages() -> Vec<Message> {
     let ping = PingHeader::new(PING_GET_MBRS_RSP).cluster_name(Some("demo-cluster"));
     msgs.push(with(PROT_ID_SHARED_LOOPBACK_PING, HeaderValue::Ping(ping)));
     msgs.push(with(PROT_ID_FD_ALL3, HeaderValue::Heartbeat(HeartbeatHeader)));
-    msgs.push(with(PROT_ID_MERGE3, HeaderValue::Merge(MergeHeader::create_view_response())));
+    msgs.push(with(PROT_ID_MERGE3, HeaderValue::Merge(Box::new(MergeHeader::create_view_response()))));
     msgs.extend((6..=10).map(unicast));
     for m in &mut msgs {
         m.put_header(PROT_ID_TP, HeaderValue::Tp(TpHeader::new("demo-cluster")));

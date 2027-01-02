@@ -307,7 +307,7 @@ async fn control_messages_are_marked_dont_block_as_jgroups_marks_them() {
     multicast.up_message(from.clone(), request).await;
 
     let verify = VerifySuspect2::new(us.clone(), dynamic.clone(), VerifySuspect2Config::default());
-    let ask = HeaderValue::Verify(VerifyHeader { kind: VERIFY_ARE_YOU_DEAD, from: Some(peer.clone()) });
+    let ask = HeaderValue::Verify(Box::new(VerifyHeader { kind: VERIFY_ARE_YOU_DEAD, from: Some(peer.clone()) }));
     verify.up_message(from.clone(), received(PROT_ID_VERIFY_SUSPECT2, ask)).await;
     verify.suspect(vec![peer.clone()]).await;
 
@@ -322,7 +322,7 @@ async fn control_messages_are_marked_dont_block_as_jgroups_marks_them() {
     merge.set_gms(gms);
     merge.on_view_change(&view.members).await;
     merge.send_info().await;
-    merge.up_message(from.clone(), received(PROT_ID_MERGE3, HeaderValue::Merge(MergeHeader::create_view_request()))).await;
+    merge.up_message(from.clone(), received(PROT_ID_MERGE3, HeaderValue::Merge(Box::new(MergeHeader::create_view_request())))).await;
     merge.stop().await;
 
     let mut java: BTreeMap<String, BTreeSet<bool>> = BTreeMap::new();

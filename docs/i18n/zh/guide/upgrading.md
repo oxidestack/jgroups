@@ -63,6 +63,8 @@ JGroups 5.3 的线路格式与 5.2 不兼容：`0.2.0` 使用新格式，因此�
 - 发现消息携带一个列表：`PingData::write_streamable` 和 `read_streamable` 由 `discovery::marshal` 和
   `discovery::unmarshal` 取代，`DiscoveryEvent` 的各变体持有 `Vec<PingData>`。
 - `HeaderValue` 新增两个变体：用于应用注册的消息头的 `Application`，以及 `FdSock2`。
+- `HeaderValue::Gms`、`Merge`、`Stable` 和 `Verify` 现在以 `Box` 持有各自的消息头，`NakAckHeader2::sender` 的类型为
+  `Option<Box<Address>>`：构造时请用 `Box::new` 包装。读取字段的方式不变。
 - `Address` 新增变体 `IpAddressNoHost`，即只有端口、没有主机的 `IpAddress`：对 `Address` 做穷尽 `match` 的代码需要为它
   增加一个分支。
 - `JChannel::local_address`、`physical_address` 和 `ProtocolContext::local_address` 返回 `Address` 而不是 `&Address`：

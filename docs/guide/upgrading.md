@@ -72,6 +72,8 @@ Code that uses the wire module or the discovery types changes with it:
 - A discovery message carries a list: `PingData::write_streamable` and `read_streamable` give way to
   `discovery::marshal` and `discovery::unmarshal`, and `DiscoveryEvent`'s variants hold a `Vec<PingData>`.
 - `HeaderValue` has two new variants: `Application`, for headers an application registers, and `FdSock2`.
+- `HeaderValue::Gms`, `Merge`, `Stable` and `Verify` hold a `Box` of their header, and `NakAckHeader2::sender` is an
+  `Option<Box<Address>>`: wrap what you build in `Box::new`. Reading their fields is unchanged.
 - `Address` has a new variant, `IpAddressNoHost`, an `IpAddress` with a port and no host: an exhaustive `match` on
   `Address` needs an arm for it.
 - `JChannel::local_address` and `physical_address`, and `ProtocolContext::local_address`, return an `Address` instead
