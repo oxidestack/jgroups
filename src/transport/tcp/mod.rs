@@ -110,6 +110,11 @@ pub struct SocketSettings {
     pub send_buf_size: usize,
     /// `BasicTCP.recv_buf_size` in bytes; `0` leaves the system's.
     pub recv_buf_size: usize,
+    /// `BasicTCP.max_length`: a connection that announces a longer frame is closed; `0` takes any length.
+    pub max_length: usize,
+    /// `TCP.log_accept_error`: whether a connection that could not be accepted is recorded; `None` is the default,
+    /// that it is.
+    pub log_accept_error: Option<bool>,
     /// `BasicTCP.linger`: `SO_LINGER`, set when more than zero seconds.
     pub linger: Option<Duration>,
     /// `BasicTCP.peer_addr_read_timeout`: how long an accepted connection may take to say who it is; `None` is the
@@ -166,6 +171,8 @@ impl SocketSettings {
             logical_addr_cache_reaper_interval: time("logical_addr_cache_reaper_interval")?,
             external_addr,
             external_port,
+            max_length: size("max_length")?,
+            log_accept_error: cfg.get("log_accept_error").map(crate::conf::convert::parse_bool),
             send_buf_size: size("send_buf_size")?,
             recv_buf_size: size("recv_buf_size")?,
             linger,
@@ -353,6 +360,8 @@ impl Tcp {
         let (server, up_rx) =
             TcpServer::bind_external(sockets, config.bind_addr, config.bind_port, config.port_range, config.use_acks, options, external)
                 .await?;
+        server.set_max_length(settings.max_length);
+        server.set_log_accept_error(settings.log_accept_error.unwrap_or(true));
         if let Some(limit) = settings.peer_addr_read_timeout {
             server.set_peer_addr_read_timeout(limit);
         }

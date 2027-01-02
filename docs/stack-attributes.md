@@ -27,7 +27,7 @@ The rest of a protocol's attributes are checked and then ignored.
 | Protocol | Attributes that act |
 |---|---|
 | every protocol | `id` |
-| `TCP` | `bind_addr`, `bind_port`, `port_range`, `external_addr`, `external_port`, `sock_conn_timeout`, `tcp_nodelay`, `send_buf_size`, `recv_buf_size`, `linger`, `use_acks`, `peer_addr_read_timeout`, `rtt.enabled`, `rtt.oob`, `logical_addr_cache_max_size`, `logical_addr_cache_expiration`, `logical_addr_cache_reaper_interval`, and `bundler.max_size`, which `frag_size` is checked against |
+| `TCP` | `bind_addr`, `bind_port`, `port_range`, `external_addr`, `external_port`, `sock_conn_timeout`, `tcp_nodelay`, `send_buf_size`, `recv_buf_size`, `linger`, `max_length`, `log_accept_error`, `use_acks`, `peer_addr_read_timeout`, `rtt.enabled`, `rtt.oob`, `logical_addr_cache_max_size`, `logical_addr_cache_expiration`, `logical_addr_cache_reaper_interval`, and `bundler.max_size`, which `frag_size` is checked against |
 | `SHARED_LOOPBACK` | `bundler.max_size`, as for `TCP` |
 | `TCPPING` | `initial_hosts`, `initial_hosts_file`, `port_range`, `max_dynamic_hosts`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join` |
 | `DNS_PING` | `dns_query`, `dns_record_type`, `dns_address`, `probe_transport_ports`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join` |
@@ -72,7 +72,7 @@ to that long. `ack_threshold="1"` acknowledges everything at once.
 | `buffered_input_stream_size`, `buffered_output_stream_size` | the buffers of Java's streams |
 | `diag.*` | JGroups's diagnostics server is not ported: nothing listens |
 | `stats`, `msg_stats.enabled`, `rtt.num_reqs`, `rtt.size`, `rtt.timeout`, `num_prev_mbrs`, `num_prev_views` | what JMX shows and starts |
-| `level`, `log_*`, `suppress_time_*`, `print_local_addr`, `print_physical_addrs`, `print_view_details` | what Java logs and prints |
+| `level`, `log_*` other than `TCP.log_accept_error`, `suppress_time_*`, `print_local_addr`, `print_physical_addrs`, `print_view_details` | what Java logs and prints |
 | `ergonomics`, `policies`, `after_creation_hook`, `local_transport_class`, `msg_factory_class`, `datasource_injecter_class` | Java classes and hooks |
 | `xmit_table_*` | the layout of Java's retransmission table |
 | `NAKACK2.use_mcast_xmit`, `use_mcast_xmit_req` | `TCP` has no multicast |
@@ -86,7 +86,6 @@ to that long. `ack_threshold="1"` acknowledges everything at once.
 
 | Attribute | What JGroups does with it |
 |---|---|
-| `TCP.max_length` | refuses a frame longer than this |
 | `TCP.conn_expire_time`, `reaper_interval` | closes connections idle for that long |
 | `TCP.client_bind_addr`, `client_bind_port`, `defer_client_bind_addr` | the local address of an outgoing connection |
 | `TCP.message_processing_policy` | a class that decides which thread delivers a message |

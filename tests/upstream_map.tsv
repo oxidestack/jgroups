@@ -1470,3 +1470,5 @@ lib::protocols::discovery::dns_ping::tests::an_srv_record_is_asked_on_its_own_po
 lib::protocols::discovery::resolver::server::tests::the_hosts_name_servers_are_those_of_resolv_conf	own	-	-
 lib::protocols::discovery::resolver::server::tests::a_dns_address_without_a_port_is_asked_on_53	own	-	-
 dns_ping_srv_test::a_long_answer_comes_over_tcp_and_is_bounded	own	-	-
+tcp_attributes_test::a_frame_longer_than_max_length_closes_its_connection	own	-	-
+tcp_attributes_test::log_accept_error_false_silences_a_refused_connection	own	-	-

@@ -228,3 +228,12 @@ num_msgs=2,use_mcast_rsps=true	asked	[I_AM_NOT_DEAD] to all flags=0
 num_msgs=2,use_mcast_rsps=true	asked	[I_AM_NOT_DEAD] to all flags=0
 num_msgs=2,use_mcast_rsps=true	suspect	[ARE_YOU_DEAD] to peer flags=0
 num_msgs=2,use_mcast_rsps=true	suspect	[ARE_YOU_DEAD] to peer flags=0
+discard_delivered_msgs=true,xmit_from_random_member=false	resent	-
+discard_delivered_msgs=true,xmit_from_random_member=false	asks	peer
+discard_delivered_msgs=false,xmit_from_random_member=false	resent	1:from=peer:to=other 2:from=peer:to=other 3:from=peer:to=other
+discard_delivered_msgs=false,xmit_from_random_member=false	asks	peer
+discard_delivered_msgs=true,xmit_from_random_member=true	resent	1:from=peer:to=other 2:from=peer:to=other 3:from=peer:to=other
+discard_delivered_msgs=true,xmit_from_random_member=true	asks	other peer
+max_length=0	frame 2000	open
+max_length=1000	frame 1000	open
+max_length=1000	frame 1001	closed
