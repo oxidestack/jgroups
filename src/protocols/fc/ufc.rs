@@ -182,6 +182,20 @@ impl Protocol for Ufc {
         msg.dest.is_none()
     }
 
+    fn down_now(&self, msg: &mut Arc<Message>) -> bool {
+        let Some(dest) = &msg.dest else { return true };
+        let length = msg.length() as i64;
+        if length == 0
+            || msg.is_flag_set(message::FLAG_NO_FC)
+            || (msg.is_transient_flag_set(message::TRANSIENT_FLAG_DONT_LOOPBACK) && self.local.is(dest))
+            || !self.running.load(Ordering::SeqCst)
+        {
+            return true;
+        }
+        // not a member: nobody to wait for
+        self.sent.lock().get(dest).is_none_or(|credit| credit.try_decrement(length))
+    }
+
     /// `FlowControl.down(Message)`, `FlowControl.java:205-231`, narrowed to UFC's
     /// `handleMulticastMessage()=false` (a multicast message is never processed here).
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {

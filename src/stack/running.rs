@@ -411,10 +411,24 @@ impl RunningStack {
     }
 
     async fn send_below(&self, links: &Links, below: usize, msg: Message) -> std::io::Result<Tally> {
+        // A sender that never has to wait still lets the tasks of its thread run: the receive task may be one.
+        tokio::task::coop::consume_budget().await;
+        let mut tally = Tally::default();
+        let mut msg = Arc::new(msg);
+        let Some(at) = down_now(&links.chain[..below], &mut msg, &mut tally) else {
+            let mut waiting = Vec::new();
+            if !links.transport.send_now(&msg, &mut waiting) {
+                send_all(&*links.transport, msg.dest.clone(), std::slice::from_ref(&*msg)).await?;
+            }
+            for peer in waiting {
+                links.transport.send_wire(Some(&peer), &msg).await?;
+            }
+            return Ok(tally);
+        };
+        let msg = Arc::unwrap_or_clone(msg);
         // every fragment `FRAG2` makes keeps the destination
         let dest = msg.dest.clone();
-        let mut tally = Tally::default();
-        let below = &links.chain[..below];
+        let below = &links.chain[..=at];
         // With flow control under a protocol that fans out, each fragment goes to the wire before the next one asks
         // for credits: the receiver returns none for what it has not been sent.
         let split = below.iter().rposition(|e| e.fans_out).filter(|at| below[..*at].iter().any(|e| e.flow));
@@ -547,6 +561,27 @@ fn batches(messages: impl Iterator<Item = (Address, Message)>) -> Vec<(Address, 
         }
     }
     out.into_iter().map(|(s, b, _)| (s, b)).collect()
+}
+
+/// Takes a message down `chain` from its top as far as it goes without waiting. Returns the index of the protocol to
+/// wait for, which has not seen the message; `None` when it is through.
+fn down_now(chain: &[Arc<Entry>], msg: &mut Arc<Message>, tally: &mut Tally) -> Option<usize> {
+    for (at, e) in chain.iter().enumerate().rev().filter(|(_, e)| !e.silent) {
+        if e.application {
+            return Some(at);
+        }
+        if e.protocol.passes_down(msg) {
+            continue;
+        }
+        if !e.protocol.down_now(msg) {
+            return Some(at);
+        }
+        // a unicast comes this way only to another member: nothing of it is looped back
+        if msg.dest.is_none() {
+            count_down(e, msg, tally);
+        }
+    }
+    None
 }
 
 /// Takes a message down through `entries`, given top first; what comes out goes to the transport.
@@ -701,6 +736,9 @@ impl Transport for TransportBelow {
             Some(transport) => Box::pin(async move { self.send_through(&transport, physical_dest, msg).await }),
             None => self.send_through(&self.transport, physical_dest, msg),
         }
+    }
+    fn send_now(&self, msg: &Message, waiting: &mut Vec<Address>) -> bool {
+        !self.follow && self.chain_below().is_none() && self.transport.send_now(msg, waiting)
     }
     fn send_queue(&self) -> Option<(usize, usize)> {
         self.current().as_ref().unwrap_or(&self.transport).send_queue()

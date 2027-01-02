@@ -99,6 +99,12 @@ impl Credit {
         decrement(&mut st.credits_left, credits)
     }
 
+    /// [`decrement_if_enough_credits`](Self::decrement_if_enough_credits) without a wait.
+    pub(crate) fn try_decrement(&self, credits: i64) -> bool {
+        let mut st = self.state.lock();
+        !st.done && decrement(&mut st.credits_left, credits)
+    }
+
     /// `Credit.decrementAndGet(long, long, long)`, `Credit.java:81-95` — the receiver side: always
     /// decrements (clamped at 0), and once the remaining credit drops to/below `min_credits`,
     /// refills to `max_credits` and returns how much to replenish (0 if no replenishment is due

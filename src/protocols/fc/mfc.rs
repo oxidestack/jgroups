@@ -185,6 +185,15 @@ impl Protocol for Mfc {
         msg.dest.is_some()
     }
 
+    fn down_now(&self, msg: &mut Arc<Message>) -> bool {
+        let length = msg.length() as i64;
+        msg.dest.is_some()
+            || length == 0
+            || msg.is_flag_set(message::FLAG_NO_FC)
+            || !self.running.load(Ordering::SeqCst)
+            || self.credits.try_decrement(length)
+    }
+
     /// `FlowControl.down(Message)`, narrowed to MFC's `handleMulticastMessage()=true`: only a
     /// multicast (`dest == null`) message is ever processed.
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {

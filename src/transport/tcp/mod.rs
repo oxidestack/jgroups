@@ -434,9 +434,15 @@ impl Tcp {
     /// those without a connection, and one lookup for those without an address. A dial holds back neither the caller
     /// nor the other members: what is for a peer being dialled waits for it in a queue of its own.
     async fn send_to_members(&self, msg: &Message, header: Option<&TransportHeader>) {
+        let targets = self.targets(msg);
+        self.outgoing.send_to_all(&targets, msg, header).await;
+    }
+
+    /// The physical addresses a multicast goes to. Those it has none for are asked for.
+    fn targets(&self, msg: &Message) -> Vec<Address> {
         let sender = msg.src.as_ref();
         let members = self.members.read().unwrap_or_else(|e| e.into_inner()).clone();
-        let mut targets = Vec::new();
+        let mut targets = Vec::with_capacity(members.as_ref().map_or(0, |m| m.len()));
         let mut missing = Vec::new();
         {
             let cache = self.logical_addr_cache.lock();
@@ -455,13 +461,13 @@ impl Tcp {
             }
         }
         targets.retain(|t| t != self.local_address());
-        self.outgoing.send_to_all(&targets, msg, header).await;
         if !missing.is_empty() {
             let finder = self.lookup.lock().unwrap_or_else(|e| e.into_inner()).ask_all();
             if let Some(finder) = finder {
                 tokio::spawn(finder(missing));
             }
         }
+        targets
     }
 
     /// `TP.down(VIEW_CHANGE)` and `BasicTCP.down(VIEW_CHANGE)`: takes the view's members, and closes the connections to
@@ -638,6 +644,21 @@ impl Transport for Tcp {
     }
     fn send_wire<'a>(&'a self, physical_dest: Option<&'a Address>, msg: &'a Message) -> BoxFuture<'a, std::io::Result<()>> {
         Box::pin(async move { Tcp::send_wire(self, physical_dest, msg).await })
+    }
+    fn send_now(&self, msg: &Message, waiting: &mut Vec<Address>) -> bool {
+        let header = self.header.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let header = header.as_deref();
+        let Some(dest) = &msg.dest else {
+            return self.outgoing.send_to_all_now(&self.targets(msg), msg, header, waiting);
+        };
+        let Some(peer) = self.logical_addr_cache.lock().get(dest).cloned() else { return false };
+        if peer == *self.local_address() {
+            return false;
+        }
+        if !self.outgoing.send_now(&peer, msg, header) {
+            waiting.push(peer);
+        }
+        true
     }
     fn decode_received(&self, sender: Address, bytes: &[u8]) -> Option<UpMessage> {
         Tcp::decode_received(self, sender, bytes)

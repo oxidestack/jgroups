@@ -103,7 +103,7 @@ struct State {
     next_seqno: i64,
     /// `NAKACK2.local_xmit_table` / `xmit_table.get(local_addr)`: our own sent messages, so we can
     /// answer an `XMIT_REQ` about them.
-    sent: Table<Message>,
+    sent: Table<Arc<Message>>,
     /// `NAKACK2.xmit_table`, one receive window per remote sender (own entry excluded — see the
     /// module doc comment: local loopback never reaches this protocol).
     received: HashMap<Address, Table<Message>>,
@@ -197,21 +197,26 @@ impl Nakack2 {
         self.config.discard_delivered_msgs && !self.config.xmit_from_random_member
     }
 
-    /// `NAKACK2.send`, `NAKACK2.java`'s send path, this protocol's `down_message`.
-    async fn handle_down(&self, mut msg: Message) -> Option<Message> {
+    /// `NAKACK2.send`: gives a reliable multicast its seqno and keeps it for those that miss it. What is kept is the
+    /// message that goes on, not a copy.
+    fn number(&self, msg: &mut Arc<Message>) {
         if msg.dest.is_some() || msg.is_flag_set(message::FLAG_NO_RELIABILITY) {
-            return Some(msg); // not a reliable multicast — not our concern (UNICAST3's or nobody's)
+            return; // not a reliable multicast — not our concern (UNICAST3's or nobody's)
         }
-        if msg.src.is_none() {
-            msg.src = Some(self.local_logical.clone());
-        }
+        let numbered = Arc::make_mut(msg);
+        numbered.src.get_or_insert_with(|| self.local_logical.clone());
         let mut st = self.state.lock();
         st.next_seqno += 1;
         let seqno = st.next_seqno;
-        msg.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_message_header(seqno)));
+        numbered.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_message_header(seqno)));
         st.sent.add(seqno, msg.clone());
         st.skip_next_resend = self.config.resend_last_seqno; // LastSeqnoResender.skipNext, NAKACK2.java:868-869
-        Some(msg)
+    }
+
+    async fn handle_down(&self, msg: Message) -> Option<Message> {
+        let mut msg = Arc::new(msg);
+        self.number(&mut msg);
+        Some(Arc::unwrap_or_clone(msg))
     }
 
     /// `NAKACK2.handleMessage`, `NAKACK2.java:881-908`, minus the loopback branch (own multicasts never reach this
@@ -268,10 +273,20 @@ impl Nakack2 {
         };
         let copies: Vec<(i64, Message)> = {
             let st = self.state.lock();
-            let Some(held) = original.map_or(Some(&st.sent), |sender| st.received.get(sender)) else { return };
+            let received = match original {
+                Some(sender) => match st.received.get(sender) {
+                    Some(table) => Some(table),
+                    None => return,
+                },
+                None => None,
+            };
+            let held = |seqno| match received {
+                Some(table) => table.get(seqno),
+                None => st.sent.get(seqno).map(|m| &**m),
+            };
             // an OOB message of another member leaves a placeholder without a header, which is not resent
             let resendable = |m: &&Message| m.get_header(PROT_ID_NAKACK2).is_some();
-            missing.to_vec().into_iter().filter_map(|sq| held.get(sq).filter(resendable).cloned().map(|m| (sq, m))).collect()
+            missing.to_vec().into_iter().filter_map(|sq| held(sq).filter(resendable).cloned().map(|m| (sq, m))).collect()
         };
         let Some(physical) = self.tcp.physical_for(&requester).await else { return };
         for (seqno, mut copy) in copies {
@@ -527,8 +542,10 @@ impl Nakack2 {
     /// both in `xmit_table`). `None` when no table exists.
     pub async fn window(&self, sender: &Address) -> Option<(i64, i64, i64)> {
         let st = self.state.lock();
-        let t = if *sender == self.local_logical { Some(&st.sent) } else { st.received.get(sender) };
-        t.map(|t| (t.low(), t.highest_delivered(), t.highest_received()))
+        fn marks<T: Clone>(t: &Table<T>) -> (i64, i64, i64) {
+            (t.low(), t.highest_delivered(), t.highest_received())
+        }
+        if *sender == self.local_logical { Some(marks(&st.sent)) } else { st.received.get(sender).map(marks) }
     }
 
     /// `NAKACK2.up(Event.STABLE)` -> `stable(Digest)` (`NAKACK2.java`'s `Event.STABLE` case at the
@@ -617,6 +634,11 @@ impl Protocol for Nakack2 {
 
     fn passes_down(&self, msg: &Message) -> bool {
         msg.dest.is_some()
+    }
+
+    fn down_now(&self, msg: &mut Arc<Message>) -> bool {
+        self.number(msg);
+        true
     }
 
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {
@@ -1153,7 +1175,7 @@ mod tests {
         for _ in 0..rounds {
             for (_, list) in b.nakack2.xmit_requests().await {
                 for seqno in list.to_vec() {
-                    let stored = a.nakack2.state.lock().sent.get(seqno).cloned();
+                    let stored = a.nakack2.state.lock().sent.get(seqno).cloned().map(Arc::unwrap_or_clone);
                     if let Some(msg) = stored {
                         b.nakack2.up_message(a.tcp.local_address().clone(), msg).await;
                     }

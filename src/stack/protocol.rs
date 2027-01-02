@@ -2,6 +2,7 @@
 
 use std::any::Any;
 use std::future::ready;
+use std::sync::Arc;
 
 use super::{BoxFuture, BuildError};
 use crate::wire::address::Address;
@@ -167,6 +168,14 @@ pub trait Protocol: Any + Send + Sync {
             Some(base) => base.down_message(msg),
             None => Box::pin(ready(Some(msg))),
         }
+    }
+
+    /// [`down_message`](Self::down_message) when it has nothing to wait for. True: `msg` is what goes on, which the
+    /// protocol may have kept too, so a change of it from here on is made to a copy ([`Arc::make_mut`]). False:
+    /// nothing has happened, and `down_message` is called. Asked of the ported protocols only.
+    #[doc(hidden)]
+    fn down_now(&self, _msg: &mut Arc<Message>) -> bool {
+        false
     }
 
     /// Whether [`down_fanout`](Self::down_fanout) is called in place of [`down_message`](Self::down_message). Asked

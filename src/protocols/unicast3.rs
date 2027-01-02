@@ -35,6 +35,7 @@
 //! start — including a dropped first message) asks for a resend via `SEND_FIRST_SEQNO`
 //! (`getReceiverEntry`, `UNICAST3.java:944-976`) instead of accepting it.
 
+use std::collections::hash_map::Entry;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -145,7 +146,7 @@ enum ConnState {
 struct SendConn {
     conn_id: i16,
     seqno: i64,
-    sent: Table<Message>,
+    sent: Table<Arc<Message>>,
     state: ConnState,
     /// `Entry.timestamp`/`age()`, `UNICAST3.java:1391-1405`: last time this entry's `state` changed
     /// or new data was sent/received on it — what `close_idle_connections`/
@@ -356,25 +357,28 @@ impl Unicast3 {
     /// branch (`crate::transport::tp::decide_send` already handles local loopback before this
     /// protocol ever sees the message — see `protocols::nakack2`'s module doc comment for the same
     /// point about multicast).
-    async fn handle_down(&self, mut msg: Message) -> Option<Message> {
-        let Some(dest) = msg.dest.clone() else { return Some(msg) };
+    ///
+    /// The message kept until it is acknowledged is the one that goes on, not a copy.
+    fn number(&self, msg: &mut Arc<Message>) {
+        let Some(dest) = msg.dest.clone() else { return };
         if msg.is_flag_set(message::FLAG_NO_RELIABILITY) {
-            return Some(msg);
+            return;
         }
-        if msg.src.is_none() {
-            msg.src = Some(self.local_logical.clone());
-        }
+        let numbered = Arc::make_mut(msg);
+        numbered.src.get_or_insert_with(|| self.local_logical.clone());
         let mut st = self.state.lock();
-        if !st.send_conns.contains_key(&dest) {
-            let conn_id = st.next_conn_id;
-            st.next_conn_id = st.next_conn_id.wrapping_add(1);
-            let mut conn = SendConn::new(conn_id);
-            if !self.config.max_retransmit_time.is_zero() && !st.members.contains(&dest) {
-                conn.non_member_until = Some(conn.last_update + self.config.max_retransmit_time);
+        let State { send_conns, next_conn_id, members, .. } = &mut *st;
+        let entry = match send_conns.entry(dest) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(slot) => {
+                let mut conn = SendConn::new(*next_conn_id);
+                *next_conn_id = next_conn_id.wrapping_add(1);
+                if !self.config.max_retransmit_time.is_zero() && !members.contains(slot.key()) {
+                    conn.non_member_until = Some(conn.last_update + self.config.max_retransmit_time);
+                }
+                slot.insert(conn)
             }
-            st.send_conns.insert(dest.clone(), conn);
-        }
-        let entry = st.send_conns.get_mut(&dest).unwrap();
+        };
         // `getSenderEntry`, `UNICAST3.java:978-990`: sending fresh data to a `Closing` connection
         // reopens it.
         entry.close_non_member();
@@ -383,13 +387,16 @@ impl Unicast3 {
             entry.touch();
         }
         entry.seqno += 1;
-        let seqno = entry.seqno;
-        let conn_id = entry.conn_id;
-        let first = seqno == 1;
-        msg.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_data_header(seqno, conn_id, first)));
+        let (seqno, first) = (entry.seqno, entry.seqno == 1);
+        numbered.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_data_header(seqno, entry.conn_id, first)));
         entry.sent.add(seqno, msg.clone());
         entry.used = !self.config.conn_expiry_timeout.is_zero();
-        Some(msg)
+    }
+
+    async fn handle_down(&self, msg: Message) -> Option<Message> {
+        let mut msg = Arc::new(msg);
+        self.number(&mut msg);
+        Some(Arc::unwrap_or_clone(msg))
     }
 
     /// `UNICAST3.up(MessageBatch)`, and `up(Message)` for a batch of one. Returns the messages that are not this
@@ -550,7 +557,7 @@ impl Unicast3 {
         let copies: Vec<Message> = {
             let st = self.state.lock();
             let Some(entry) = st.send_conns.get(&requester) else { return };
-            missing.to_vec().into_iter().filter_map(|sq| entry.sent.get(sq).cloned()).collect()
+            missing.to_vec().into_iter().filter_map(|sq| entry.sent.get(sq).map(|m| Message::clone(m))).collect()
         };
         let Some(physical) = self.tcp.physical_for(&requester).await else { return };
         for mut copy in copies {
@@ -568,7 +575,7 @@ impl Unicast3 {
             let Some(entry) = st.send_conns.get(&requester) else { return };
             entry.sent.get(entry.sent.low() + 1).cloned()
         };
-        let Some(mut msg) = candidate else { return };
+        let Some(mut msg) = candidate.map(Arc::unwrap_or_clone) else { return };
         if let Some(HeaderValue::Unicast(h)) = msg.get_header(PROT_ID_UNICAST3) {
             let mut nh = h.clone();
             nh.first = true;
@@ -678,7 +685,7 @@ impl Unicast3 {
         // Sender side: only the *highest sent* message, and only if highest acked < highest sent
         // and neither moved since the previous run (the receiver acks the highest it has, so
         // resending that one is enough to make it ack, or to ask for a first seqno).
-        let resends: Vec<(Address, Message)> = {
+        let resends: Vec<(Address, Arc<Message>)> = {
             let mut st = self.state.lock();
             let mut out = Vec::new();
             for (dest, entry) in st.send_conns.iter_mut() {
@@ -981,6 +988,15 @@ impl ViewListener for Unicast3 {
 }
 
 impl Protocol for Unicast3 {
+    fn passes_down(&self, msg: &Message) -> bool {
+        msg.dest.is_none()
+    }
+
+    fn down_now(&self, msg: &mut Arc<Message>) -> bool {
+        self.number(msg);
+        true
+    }
+
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {
         Box::pin(async move { self.handle_down(msg).await })
     }
@@ -1474,7 +1490,7 @@ mod tests {
         for _ in 0..rounds {
             for (_, list) in b.unicast3.xmit_requests().await {
                 for seqno in list.to_vec() {
-                    let stored = a.unicast3.state.lock().send_conns[&b.unicast3.local_logical].sent.get(seqno).cloned();
+                    let stored = a.unicast3.state.lock().send_conns[&b.unicast3.local_logical].sent.get(seqno).cloned().map(Arc::unwrap_or_clone);
                     if let Some(msg) = stored {
                         b.unicast3.up_message(a.tcp.local_address().clone(), msg).await;
                     }

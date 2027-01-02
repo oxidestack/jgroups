@@ -149,6 +149,12 @@ impl CreditMap {
         decrement(&mut st, credits)
     }
 
+    /// [`decrement`](Self::decrement) without a wait.
+    pub(crate) fn try_decrement(&self, credits: i64) -> bool {
+        let mut st = self.state.lock();
+        !st.done && decrement(&mut st, credits)
+    }
+
     /// `CreditMap.replenish(Address, long)`.
     pub async fn replenish(&self, sender: &Address, new_credits: i64) {
         let woke = {

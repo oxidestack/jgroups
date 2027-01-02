@@ -203,6 +203,34 @@ impl Outgoing {
         }
     }
 
+    /// [`send`](Self::send) without a wait: false when the message has to wait for room.
+    pub(super) fn send_now(self: &Arc<Self>, peer: &Address, msg: &Message, header: Option<&TransportHeader>) -> bool {
+        self.queue_now(peer, msg, header, bundler::size(msg, header))
+    }
+
+    /// [`send_to_all`](Self::send_to_all) without a wait, for a message not worth sharing a frame; the peers it has to
+    /// wait for are added to `waiting`. False, with nothing done, for a larger one.
+    pub(super) fn send_to_all_now(
+        self: &Arc<Self>, peers: &[Address], msg: &Message, header: Option<&TransportHeader>, waiting: &mut Vec<Address>,
+    ) -> bool {
+        let size = bundler::size(msg, header);
+        if size >= SHARED && peers.len() > 1 {
+            return false;
+        }
+        waiting.extend(peers.iter().filter(|peer| !self.queue_now(peer, msg, header, size)).cloned());
+        true
+    }
+
+    fn queue_now(self: &Arc<Self>, peer: &Address, msg: &Message, header: Option<&TransportHeader>, size: usize) -> bool {
+        if self.stopped.load(Ordering::SeqCst) {
+            return true;
+        }
+        let dont_block = msg.is_transient_flag_set(TRANSIENT_FLAG_DONT_BLOCK);
+        let most = if dont_block { QUEUE_BYTES + RESERVE } else { QUEUE_BYTES };
+        // what is not queued here is offered again, or dropped, by `queue`
+        matches!(self.offer(&self.lane(peer), msg, header, size, None, self.room(size), most), Offer::Queued)
+    }
+
     async fn queue(
         self: &Arc<Self>, peer: &Address, msg: &Message, header: Option<&TransportHeader>, size: usize, shared: Option<&Arc<(Vec<u8>, usize)>>,
     ) {
