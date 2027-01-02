@@ -48,6 +48,8 @@ struct Probe {
     seen: Seen,
     blocked: Mutex<HashSet<Address>>,
     drop_mcast: AtomicBool,
+    /// Loses a unicast that is not the first of its connection. One that is makes the receiver ask for the
+    /// connection's first number (`SEND_FIRST_SEQNO`) and not for a retransmission (`XMIT_REQ`).
     drop_ucast: AtomicBool,
 }
 
@@ -79,7 +81,7 @@ impl Protocol for Probe {
                 self.seen.lock().unwrap().entry(format!("{name}.{dir}")).or_default().insert(msg.flags);
                 lost |= match header {
                     HeaderValue::NakAck(h) if h.kind == 1 => self.drop_mcast.swap(false, Ordering::SeqCst),
-                    HeaderValue::Unicast(h) if h.kind == 0 => self.drop_ucast.swap(false, Ordering::SeqCst),
+                    HeaderValue::Unicast(h) if h.kind == 0 && !h.first => self.drop_ucast.swap(false, Ordering::SeqCst),
                     _ => false,
                 };
             }
@@ -137,7 +139,15 @@ async fn messages(channels: &[&JChannel]) {
             }
         }
     }
-    tokio::time::sleep(Duration::from_secs(2)).await;
+}
+
+/// Waits until one of the nodes was sent each of these; what is still missing then, the comparison names.
+async fn wait_for_control(seen: &Seen, keys: impl IntoIterator<Item = &str>) {
+    let keys: Vec<&str> = keys.into_iter().collect();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline && !keys.iter().all(|k| seen.lock().unwrap().contains_key(*k)) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -155,29 +165,35 @@ async fn control_messages_carry_the_flags_jgroups_gives_them() {
     pb.drop_mcast.store(true, Ordering::SeqCst);
     pb.drop_ucast.store(true, Ordering::SeqCst);
     messages(&[&a, &b, &c]).await;
+    wait_for_control(&seen, ["NAKACK2.2.ucast", "NAKACK2.3.ucast", "UNICAST3.3.ucast"]).await;
 
     // split c off and let MERGE3 join the two again
     let address = |c: &JChannel| c.address().unwrap();
     pc.blocked.lock().unwrap().extend([address(&a), address(&b)]);
     pa.blocked.lock().unwrap().insert(address(&c));
     pb.blocked.lock().unwrap().insert(address(&c));
-    wait_for_sizes(&[(&a, 2), (&c, 1)]).await;
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    wait_for_sizes(&[(&a, 2), (&b, 2), (&c, 1)]).await;
     for p in [&pa, &pb, &pc] {
         p.blocked.lock().unwrap().clear();
     }
     wait_for_sizes(&[(&a, 3), (&b, 3), (&c, 3)]).await;
     messages(&[&a, &b, &c]).await;
-    c.close().await;
-    wait_for_sizes(&[(&a, 2), (&b, 2)]).await;
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    b.close().await;
-    a.close().await;
-
     let mut java: BTreeMap<String, BTreeSet<i16>> = BTreeMap::new();
     for (k, v) in vectors("flags.") {
         java.entry(k).or_default().insert(v.parse().unwrap());
     }
+    // a verdict on a suspect depends on who is still heard; the full view is asked for only after a delta view that
+    // does not apply (`gms::protocol`'s own test); a heartbeat goes to each member here, not to all at once
+    let depends = |key: &str| ["VERIFY_SUSPECT2.", "FD_ALL3.", "GMS.16."].iter().any(|p| key.starts_with(p));
+    let leaving = ["GMS.3.ucast", "GMS.4.ucast"];
+    let staying = java.keys().map(String::as_str).filter(|k| !depends(k) && !leaving.contains(k));
+    wait_for_control(&seen, staying).await;
+    c.close().await;
+    wait_for_sizes(&[(&a, 2), (&b, 2)]).await;
+    wait_for_control(&seen, leaving).await;
+    b.close().await;
+    a.close().await;
+
     let seen = seen.lock().unwrap();
     // a retransmission (XMIT_RSP) keeps the flags of the message it repeats, whichever that was
     let sent: BTreeSet<i16> = java.iter().filter(|(k, _)| k.starts_with("NAKACK2.")).flat_map(|(_, v)| v.clone()).collect();
@@ -185,9 +201,7 @@ async fn control_messages_carry_the_flags_jgroups_gives_them() {
     let mut wrong = Vec::new();
     for (key, want) in &java {
         match seen.get(key) {
-            // a verdict on a suspect depends on who is still heard; the full view is asked for only after a delta view
-            // that does not apply (`gms::protocol`'s own test); a heartbeat goes to each member here, not to all at once
-            None if key.starts_with("VERIFY_SUSPECT2.") || key.starts_with("FD_ALL3.") || key.starts_with("GMS.16.") => {}
+            None if depends(key) => {}
             None => wrong.push(format!("{key}: never sent; JGroups sends flags {want:?}")),
             Some(got) if !got.is_subset(want) => wrong.push(format!("{key}: flags {got:?}, JGroups {want:?}")),
             Some(_) => {}
