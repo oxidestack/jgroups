@@ -444,8 +444,9 @@ impl Outgoing {
             }
             lane.close();
         }
-        if !emptied {
-            // a frame may have been cut off: whatever connection it was on is of no more use
+        if !emptied || connection.is_none() {
+            // a frame may have been cut off: whatever connection it was on is of no more use. Or the member was still
+            // being dialled when it left.
             connection = self.server.connection_id(&lane.peer).await;
         }
         if let Some(id) = connection {
