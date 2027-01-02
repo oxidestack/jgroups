@@ -1,16 +1,17 @@
 //! `org.jgroups.util.CreditMap`: multicast (`MFC`) credit bookkeeping across every current view
 //! member at once, with one running "accumulated but not yet subtracted" adjustment shared by all
 //! of them instead of one `Credit` per member (`util/CreditMap.java`). Same async translation as
-//! `util::credit::Credit`: a `tokio::sync::Mutex` for the synchronous state plus a `Notify` for
+//! `util::credit::Credit`: a mutex for the synchronous state plus a `Notify` for
 //! cross-await wakeups, check/select/recheck.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::Notify;
 
 use crate::util::fast_map::HashMap;
 use crate::util::credit::Waiting;
+use crate::util::lock::Mutex;
 use crate::wire::address::Address;
 
 struct MapState {
@@ -42,17 +43,17 @@ impl CreditMap {
 
     /// The smallest number of credits any member has left.
     pub async fn get_min_credits(&self) -> i64 {
-        self.state.lock().await.min_credits
+        self.state.lock().min_credits
     }
 
     /// The credits spent since the last time they were subtracted from every member.
     pub async fn get_accumulated_credits(&self) -> i64 {
-        self.state.lock().await.accumulated_credits
+        self.state.lock().accumulated_credits
     }
 
     /// How many times a sender blocked for lack of credits.
     pub async fn get_num_blockings(&self) -> u32 {
-        self.state.lock().await.num_blockings
+        self.state.lock().num_blockings
     }
 
     /// The senders waiting for credits now. A wake-up sent once a sender is counted reaches it.
@@ -62,12 +63,12 @@ impl CreditMap {
 
     /// The members tracked.
     pub async fn keys(&self) -> Vec<Address> {
-        self.state.lock().await.credits.keys().cloned().collect()
+        self.state.lock().credits.keys().cloned().collect()
     }
 
     /// The credits `member` has left, if tracked.
     pub async fn get(&self, member: &Address) -> Option<i64> {
-        self.state.lock().await.credits.get(member).copied()
+        self.state.lock().credits.get(member).copied()
     }
 
     /// `CreditMap.remove(Address)`: drops a departed member and recomputes `min_credits`, waking
@@ -75,7 +76,7 @@ impl CreditMap {
     /// holding `min_credits` down).
     pub async fn remove(&self, key: &Address) -> Option<i64> {
         let (retval, woke) = {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             let retval = st.credits.remove(key);
             flush_accumulated(&mut st);
             let new_min = compute_lowest_credit(&st.credits, self.max_credits);
@@ -95,7 +96,7 @@ impl CreditMap {
 
     /// `CreditMap.putIfAbsent(Address)`: adds a new member at full credits if not already present.
     pub async fn put_if_absent(&self, key: &Address) -> i64 {
-        let mut st = self.state.lock().await;
+        let mut st = self.state.lock();
         flush_accumulated(&mut st);
         let max = self.max_credits;
         *st.credits.entry(key.clone()).or_insert(max)
@@ -103,7 +104,7 @@ impl CreditMap {
 
     /// `CreditMap.getMembersWithInsufficientCredits(long)`.
     pub async fn get_members_with_insufficient_credits(&self, credit_needed: i64) -> Vec<Address> {
-        let mut st = self.state.lock().await;
+        let mut st = self.state.lock();
         if credit_needed <= st.min_credits {
             return Vec::new();
         }
@@ -113,7 +114,7 @@ impl CreditMap {
 
     /// `CreditMap.getMembersWithCreditsLessThan(long)`.
     pub async fn get_members_with_credits_less_than(&self, min_credits: i64) -> Vec<(Address, i64)> {
-        let mut st = self.state.lock().await;
+        let mut st = self.state.lock();
         flush_accumulated(&mut st);
         st.credits.iter().filter(|(_, v)| **v <= min_credits).map(|(k, v)| (k.clone(), *v)).collect()
     }
@@ -122,7 +123,7 @@ impl CreditMap {
     /// blocking decrement against every member's shared `min_credits` floor.
     pub async fn decrement(&self, credits: i64, timeout: Duration) -> bool {
         let (notified, waiting) = {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             if st.done {
                 return false;
             }
@@ -140,7 +141,7 @@ impl CreditMap {
             _ = tokio::time::sleep(timeout) => {}
         }
         drop(waiting);
-        let mut st = self.state.lock().await;
+        let mut st = self.state.lock();
         if st.done {
             return false;
         }
@@ -151,7 +152,7 @@ impl CreditMap {
     /// `CreditMap.replenish(Address, long)`.
     pub async fn replenish(&self, sender: &Address, new_credits: i64) {
         let woke = {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             if !st.credits.contains_key(sender) {
                 return;
             }
@@ -177,7 +178,7 @@ impl CreditMap {
     /// `CreditMap.replenishAll()`.
     pub async fn replenish_all(&self) {
         {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             flush_accumulated(&mut st);
             let max = self.max_credits;
             for v in st.credits.values_mut() {
@@ -192,7 +193,7 @@ impl CreditMap {
     /// unlike `reset()`, and leaves `min_credits` as it is: a woken sender gets only what was already there.
     pub async fn clear(&self) {
         {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             st.num_blockings = 0;
             st.credits.clear();
             st.accumulated_credits = 0;
@@ -204,7 +205,7 @@ impl CreditMap {
     /// then observe `done` and return `false`.
     pub async fn reset(&self) {
         {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             if st.done {
                 return;
             }
@@ -215,7 +216,7 @@ impl CreditMap {
 
     /// `CreditMap.computeLowestCreditWithAccumulated()`.
     pub async fn compute_lowest_credit_with_accumulated(&self) -> i64 {
-        let st = self.state.lock().await;
+        let st = self.state.lock();
         compute_lowest_credit(&st.credits, self.max_credits) - st.accumulated_credits
     }
 }

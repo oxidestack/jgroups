@@ -23,12 +23,13 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::conf::ProtocolConfig;
 use crate::util::expiry_cache::ExpiryCache;
 use crate::util::lazy_removal_cache::LazyRemovalCache;
+use crate::util::lock::Mutex;
 use crate::transport::bundler::TransportHeader;
 use crate::transport::tp;
 use crate::transport::{AddressFinder, BoxFuture, Transport};
@@ -283,7 +284,7 @@ fn spawn_reaper(cache: &AddressCache, interval: Duration) -> Option<tokio::task:
         loop {
             tokio::time::sleep(interval).await;
             let Some(cache) = cache.upgrade() else { return };
-            cache.lock().await.remove_marked_elements();
+            cache.lock().remove_marked_elements();
         }
     });
     Some(task.abort_handle())
@@ -415,18 +416,18 @@ impl Tcp {
 
     /// `TP.addPhysicalAddressToCache(Address, PhysicalAddress)`.
     pub async fn remember_physical(&self, logical: Address, physical: Address) {
-        self.logical_addr_cache.lock().await.add(logical, physical);
+        self.logical_addr_cache.lock().add(logical, physical);
     }
 
     /// `TP.getPhysicalAddressFromCache(Address)`.
     pub async fn physical_for(&self, logical: &Address) -> Option<Address> {
-        self.logical_addr_cache.lock().await.get(logical).cloned()
+        self.logical_addr_cache.lock().get(logical).cloned()
     }
 
     /// `TP.clearLogicalAddressCache()`: every address is forgotten, and asked for again when it is needed. JGroups
     /// names it for tests only.
     pub async fn clear_logical_address_cache(&self) {
-        self.logical_addr_cache.lock().await.clear();
+        self.logical_addr_cache.lock().clear();
     }
 
     /// `TP.sendToAll`: to each member of the view in turn (before the first view, to every address known), dialling
@@ -438,7 +439,7 @@ impl Tcp {
         let mut targets = Vec::new();
         let mut missing = Vec::new();
         {
-            let cache = self.logical_addr_cache.lock().await;
+            let cache = self.logical_addr_cache.lock();
             match members {
                 None => targets.extend(cache.values().cloned()),
                 Some(members) => {
@@ -468,7 +469,7 @@ impl Tcp {
     async fn set_view_members(&self, members: &[Address]) {
         *self.members.write().unwrap_or_else(|e| e.into_inner()) = (!members.is_empty()).then(|| members.into());
         let peers: HashSet<Address> = {
-            let mut cache = self.logical_addr_cache.lock().await;
+            let mut cache = self.logical_addr_cache.lock();
             cache.retain_all(members);
             members.iter().filter_map(|m| cache.get(m).cloned()).collect()
         };

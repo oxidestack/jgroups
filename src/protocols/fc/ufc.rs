@@ -6,14 +6,13 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use tokio::sync::Mutex;
-
 use crate::util::fast_map::HashMap;
 use crate::protocols::gms::ViewListener;
 use crate::protocols::MemberAddress;
 use crate::stack::{BoxFuture, BuildError, Event, Protocol};
 use crate::transport::Transport;
 use crate::util::credit::Credit;
+use crate::util::lock::Mutex;
 use crate::wire::address::Address;
 use crate::wire::header::{HeaderValue, FC_CREDIT_REQUEST, FC_REPLENISH};
 use crate::wire::ids::PROT_ID_UFC;
@@ -47,7 +46,7 @@ impl Ufc {
 
     /// `UFC.getSenderCreditsFor(Address)`.
     pub async fn sender_credits_for(&self, addr: &Address) -> i64 {
-        let cred = { self.sent.lock().await.get(addr).cloned() };
+        let cred = { self.sent.lock().get(addr).cloned() };
         match cred {
             Some(c) => c.get().await,
             None => 0,
@@ -56,7 +55,7 @@ impl Ufc {
 
     /// The senders to `addr` waiting for credits now.
     pub async fn num_waiting_to(&self, addr: &Address) -> usize {
-        self.sent.lock().await.get(addr).map_or(0, |c| c.num_waiting())
+        self.sent.lock().get(addr).map_or(0, |c| c.num_waiting())
     }
 
     /// `FlowControl.getReceiverCreditsFor(Address)`.
@@ -69,7 +68,7 @@ impl Ufc {
     /// lifecycle hook exists for it) — exposed for tests and future use.
     pub async fn stop(&self) {
         self.running.store(false, Ordering::SeqCst);
-        let credits: Vec<Arc<Credit>> = self.sent.lock().await.values().cloned().collect();
+        let credits: Vec<Arc<Credit>> = self.sent.lock().values().cloned().collect();
         for c in credits {
             c.increment(self.config.max_credits, self.config.max_credits).await; // UFC.unblock()
             c.reset().await;
@@ -83,8 +82,8 @@ impl Ufc {
     /// already-`done` `Credit`; re-checked every iteration here the same way.
     async fn handle_down_message(&self, msg: Message, length: i64, dest: Address) -> Message {
         // `cred == null`: not a member, so there is nobody to wait for (`UFC.java:111-113`)
-        let Some(cred) = self.sent.lock().await.get(&dest).cloned() else { return msg };
-        while self.running.load(Ordering::SeqCst) && self.sent.lock().await.contains_key(&dest) {
+        let Some(cred) = self.sent.lock().get(&dest).cloned() else { return msg };
+        while self.running.load(Ordering::SeqCst) && self.sent.lock().contains_key(&dest) {
             let ok = cred.decrement_if_enough_credits(length, self.config.max_block_time).await;
             if ok || !self.running.load(Ordering::SeqCst) {
                 break;
@@ -126,7 +125,7 @@ impl Ufc {
     }
 
     async fn add_credits(&self, dest: &Address, credits: i64) {
-        let cred = { self.sent.lock().await.get(dest).cloned() };
+        let cred = { self.sent.lock().get(dest).cloned() };
         if let Some(cred) = cred
             && credits > 0
         {
@@ -159,7 +158,7 @@ impl ViewListener for Ufc {
     fn on_view_change<'a>(&'a self, members: &'a [Address]) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let removed: Vec<Arc<Credit>> = {
-                let mut m = self.sent.lock().await;
+                let mut m = self.sent.lock();
                 for a in members {
                     m.entry(a.clone()).or_insert_with(|| Arc::new(Credit::new(self.config.max_credits)));
                 }
@@ -246,7 +245,7 @@ impl Protocol for Ufc {
         Box::pin(async move {
             self.running.store(true, Ordering::SeqCst);
             // `stop` left these done; the next view adds its members again
-            self.sent.lock().await.clear();
+            self.sent.lock().clear();
             Ok(())
         })
     }
@@ -324,7 +323,7 @@ mod tests {
         // near-zero directly through the same path a real send would.
         ufc.on_view_change(&[local.clone(), dest.clone()]).await;
         {
-            let cred = ufc.sent.lock().await.get(&dest).cloned().unwrap();
+            let cred = ufc.sent.lock().get(&dest).cloned().unwrap();
             assert!(cred.decrement_if_enough_credits(90, Duration::ZERO).await); // 100 -> 10 left
         }
 
@@ -361,7 +360,7 @@ mod tests {
         let ufc = Ufc::new(local.clone(), Arc::new(tcp), FlowControlConfig { max_credits: 100, max_block_time: Duration::from_millis(60_000), min_credits: 40 });
         ufc.on_view_change(&[local.clone(), dest.clone()]).await;
         {
-            let cred = ufc.sent.lock().await.get(&dest).cloned().unwrap();
+            let cred = ufc.sent.lock().get(&dest).cloned().unwrap();
             assert!(cred.decrement_if_enough_credits(100, Duration::ZERO).await); // drain to 0
         }
 

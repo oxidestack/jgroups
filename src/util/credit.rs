@@ -1,6 +1,6 @@
 //! `org.jgroups.util.Credit`: per-destination credit bookkeeping for [`crate::protocols::fc::ufc`]
 //! (`util/Credit.java`). Upstream uses a `ReentrantLock`+`Condition` and blocks a real OS thread in
-//! `decrementIfEnoughCredits`; this port uses a `tokio::sync::Mutex` for the synchronous state plus
+//! `decrementIfEnoughCredits`; this port uses a mutex for the synchronous state plus
 //! a `tokio::sync::Notify` for cross-await wakeups. The waiting future is made while the state is still locked, so a
 //! wake-up sent after the check is not missed, as with a `Condition`.
 //!
@@ -11,8 +11,10 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::Notify;
 use tokio::time::Instant;
+
+use crate::util::lock::Mutex;
 
 struct CreditState {
     credits_left: i64,
@@ -52,12 +54,12 @@ impl Credit {
 
     /// `Credit.get()`.
     pub async fn get(&self) -> i64 {
-        self.state.lock().await.credits_left
+        self.state.lock().credits_left
     }
 
     /// `Credit.getNumBlockings()`.
     pub async fn get_num_blockings(&self) -> u32 {
-        self.state.lock().await.num_blockings
+        self.state.lock().num_blockings
     }
 
     /// The senders waiting for credits now. A wake-up sent once a sender is counted reaches it.
@@ -71,7 +73,7 @@ impl Credit {
     /// separate upstream convention for `max_block_time<=0` handled by the caller, unchanged here).
     pub async fn decrement_if_enough_credits(&self, credits: i64, timeout: Duration) -> bool {
         let (notified, waiting) = {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             if st.done {
                 return false;
             }
@@ -89,7 +91,7 @@ impl Credit {
             _ = tokio::time::sleep(timeout) => {}
         }
         drop(waiting);
-        let mut st = self.state.lock().await;
+        let mut st = self.state.lock();
         if st.done {
             return false;
         }
@@ -102,7 +104,7 @@ impl Credit {
     /// refills to `max_credits` and returns how much to replenish (0 if no replenishment is due
     /// yet).
     pub async fn decrement_and_get(&self, credits: i64, min_credits: i64, max_credits: i64) -> i64 {
-        let mut st = self.state.lock().await;
+        let mut st = self.state.lock();
         st.credits_left = (st.credits_left - credits).max(0);
         if min_credits - st.credits_left >= 0 {
             let credit_response = max_credits.min(max_credits - st.credits_left);
@@ -117,7 +119,7 @@ impl Credit {
     /// blocked waiter.
     pub async fn increment(&self, credits: i64, max_credits: i64) {
         {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             st.credits_left = max_credits.min(st.credits_left + credits);
         }
         self.notify.notify_waiters();
@@ -127,7 +129,7 @@ impl Credit {
     /// and wakes every blocked waiter, which will then observe `done` and return `false`.
     pub async fn reset(&self) {
         {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             if st.done {
                 return;
             }
@@ -140,7 +142,7 @@ impl Credit {
     /// storms — true at most once per `max_block_time`.
     pub async fn need_to_send_credit_request(&self, max_block_time: Duration) -> bool {
         let now = Instant::now();
-        let mut st = self.state.lock().await;
+        let mut st = self.state.lock();
         let due = match st.last_credit_request {
             None => true,
             Some(last) => now.saturating_duration_since(last) >= max_block_time,
