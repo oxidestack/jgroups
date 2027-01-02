@@ -336,6 +336,7 @@ lib::protocols::stable::tests::a_second_vote_from_the_same_member_in_one_round_i
 lib::protocols::stable::tests::an_unheard_from_members_zero_entry_correctly_constrains_the_group_minimum	own	-	-
 lib::protocols::stable::tests::coordinator_computes_the_per_member_minimum_and_purges_once_every_member_voted	own	-	-
 lib::protocols::stable::tests::fill_missing_view_members_adds_zero_for_an_unheard_from_member	own	-	-
+lib::protocols::stable::tests::multicasts_that_come_together_count_towards_max_bytes	own	-	-
 lib::protocols::unicast3::tests::a_connection_opened_at_the_smallest_seqno_does_not_panic	own	-	-
 lib::protocols::unicast3::tests::a_connection_to_a_non_member_closes_after_max_retransmit_time_as_in_the_jar	own	-	-
 lib::protocols::unicast3::tests::a_first_seqno_is_asked_for_once_in_sync_min_interval_as_the_jar_does	own	-	-
@@ -360,6 +361,7 @@ lib::protocols::unicast3::tests::the_highest_sent_message_is_resent_only_after_a
 lib::protocols::unicast3::tests::view_change_closes_non_member_connections_and_reopens_rejoining_members	own	-	-
 lib::protocols::unicast3::tests::without_xmits_nothing_is_retransmitted_as_in_the_jar	own	-	-
 lib::protocols::unicast3::tests::xmit_req_recovers_a_dropped_unicast_message	own	-	-
+lib::protocols::unicast3::tests::data_keeps_a_connection_open_and_opens_a_closing_one	own	-	-
 lib::protocols::verify_suspect2::tests::a_non_suspect_message_passes_through_unchanged	own	-	-
 lib::protocols::verify_suspect2::tests::a_suspicion_of_self_is_ignored	own	-	-
 lib::protocols::verify_suspect2::tests::a_suspicion_that_is_never_answered_escalates_after_timeout	own	-	-
@@ -971,6 +973,7 @@ unicast_test::reception_of_all_messages	adapted	UNICAST_MessagesToSelfTest#testR
 unicast_test::reception_of_all_messages_with_discard	adapted	UNICAST_MessagesToSelfTest#testReceptionOfAllMessagesWithDISCARD	SHARED_LOOPBACK; a member's message to itself passes no protocol, so DISCARD loses none of it
 up_handler_test::a_spliced_protocol_above_the_reliable_layer_sees_both_direct_and_drain_ready_redriven_messages	own	-	-
 up_handler_test::once_an_up_handler_is_installed_receive_never_sees_anything_more	own	-	-
+up_handler_test::an_up_handler_installed_in_the_middle_of_a_batch_gets_the_rest_of_it	own	-	-
 class_configurator_test::add_protocol_registers_the_id_and_the_class	adapted	ClassConfiguratorTest#testAddProtocol	a class is looked up by its name, and the id's class is answered as its name
 custom_protocol_test::a_channel_is_made_with_a_custom_protocol_in_its_stack	adapted	CustomProtocolTest#testMyProtocol	TCP, TCPPING and VERIFY_SUSPECT2 in place of UDP, PING and VERIFY_SUSPECT
 discovery_member_address_test::dns_ping_records_a_member_where_the_response_says	own	-	-
@@ -1053,6 +1056,7 @@ lib::stack::running::tests::a_message_passes_up_and_down_until_a_protocol_consum
 lib::stack::running::tests::fragments_pass_the_protocols_below_one_by_one	own	-	-
 lib::stack::running::tests::queued_regular_unicasts_of_one_sender_go_up_together_and_nothing_else_joins_them	own	-	-
 lib::stack::running::tests::what_a_protocol_releases_passes_the_protocols_above_it_only	own	-	-
+lib::stack::running::tests::a_multicast_waits_for_a_member_whose_queue_is_full	own	-	-
 lib::util::credit::tests::an_increment_right_after_the_check_is_not_missed	own	-	-
 lib::util::credit_map::tests::a_replenish_right_after_the_check_is_not_missed	own	-	-
 lib::wire::batch::tests::matches_upstream_list_vector	own	-	-
@@ -1365,6 +1369,7 @@ reliable_delivery_test::multicast_fifo_ordering	adapted	OrderingTest#testMultica
 reliable_delivery_test::unicast_fifo_ordering	adapted	OrderingTest#testUnicastFIFOOrdering	SHUFFLE as an application protocol
 reliable_delivery_test::large_retransmission	adapted	NAKACK_RetransmitTest#testLargeRetransmission	SHARED_LOOPBACK; A's retransmit task is not stopped, its last-seqno announcement is off instead; that every message arrives is asserted too
 lib::protocols::fd_all3::tests::a_heartbeat_is_one_multicast	own	-	-
+lib::protocols::fd_all3::tests::every_sender_of_a_batch_is_alive	own	-	-
 lib::transport::tcp::connection::tests::a_frame_goes_to_the_socket_in_one_write	own	-	-
 lib::protocols::fc::mfc::tests::a_multicast_that_may_not_block_is_dropped_without_credits	own	-	-
 lib::util::membership::tests::next_coord_is_the_second_member	ported	MembershipTest#testNextCoord	-

@@ -531,6 +531,26 @@ mod tests {
         assert!(msg.get_header(PROT_ID_FD_ALL3).is_some());
     }
 
+    // `FailureDetection.up(MessageBatch)`. What the stack passes up together can be from several senders.
+    #[tokio::test]
+    async fn every_sender_of_a_batch_is_alive() {
+        let (fd, _, _) = harness();
+        fd.clone().on_view_change(&[a(1), a(2), a(3), a(4)]).await;
+        for bitmap in fd.state().timestamps.values_mut() {
+            while !bitmap.needs_to_suspect() {
+                bitmap.advance();
+            }
+        }
+        let batch = [2, 2, 3].map(|from| {
+            let mut msg = Message::bytes(None, b"x".to_vec());
+            msg.src = Some(a(from));
+            (a(from), msg)
+        });
+        assert_eq!(fd.up_all(batch.into()).await.len(), 3);
+        let st = fd.state();
+        assert_eq!([2, 3, 4].map(|n| st.timestamps[&a(n)].needs_to_suspect()), [false, false, true]);
+    }
+
     #[test]
     fn config_computes_ceil_bits() {
         let exact = FdAll3Config { timeout: Duration::from_millis(400), interval: Duration::from_millis(50) };

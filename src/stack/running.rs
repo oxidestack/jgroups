@@ -807,8 +807,14 @@ impl ProtocolContext {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+    use std::time::Duration;
+
+    use tokio::io::AsyncReadExt;
+    use tokio::time::timeout;
 
     use super::*;
+    use crate::transport::tcp::{Tcp, TcpConfig};
+    use crate::wire::message::Payload;
 
     /// Notes the payload's first byte each time a message passes, and does to it what `then` says.
     struct Step {
@@ -968,5 +974,50 @@ mod tests {
         unicast.1.dest = Some(Address::uuid(2, 2));
         let sizes: Vec<_> = batches([from_peer(1), from_peer(2), oob, unicast].into_iter()).iter().map(|(_, b)| (b.size(), b.mode, b.multicast)).collect();
         assert_eq!(sizes, [(2, Some(Mode::Reg), true), (1, Some(Mode::Oob), true), (1, Some(Mode::Reg), false)]);
+    }
+
+    // No protocol here sends anything again: what is not queued is lost.
+    #[tokio::test]
+    async fn a_multicast_waits_for_a_member_whose_queue_is_full() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = TcpConfig {
+            bind_addr: std::net::Ipv4Addr::LOCALHOST.into(), bind_port: 0, port_range: 0, tcp_nodelay: true, use_acks: false,
+        };
+        let (tcp, frames) = Tcp::bind(&config).await.unwrap();
+        tcp.set_cluster_name("queues");
+        let tcp = Arc::new(tcp);
+        let port = silent.local_addr().unwrap().port();
+        tcp.remember_physical(Address::random_uuid(), Address::ip4(127, 0, 0, 1, port)).await;
+        let (stack, _incoming) = RunningStack::new("TCP", tcp.clone(), frames, Address::random_uuid(), Arc::default(), 0);
+        let message = |n: u32| {
+            let mut msg = Message::bytes(None, [&n.to_be_bytes()[..], &[0; 10_000]].concat());
+            msg.src = Some(Address::uuid(0, 1));
+            msg
+        };
+        // the first one makes the connection: no multicast waits for a member that is being dialled
+        stack.send(message(0)).await.unwrap();
+        let (mut socket, _) = silent.accept().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut sent = 1;
+        while timeout(Duration::from_millis(500), stack.send(message(sent))).await.is_ok() {
+            sent += 1;
+            assert!(sent < 5_000, "no send waits for a member that does not read");
+        }
+
+        let mut head = [0; 8];
+        socket.read_exact(&mut head).await.unwrap();
+        socket.read_exact(&mut vec![0; u16::from_be_bytes([head[6], head[7]]) as usize]).await.unwrap();
+        let mut numbers = Vec::new();
+        while numbers.len() < sent as usize {
+            let length = timeout(Duration::from_secs(5), socket.read_u32()).await.expect("all of them come").unwrap();
+            let mut frame = vec![0; length as usize];
+            socket.read_exact(&mut frame).await.unwrap();
+            for (_, msg) in tcp.decode_received_all(Address::ip4(127, 0, 0, 1, 1), &frame) {
+                let Payload::Bytes { array: Some(body), offset, .. } = msg.payload else { panic!("no payload") };
+                numbers.push(u32::from_be_bytes(body[offset..offset + 4].try_into().unwrap()));
+            }
+        }
+        assert!(numbers.iter().copied().eq(0..sent));
+        tcp.stop().await;
     }
 }

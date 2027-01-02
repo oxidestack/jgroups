@@ -1281,6 +1281,47 @@ mod tests {
         assert_eq!(st.send_conns.get(&peer).unwrap().state, ConnState::Closing);
     }
 
+    // `Entry.update()` in `UNICAST3.down` and `handleDataReceived`: what goes over a connection keeps it open, and opens
+    // one that was closing.
+    #[tokio::test]
+    async fn data_keeps_a_connection_open_and_opens_a_closing_one() {
+        let expiry = Duration::from_millis(1200);
+        let config = Unicast3Config { conn_expiry_timeout: expiry, conn_close_timeout: expiry, ..Default::default() };
+        let (mut a, mut b) = new_pair().await;
+        for node in [&mut a, &mut b] {
+            node.unicast3 = Arc::new(Unicast3::new(node.unicast3.local_logical.clone(), node.tcp.clone(), config.clone()));
+        }
+        let (from, to) = (a.unicast3.local_logical.clone(), b.unicast3.local_logical.clone());
+        let states = |a: &Node, b: &Node| {
+            (a.unicast3.state.lock().send_conns[&to].state, b.unicast3.state.lock().recv_conns[&from].state)
+        };
+        let send = async |a: &Node, b: &Node| {
+            let msg = a.unicast3.handle_down(Message::bytes(Some(to.clone()), b"x".to_vec())).await.unwrap();
+            b.unicast3.up_message(a.tcp.local_address().clone(), msg).await;
+        };
+        let run = async |a: &Node, b: &Node| {
+            for node in [a, b] {
+                node.unicast3.close_idle_connections().await;
+                node.unicast3.remove_expired_connections().await;
+            }
+        };
+        send(&a, &b).await;
+        tokio::time::sleep(expiry / 3 * 2).await;
+        send(&a, &b).await;
+        tokio::time::sleep(expiry / 3 * 2).await;
+        run(&a, &b).await;
+        assert_eq!(states(&a, &b), (ConnState::Open, ConnState::Open));
+
+        tokio::time::sleep(expiry * 2).await;
+        run(&a, &b).await;
+        assert_eq!(states(&a, &b), (ConnState::Closing, ConnState::Closing));
+        send(&a, &b).await;
+        assert_eq!(states(&a, &b), (ConnState::Open, ConnState::Open));
+        run(&a, &b).await;
+        assert_eq!(states(&a, &b), (ConnState::Open, ConnState::Open));
+        assert_eq!(b.unicast3.drain_ready().await.len(), 3);
+    }
+
     // UNICAST3.removeExpiredConnections: a Closing connection idle for at least conn_close_timeout
     // is removed, and CLOSE is sent to the peer if it's still a view member.
     #[tokio::test]

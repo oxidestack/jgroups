@@ -447,6 +447,26 @@ mod tests {
         assert!(st.round.is_none());
     }
 
+    // `STABLE.up(MessageBatch)`: the multicasts of a batch count as they do one by one, and a unicast does not.
+    #[tokio::test]
+    async fn multicasts_that_come_together_count_towards_max_bytes() {
+        let (tcp, _rx, gms, nakack2) = new_node().await;
+        let physical = tcp.local_address().clone();
+        let config = StableConfig { max_bytes: 1000, ..StableConfig::default() };
+        let stable = Stable::new(gms.local_address().clone(), tcp, gms.clone(), nakack2, config);
+        let batch = |dest: Option<Address>, count: usize| vec![(physical.clone(), Message::bytes(dest, vec![0; 300])); count];
+        for (messages, counted) in [
+            (batch(None, 2), 600),
+            (batch(Some(Address::random_uuid()), 5), 600),
+            (batch(None, 1), 900),
+            (batch(None, 2), 0), // the gossip is due, and the count starts again
+        ] {
+            let count = messages.len();
+            assert_eq!(stable.up_all(messages).await.len(), count);
+            assert_eq!(*stable.num_bytes_received.lock().unwrap(), counted);
+        }
+    }
+
     #[tokio::test]
     async fn a_second_vote_from_the_same_member_in_one_round_is_ignored() {
         let (tcp_a, _rx_a, gms_a, nakack2_a) = new_node().await;
