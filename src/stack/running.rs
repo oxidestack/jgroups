@@ -521,7 +521,12 @@ async fn up(chain: &Chain, from: usize, mut messages: Vec<(Address, Message)>) -
                 messages = e.protocol.up_all(std::mem::take(&mut messages)).await;
             }
         }
-        messages.extend(e.protocol.drain_ready().await);
+        let ready = e.protocol.drain_ready().await;
+        if messages.is_empty() {
+            messages = ready;
+        } else {
+            messages.extend(ready);
+        }
     }
     (messages, tally)
 }

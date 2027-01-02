@@ -36,7 +36,6 @@
 //! (`getReceiverEntry`, `UNICAST3.java:944-976`) instead of accepting it.
 
 use std::collections::hash_map::Entry;
-use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -259,7 +258,7 @@ struct State {
     recv_conns: HashMap<Address, RecvConn>,
     /// `xmit_task_map`: same one-round debounce as `protocols::nakack2::State::xmit_task_map`.
     xmit_task_map: HashMap<Address, i64>,
-    ready: VecDeque<(Address, Message)>,
+    ready: Vec<(Address, Message)>,
     /// `UNICAST3.msg_cache`: `DATA` that came before the first message of its connection, per sender, in the order it
     /// came. It goes into the window when the connection is made.
     msg_cache: MessageCache,
@@ -302,7 +301,7 @@ impl Unicast3 {
                 send_conns: HashMap::default(),
                 recv_conns: HashMap::default(),
                 xmit_task_map: HashMap::default(),
-                ready: VecDeque::new(),
+                ready: Vec::new(),
                 msg_cache: MessageCache::new(),
                 last_sync_sent: ExpiryCache::new(sync_min_interval),
                 members: Vec::new(),
@@ -904,18 +903,18 @@ fn add_data(
 
 /// `UNICAST3.addMessage`. An OOB message is stored as `DUMMY_OOB_MSG` and, when added, passed up at once, ahead of any
 /// gap before it (JGRP-377); `removeAndDeliver`'s filter drops the dummy later.
-fn add_message(conn: &mut RecvConn, ready: &mut VecDeque<(Address, Message)>, from: Address, seqno: i64, msg: Message) {
+fn add_message(conn: &mut RecvConn, ready: &mut Vec<(Address, Message)>, from: Address, seqno: i64, msg: Message) {
     if !conn.table.admit(seqno) {
         return;
     }
     if !msg.is_flag_set(message::FLAG_OOB) {
         if conn.table.pass(seqno) {
-            ready.push_back((from, msg));
+            ready.push((from, msg));
         } else {
             conn.table.add(seqno, msg);
         }
     } else if conn.table.add(seqno, Message::dummy_oob()) {
-        ready.push_back((from, msg));
+        ready.push((from, msg));
     }
 }
 
@@ -1018,10 +1017,7 @@ impl Protocol for Unicast3 {
     }
 
     fn drain_ready<'a>(&'a self) -> BoxFuture<'a, Vec<(Address, Message)>> {
-        Box::pin(async move {
-            let mut st = self.state.lock();
-            std::mem::take(&mut st.ready).into_iter().collect()
-        })
+        Box::pin(std::future::ready(std::mem::take(&mut self.state.lock().ready)))
     }
 }
 

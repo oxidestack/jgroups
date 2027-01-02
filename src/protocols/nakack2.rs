@@ -23,7 +23,6 @@
 //! previous-round bookkeeping, ported verbatim below) — avoids firing an `XMIT_REQ` for a message
 //! that's merely still in flight one interval behind.
 
-use std::collections::VecDeque;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 use std::time::Duration;
@@ -112,7 +111,7 @@ struct State {
     xmit_task_map: HashMap<Address, i64>,
     /// Messages made deliverable by the most recent `up_message`/retransmit-task pass, drained by
     /// `Protocol::drain_ready` (see `stack::mod`'s doc comment on why this exists).
-    ready: VecDeque<(Address, Message)>,
+    ready: Vec<(Address, Message)>,
     /// `NAKACK2.stable_xmit_map`: per sender, the highest received seqno of the previous stability digest
     /// (`stable(Digest)`'s "last message dropped" check).
     stable_xmit_map: HashMap<Address, i64>,
@@ -151,7 +150,7 @@ impl Nakack2 {
                 sent: Table::new(0),
                 received: HashMap::default(),
                 xmit_task_map: HashMap::default(),
-                ready: VecDeque::new(),
+                ready: Vec::new(),
                 stable_xmit_map: HashMap::default(),
                 num_resends: 0,
                 last_seqno_resent: 0,
@@ -241,18 +240,19 @@ impl Nakack2 {
             return;
         }
         let table = st.received.entry(sender).or_insert_with(|| Table::new(0));
+        st.ready.reserve(messages.size_hint().0);
         for (seqno, msg) in messages {
             if !table.admit(seqno) {
                 continue;
             }
             if !msg.is_flag_set(message::FLAG_OOB) {
                 if self.discards() && table.pass(seqno) {
-                    st.ready.push_back((sender_physical.clone(), msg));
+                    st.ready.push((sender_physical.clone(), msg));
                 } else {
                     table.add(seqno, msg);
                 }
             } else if table.add(seqno, Message::dummy_oob()) {
-                st.ready.push_back((sender_physical.clone(), msg));
+                st.ready.push((sender_physical.clone(), msg));
             }
         }
         // With the physical sender, as a message that comes straight off the wire: the protocols above take it for where
@@ -532,7 +532,7 @@ impl Nakack2 {
             st.received.insert(member.clone(), table);
             st.xmit_task_map.remove(member);
             for m in drained {
-                st.ready.push_back((physical.clone(), m));
+                st.ready.push((physical.clone(), m));
             }
         }
     }
@@ -676,38 +676,31 @@ impl Protocol for Nakack2 {
     /// `NAKACK2.up(MessageBatch)`.
     fn up_all<'a>(&'a self, messages: Vec<(Address, Message)>) -> BoxFuture<'a, Vec<(Address, Message)>> {
         Box::pin(async move {
-            let mut passed = Vec::new();
-            let mut run: Vec<(i64, Message)> = Vec::new();
-            let mut from = None;
-            for (physical, msg) in messages {
-                let seqno = match msg.get_header(PROT_ID_NAKACK2) {
+            fn seqno(msg: &Message) -> Option<i64> {
+                match msg.get_header(PROT_ID_NAKACK2) {
                     Some(HeaderValue::NakAck(hdr)) if hdr.kind == NAKACK_MSG => Some(hdr.seqno),
                     _ => None,
-                };
-                let goes_on = seqno.is_some() && from.as_ref() == Some(&physical) && run.last().is_none_or(|(_, last)| last.src == msg.src);
-                if !goes_on && let Some(from) = from.take() {
-                    self.handle_messages(from, run.drain(..)).await;
-                }
-                match seqno {
-                    Some(seqno) => {
-                        from.get_or_insert(physical);
-                        run.push((seqno, msg));
-                    }
-                    None => passed.extend(self.up_message(physical, msg).await),
                 }
             }
-            if let Some(from) = from {
-                self.handle_messages(from, run).await;
+            let mut passed = Vec::new();
+            let mut messages = messages.into_iter();
+            while let Some((physical, first)) = messages.as_slice().first() {
+                let of_first = |(from, msg): &&(Address, Message)| from == physical && msg.src == first.src && seqno(msg).is_some();
+                let run = messages.as_slice().iter().take_while(of_first).count();
+                if run > 0 {
+                    let from = physical.clone();
+                    let run = messages.by_ref().take(run).filter_map(|(_, msg)| Some((seqno(&msg)?, msg)));
+                    self.handle_messages(from, run).await;
+                } else if let Some((physical, msg)) = messages.next() {
+                    passed.extend(self.up_message(physical, msg).await);
+                }
             }
             passed
         })
     }
 
     fn drain_ready<'a>(&'a self) -> BoxFuture<'a, Vec<(Address, Message)>> {
-        Box::pin(async move {
-            let mut st = self.state.lock();
-            std::mem::take(&mut st.ready).into_iter().collect()
-        })
+        Box::pin(std::future::ready(std::mem::take(&mut self.state.lock().ready)))
     }
 }
 
