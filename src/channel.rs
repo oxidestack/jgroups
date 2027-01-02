@@ -453,9 +453,14 @@ impl JChannel {
     /// After a [`disconnect`](Self::disconnect) the channel can connect again, to the same cluster or another one, and
     /// what was set carries over: `GMS`'s membership listeners, the settings of [`discard`](Self::discard), and the
     /// application's protocols, which stay in [`stack`](Self::stack) with those put in with
-    /// [`RunningStack::insert`]. Unlike in JGroups the ported protocols the configuration names are new ones: one
-    /// fetched before (say [`gms`](Self::gms)) is the stopped one. The application's are the same instances, those that
-    /// extend a ported protocol, and `FILE_PING` and `JDBC_PING2`, among them.
+    /// [`RunningStack::insert`]. The application's are the same instances, those that extend a ported protocol, and
+    /// `FILE_PING` and `JDBC_PING2`, among them.
+    ///
+    /// Unlike JGroups, which starts the protocols it stopped, this makes the other ported protocols the configuration
+    /// names anew. One fetched before (say [`gms`](Self::gms)) stays the stopped one, so fetch it again after
+    /// `connect`: what is then asked of the old one, or registered with it, reaches nobody. Each of them takes its
+    /// address and transport when it is made and holds the state of one membership; started again, every one would have
+    /// to reset all of that, and a member that kept a piece of it would act on the cluster it has left.
     pub async fn connect(&self, cluster_name: &str) -> Result<View, ChannelError> {
         if self.state.load(std::sync::atomic::Ordering::SeqCst) == 2 {
             return Err(ChannelError("IllegalStateException: channel is closed".into())); // JChannel._preConnect
