@@ -25,6 +25,7 @@
 //! that's merely still in flight one interval behind.
 
 use std::collections::{HashMap, VecDeque};
+use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -57,11 +58,17 @@ pub struct Nakack2Config {
     pub resend_last_seqno: bool,
     /// `NAKACK2.resend_last_seqno_max_times` (default 1).
     pub resend_last_seqno_max_times: i32,
+    /// `NAKACK2.discard_delivered_msgs` (default true): a delivered message of another member goes at once; kept, it
+    /// stays until `STABLE` purges it and can be asked for.
+    pub discard_delivered_msgs: bool,
+    /// `NAKACK2.xmit_from_random_member` (default false): a missing message is asked of a random member of the view,
+    /// not of its sender alone. It keeps delivered messages whatever `discard_delivered_msgs` says.
+    pub xmit_from_random_member: bool,
 }
 
 impl Default for Nakack2Config {
     fn default() -> Nakack2Config {
-        Nakack2Config { xmit_interval: Duration::from_millis(1000), max_xmit_req_size: 1024, resend_last_seqno: true, resend_last_seqno_max_times: 1 }
+        Nakack2Config { xmit_interval: Duration::from_millis(1000), max_xmit_req_size: 1024, resend_last_seqno: true, resend_last_seqno_max_times: 1, discard_delivered_msgs: true, xmit_from_random_member: false }
     }
 }
 
@@ -80,6 +87,12 @@ impl Nakack2Config {
         }
         if let Some(v) = cfg.get("resend_last_seqno_max_times").and_then(|v| v.parse().ok()) {
             out.resend_last_seqno_max_times = v;
+        }
+        if let Some(v) = cfg.get("discard_delivered_msgs") {
+            out.discard_delivered_msgs = crate::conf::convert::parse_bool(v);
+        }
+        if let Some(v) = cfg.get("xmit_from_random_member") {
+            out.xmit_from_random_member = crate::conf::convert::parse_bool(v);
         }
         out
     }
@@ -111,6 +124,8 @@ struct State {
     /// without a receive table is discarded (`handleMessage`'s `unknownMember`); before it, a table is created on first
     /// contact, which stands in for upstream's `become_server_queue` (see the module doc comment).
     is_server: bool,
+    /// The members of the last view, among which a missing message is asked for with `xmit_from_random_member`.
+    members: Vec<Address>,
 }
 
 /// `NAKACK2`: reliable multicast. Messages from each sender are numbered and delivered in order without gaps; a receiver asks the sender to retransmit what it misses.
@@ -142,6 +157,7 @@ impl Nakack2 {
                 last_seqno_resent: 0,
                 skip_next_resend: false,
                 is_server: false,
+                members: Vec::new(),
             }),
             timer: std::sync::OnceLock::new(),
         }
@@ -174,6 +190,11 @@ impl Nakack2 {
             }
         });
         let _ = self.timer.set(task.abort_handle());
+    }
+
+    /// `NAKACK2.removeAndDeliver`'s `remove_msgs`, which `NAKACK2.init` turns off for `xmit_from_random_member`.
+    fn discards(&self) -> bool {
+        self.config.discard_delivered_msgs && !self.config.xmit_from_random_member
     }
 
     /// `NAKACK2.send`, `NAKACK2.java`'s send path, this protocol's `down_message`.
@@ -209,7 +230,7 @@ impl Nakack2 {
         let table = st.received.entry(sender.clone()).or_insert_with(|| Table::new(0));
         let oob = msg.is_flag_set(message::FLAG_OOB);
         let added = table.admit(seqno) && table.add(seqno, if oob { Message::dummy_oob() } else { msg.clone() });
-        let drained = table.remove_many(true, 0, Some(&Message::is_deliverable_on_removal));
+        let drained = table.remove_many(self.discards(), 0, Some(&Message::is_deliverable_on_removal));
         if added && oob {
             st.ready.push_back((sender_physical.clone(), msg));
         }
@@ -232,9 +253,17 @@ impl Nakack2 {
         let Some(requester) = msg.src.clone() else { return };
         let Payload::Object(Some(ObjectPayload::SeqnoList(missing))) = &msg.payload else { return };
         self.tcp.remember_physical(requester.clone(), sender_physical).await;
+        // whose messages are asked for: our own, or another member's that we still hold
+        let original = match msg.get_header(PROT_ID_NAKACK2) {
+            Some(HeaderValue::NakAck(hdr)) => hdr.sender.as_ref().filter(|s| **s != self.local_logical),
+            _ => None,
+        };
         let copies: Vec<(i64, Message)> = {
             let st = self.state.lock().await;
-            missing.to_vec().into_iter().filter_map(|sq| st.sent.get(sq).cloned().map(|m| (sq, m))).collect()
+            let Some(held) = original.map_or(Some(&st.sent), |sender| st.received.get(sender)) else { return };
+            // an OOB message of another member leaves a placeholder without a header, which is not resent
+            let resendable = |m: &&Message| m.get_header(PROT_ID_NAKACK2).is_some();
+            missing.to_vec().into_iter().filter_map(|sq| held.get(sq).filter(resendable).cloned().map(|m| (sq, m))).collect()
         };
         let Some(physical) = self.tcp.physical_for(&requester).await else { return };
         for (seqno, mut copy) in copies {
@@ -246,7 +275,14 @@ impl Nakack2 {
 
     /// `NAKACK2.handleXmitRsp`, `NAKACK2.java:1104-1122`: change the copy back into an ordinary
     /// `MSG` and feed it through the same path as any other arrival.
-    async fn handle_xmit_rsp(&self, sender_physical: Address, mut msg: Message, seqno: i64) {
+    async fn handle_xmit_rsp(&self, mut sender_physical: Address, mut msg: Message, seqno: i64) {
+        // with `xmit_from_random_member` another member may answer: its address is not the sender's
+        if self.config.xmit_from_random_member
+            && let Some(sender) = &msg.src
+            && let Some(known) = self.tcp.physical_for(sender).await
+        {
+            sender_physical = known;
+        }
         msg.dest = None;
         msg.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_message_header(seqno)));
         self.handle_message(sender_physical, seqno, msg).await;
@@ -273,9 +309,21 @@ impl Nakack2 {
         }
     }
 
+    /// `NAKACK2.retransmit`: whom to ask for `sender`'s messages.
+    async fn xmit_target(&self, sender: &Address) -> Address {
+        if !self.config.xmit_from_random_member || *sender == self.local_logical {
+            return sender.clone();
+        }
+        let st = self.state.lock().await;
+        // `Util.pickRandomElement`; drawing oneself leaves the sender
+        let at = RandomState::new().hash_one(0u8) % (st.members.len() as u64).max(1);
+        st.members.get(at as usize).filter(|m| **m != self.local_logical).unwrap_or(sender).clone()
+    }
+
     async fn send_xmit_req(&self, sender: &Address, list: SeqnoList) {
-        let Some(physical) = self.tcp.physical_for(sender).await else { return };
-        let mut msg = Message::object(Some(sender.clone()), ObjectPayload::SeqnoList(list));
+        let target = self.xmit_target(sender).await;
+        let Some(physical) = self.tcp.physical_for(&target).await else { return };
+        let mut msg = Message::object(Some(target), ObjectPayload::SeqnoList(list));
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
         msg.set_flag(message::FLAG_NO_FC);
@@ -454,7 +502,7 @@ impl Nakack2 {
                     }
                 }
             }
-            let drained = table.remove_many(true, 0, Some(&Message::is_deliverable_on_removal));
+            let drained = table.remove_many(self.discards(), 0, Some(&Message::is_deliverable_on_removal));
             st.received.insert(member.clone(), table);
             st.xmit_task_map.remove(member);
             for m in drained {
@@ -544,6 +592,9 @@ impl ViewListener for Nakack2 {
             }
             st.xmit_task_map.retain(|k, _| members.contains(k));
             st.is_server = true;
+            if self.config.xmit_from_random_member {
+                st.members = members.to_vec();
+            }
         })
     }
 }
@@ -1175,6 +1226,101 @@ mod tests {
             let msg = a.nakack2.handle_down(Message::bytes(None, Vec::new())).await.unwrap();
             b.nakack2.up_message(a.tcp.local_address().clone(), msg).await;
             assert!(run_rounds(&a, &b, 1).await.is_empty());
+        }
+    }
+
+    // ============================== What the jar does, tests/vectors/attributes.vectors ==============================
+
+    /// Keeps what `NAKACK2` sends: every physical address is the logical one.
+    struct Wire {
+        local: Address,
+        sent: std::sync::Mutex<Vec<Message>>,
+    }
+
+    impl Transport for Wire {
+        fn local_address(&self) -> &Address {
+            &self.local
+        }
+        fn remember_physical<'a>(&'a self, _logical: Address, _physical: Address) -> BoxFuture<'a, ()> {
+            Box::pin(async {})
+        }
+        fn physical_for<'a>(&'a self, logical: &'a Address) -> BoxFuture<'a, Option<Address>> {
+            Box::pin(async move { Some(logical.clone()) })
+        }
+        fn send_wire<'a>(&'a self, _dest: Option<&'a Address>, msg: &'a Message) -> BoxFuture<'a, std::io::Result<()>> {
+            self.sent.lock().unwrap().push(msg.clone());
+            Box::pin(async { Ok(()) })
+        }
+        fn decode_received(&self, _sender: Address, _bytes: &[u8]) -> Option<(Address, Message)> {
+            None
+        }
+        fn stop<'a>(&'a self) -> BoxFuture<'a, ()> {
+            Box::pin(async {})
+        }
+    }
+
+    #[tokio::test]
+    async fn discard_delivered_msgs_and_xmit_from_random_member_are_as_the_jar_has_them() {
+        let (me, peer, other) = (Address::uuid(9, 9), Address::uuid(0, 1), Address::uuid(0, 2));
+        let who = |a: Option<&Address>| match a {
+            None => "all",
+            Some(a) if *a == peer => "peer",
+            Some(a) if *a == other => "other",
+            Some(_) => "self",
+        };
+        let vectors = include_str!("../../tests/vectors/attributes.vectors");
+        let lines: Vec<Vec<&str>> =
+            vectors.lines().filter(|l| l.starts_with("discard_delivered_msgs=")).map(|l| l.split('\t').collect()).collect();
+        assert_eq!(lines.len(), 6);
+        for scenario in lines.chunk_by(|a, b| a[0] == b[0]) {
+            let mut cfg = ProtocolConfig::new("NAKACK2");
+            for setting in scenario[0][0].split(',') {
+                let (name, value) = setting.split_once('=').unwrap();
+                cfg.attrs.push((name.to_string(), value.to_string()));
+            }
+            let wire = Arc::new(Wire { local: me.clone(), sent: Default::default() });
+            let nak = Nakack2::new(me.clone(), wire.clone(), Nakack2Config::from_protocol_config(&cfg));
+            nak.on_view_change(&[me.clone(), peer.clone(), other.clone()]).await;
+            let inject = |seqno: i64| {
+                let mut msg = Message::bytes(None, vec![0]);
+                msg.src = Some(peer.clone());
+                msg.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_message_header(seqno)));
+                nak.up_message(peer.clone(), msg)
+            };
+            for seqno in 1..=3 {
+                inject(seqno).await;
+            }
+            let mut list = SeqnoList::new(3, 1);
+            list.add_range(1, 3);
+            let mut request = Message::object(Some(me.clone()), ObjectPayload::SeqnoList(list));
+            request.src = Some(other.clone());
+            request.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_xmit_request_header(peer.clone())));
+            nak.up_message(other.clone(), request).await;
+            let resent: Vec<String> = std::mem::take(&mut *wire.sent.lock().unwrap())
+                .iter()
+                .filter_map(|m| match m.get_header(PROT_ID_NAKACK2) {
+                    Some(HeaderValue::NakAck(h)) if h.kind == NAKACK_XMIT_RSP => {
+                        Some(format!("{}:from={}:to={}", h.seqno, who(m.src.as_ref()), who(m.dest.as_ref())))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let resent = if resent.is_empty() { "-".to_string() } else { resent.join(" ") };
+            assert_eq!(resent, scenario[0][2], "{}", scenario[0][0]);
+
+            inject(5).await;
+            for _ in 0..200 {
+                nak.trigger_xmit().await;
+            }
+            let asked: std::collections::BTreeSet<&str> = wire
+                .sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|m| matches!(m.get_header(PROT_ID_NAKACK2), Some(HeaderValue::NakAck(h)) if h.kind == NAKACK_XMIT_REQ))
+                .map(|m| who(m.dest.as_ref()))
+                .collect();
+            assert_eq!(asked.into_iter().collect::<Vec<_>>().join(" "), scenario[1][2], "{}", scenario[0][0]);
         }
     }
 }

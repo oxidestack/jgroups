@@ -37,7 +37,7 @@ The rest of a protocol's attributes are checked and then ignored.
 | `FD_SOCK2` | `bind_addr`, `external_addr`, `external_port`, `offset`, `port_range`, `min_port`, `max_port`, `client_bind_port`, `connect_timeout`, `suspect_msg_interval`, `linger` |
 | `FD_ALL3` | `timeout`, `interval` |
 | `VERIFY_SUSPECT2` | `timeout`, `num_msgs`, `use_mcast_rsps` |
-| `NAKACK2` | `xmit_interval`, `max_xmit_req_size`, `resend_last_seqno`, `resend_last_seqno_max_times` |
+| `NAKACK2` | `xmit_interval`, `max_xmit_req_size`, `resend_last_seqno`, `resend_last_seqno_max_times`, `discard_delivered_msgs`, `xmit_from_random_member` |
 | `UNICAST3` | `ack_threshold`, `xmit_interval`, `xmits_enabled`, `max_xmit_req_size`, `max_retransmit_time`, `sync_min_interval`, `conn_expiry_timeout`, `conn_close_timeout` |
 | `STABLE` | `desired_avg_gossip`, `max_bytes` |
 | `GMS` | `join_timeout`, `leave_timeout`, `max_join_attempts`, `all_clients_retry_timeout`, `merge_timeout`, `view_ack_collection_timeout`, `use_delta_views` |
@@ -93,7 +93,6 @@ to that long. `ack_threshold="1"` acknowledges everything at once.
 | `TCP.receive_interfaces`, `receive_on_all_interfaces` | for multicast sockets |
 | `TCP.who_has_cache_timeout` | how often the address of a member is asked for |
 | `NAKACK2.become_server_queue_size` | how many multicasts are kept while joining |
-| `NAKACK2.xmit_from_random_member`, `discard_delivered_msgs` | asks any member for a lost message instead of its sender, and keeps delivered ones for that |
 | `NAKACK2.max_rebroadcast_timeout` | how long a flush waits for the missing messages |
 | `GMS.membership_change_policy` | a class that orders the members of a view |
 | `FILE_PING.discovery_rsp_expiry_time` | how long a discovery takes answers |
