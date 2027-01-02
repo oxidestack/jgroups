@@ -33,7 +33,20 @@ cleanup
 
 docker run --rm --name "$P-build" -v "$here:/src:ro" -v "$WORK/java:/out" "$MAVEN" bash -euc '
     mkdir /tmp/b && cp /src/pom.xml /src/Node.java /tmp/b/ && cd /tmp/b
-    mvn -B -q compile dependency:copy-dependencies -DoutputDirectory=/out >&2
+    # Maven Central now and then fails to answer, which Maven reports as a missing plugin or artifact. Only such a
+    # failure is tried again; -U makes Maven ask again for what it has just failed to get.
+    for attempt in 1 2 3; do
+        mvn -B -q -U compile dependency:copy-dependencies -DoutputDirectory=/out >/tmp/mvn.log 2>&1 && break
+        cat /tmp/mvn.log >&2
+        grep -qE "No plugin found for prefix|Could not transfer|Could not resolve|could not be resolved" /tmp/mvn.log ||
+            exit 1
+        if [ "$attempt" = 3 ]; then
+            echo "interop: the download from Maven Central failed 3 times" >&2
+            exit 1
+        fi
+        echo "interop: the download from Maven Central failed (attempt $attempt of 3); again in 20 s" >&2
+        sleep 20
+    done
     cp target/classes/*.class /out/'
 docker run --rm --name "$P-build" -v "$repo:/repo:ro" -v "$WORK/target:/target" -v "$WORK/bin:/out" "$RUST" bash -euc '
     cp -r /repo/Cargo.toml /repo/src /tmp/
