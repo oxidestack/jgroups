@@ -29,9 +29,9 @@ The rest of a protocol's attributes are checked and then ignored.
 | every protocol | `id` |
 | `TCP` | `bind_addr`, `bind_port`, `port_range`, `external_addr`, `external_port`, `sock_conn_timeout`, `tcp_nodelay`, `send_buf_size`, `recv_buf_size`, `linger`, `max_length`, `log_accept_error`, `use_acks`, `peer_addr_read_timeout`, `rtt.enabled`, `rtt.oob`, `logical_addr_cache_max_size`, `logical_addr_cache_expiration`, `logical_addr_cache_reaper_interval`, and `bundler.max_size`, which `frag_size` is checked against |
 | `SHARED_LOOPBACK` | `bundler.max_size`, as for `TCP` |
-| `TCPPING` | `initial_hosts`, `initial_hosts_file`, `port_range`, `max_dynamic_hosts`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join` |
-| `DNS_PING` | `dns_query`, `dns_record_type`, `dns_address`, `probe_transport_ports`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join` |
-| `FILE_PING` | `location`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join`, `remove_all_data_on_view_change`, `remove_old_coords_on_view_change`, `update_store_on_view_change`, `write_data_on_find`, `register_shutdown_hook`, `info_writer_max_writes_after_view`, `info_writer_sleep_time` |
+| `TCPPING` | `initial_hosts`, `initial_hosts_file`, `port_range`, `max_dynamic_hosts`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join`, `stagger_timeout`, `discovery_rsp_expiry_time`, `max_members_in_discovery_request` |
+| `DNS_PING` | `dns_query`, `dns_record_type`, `dns_address`, `probe_transport_ports`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join`, `stagger_timeout`, `discovery_rsp_expiry_time`, `max_members_in_discovery_request` |
+| `FILE_PING` | `location`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join`, `remove_all_data_on_view_change`, `remove_old_coords_on_view_change`, `update_store_on_view_change`, `write_data_on_find`, `register_shutdown_hook`, `info_writer_max_writes_after_view`, `info_writer_sleep_time`, `stagger_timeout` |
 | `JDBC_PING2` | those of `FILE_PING`, `connection_driver`, `connection_url`, `connection_username`, `connection_password`, `call_insert_sp`, `insert_sp` and the `*_sql` statements |
 | `MERGE3` | `min_interval`, `max_interval`, `check_interval`, `max_participants_in_merge` |
 | `FD_SOCK2` | `bind_addr`, `external_addr`, `external_port`, `offset`, `port_range`, `min_port`, `max_port`, `client_bind_port`, `connect_timeout`, `suspect_msg_interval` |
@@ -80,6 +80,7 @@ to that long. `ack_threshold="1"` acknowledges everything at once.
 | `max_batch_size` of `NAKACK2` and `UNICAST3` | how many delivered messages Java passes up in one batch; only an application's `up_batch` could tell |
 | `GMS.max_leave_attempts` | JGroups 5.3.16 does not read it either |
 | `GMS.use_flush_if_present` | `FLUSH` is not ported |
+| `FILE_PING.max_members_in_discovery_request` | `FILE_PING` reads its store: it sends no discovery request |
 | `async_discovery`, `async_discovery_use_separate_thread_per_request`, `use_disk_cache` | how Java runs a discovery; there is no persistent cache |
 
 ## Ignored: behaviour of JGroups that is not ported
@@ -96,7 +97,7 @@ to that long. `ack_threshold="1"` acknowledges everything at once.
 | `NAKACK2.xmit_from_random_member`, `discard_delivered_msgs` | asks any member for a lost message instead of its sender, and keeps delivered ones for that |
 | `NAKACK2.max_rebroadcast_timeout` | how long a flush waits for the missing messages |
 | `GMS.membership_change_policy` | a class that orders the members of a view |
-| `stagger_timeout`, `discovery_rsp_expiry_time`, `max_members_in_discovery_request` | delays, expiry and size of discovery messages |
+| `FILE_PING.discovery_rsp_expiry_time` | how long a discovery takes answers |
 | `DNS_PING.dns_context_factory` | the Java class that does the DNS queries |
 | `JDBC_PING2.datasource_jndi_name` | a Java data source |
 

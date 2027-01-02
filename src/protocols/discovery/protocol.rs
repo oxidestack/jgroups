@@ -80,9 +80,10 @@ impl TcpPing {
         send_discovery_requests(&*self.tcp, &targets, &self.local.logical(), &local_physical, cluster_name, break_on_coord_rsp, None, PROT_ID_TCPPING).await;
 
         let mut responses = Responses::new(0, break_on_coord_rsp);
-        let deadline = tokio::time::Instant::now() + timeout;
+        let start = tokio::time::Instant::now();
+        let deadline = start + timeout;
         while let Ok(Some((pd, overwrite))) = tokio::time::timeout_at(deadline, rx.recv()).await {
-            if responses.add_response(pd, overwrite) {
+            if responses.add_response(pd, overwrite) || start.elapsed() > self.config.discovery_rsp_expiry_time {
                 break;
             }
         }
@@ -95,6 +96,7 @@ impl TcpPing {
     fn address_finder(&self, cluster_name: &str, initial: Vec<SocketAddr>) -> AddressFinder {
         // weak: the transport keeps the finder
         let (tcp, local, physical) = (Arc::downgrade(&self.tcp), self.local.logical(), self.local.physical());
+        let max_members = self.config.max_members_in_discovery_request;
         let (cluster, initial, dynamic): (Arc<str>, Arc<[SocketAddr]>, _) = (cluster_name.into(), initial.into(), self.dynamic_hosts.clone());
         Arc::new(move |mut members| {
             let (tcp, local, cluster, initial, dynamic) = (tcp.clone(), local.clone(), cluster.clone(), initial.clone(), dynamic.clone());
@@ -107,7 +109,7 @@ impl TcpPing {
                 }
                 let mut targets = initial.to_vec();
                 add_dynamic(&mut targets, &dynamic);
-                let wanted = wanted(&members);
+                let wanted = wanted(&members, max_members);
                 send_discovery_requests(&*tcp, &targets, &local, &physical, &cluster, false, wanted, PROT_ID_TCPPING).await;
             })
         })
@@ -157,6 +159,7 @@ impl TcpPing {
             is_coord,
             return_entire_cache: self.config.return_entire_cache,
             max_rank_to_reply: self.config.max_rank_to_reply,
+            stagger: (!self.config.stagger_timeout.is_zero()).then(|| (self.tcp.clone(), self.config.stagger_timeout)),
         };
         let event = handle_ping(
             &*self.tcp,
@@ -321,5 +324,91 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn leak_from_participant() {
         leak_from(3).await;
+    }
+
+    /// A member with `attributes` on its `TCPPING`, alone or asking the member at `first`.
+    async fn peer(first: Option<&JChannel>, attributes: &str) -> JChannel {
+        let hosts = first.map_or_else(String::new, |c| match c.physical_address() {
+            Address::IpAddress { port, .. } => format!("127.0.0.1[{port}]"),
+            _ => panic!("no port"),
+        });
+        let xml = format!(
+            "<config><TCP bind_addr=\"127.0.0.1\" bind_port=\"0\" port_range=\"0\"/>\
+             <TCPPING initial_hosts=\"{hosts}\" port_range=\"0\" {attributes}/><pbcast.NAKACK2/><UNICAST3/><pbcast.STABLE/>\
+             <pbcast.GMS join_timeout=\"1000\"/></config>"
+        );
+        let channel = JChannel::new(&xml).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), channel.connect("cluster")).await.unwrap().unwrap();
+        channel
+    }
+
+    async fn view_of(channel: &JChannel, size: usize) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while channel.view().await.is_none_or(|v| v.size() != size) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("no view");
+    }
+
+    async fn answered_within(asker: &JChannel, member: &JChannel, window: Duration) -> bool {
+        let ping = asker.stack().find::<TcpPing>().unwrap();
+        let responses = ping.find_members("cluster", false, window).await;
+        responses.iter().any(|d| d.sender == member.address())
+    }
+
+    // `Discovery.sendDiscoveryResponse`: the second of two members answers after half of `stagger_timeout`
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn stagger_timeout_delays_the_answer_of_a_member_by_its_rank() {
+        let a = peer(None, "").await;
+        let b = peer(Some(&a), "stagger_timeout=\"4000\"").await;
+        view_of(&a, 2).await;
+        view_of(&b, 2).await;
+        // `b` asks `a`, the coordinator, which answers at once; `a` asks `b` once it knows where it is
+        assert!(answered_within(&b, &a, Duration::from_millis(500)).await);
+        let ping = a.stack().find::<TcpPing>().unwrap();
+        let Address::IpAddress { ip, port, .. } = b.physical_address() else { panic!("no port") };
+        ping.add_dynamic_host(&Address::IpAddress { ip, scope_id: 0, port });
+        assert!(!answered_within(&a, &b, Duration::from_millis(500)).await, "the second member answered at once");
+        assert!(answered_within(&a, &b, Duration::from_secs(6)).await);
+        b.close().await;
+        a.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn discovery_rsp_expiry_time_ends_a_discovery_with_the_next_answer() {
+        let a = peer(None, "discovery_rsp_expiry_time=\"100\"").await;
+        // the second member of two answers after half a second
+        let b = peer(Some(&a), "stagger_timeout=\"1000\"").await;
+        view_of(&a, 2).await;
+        let ping = a.stack().find::<TcpPing>().unwrap();
+        let Address::IpAddress { ip, port, .. } = b.physical_address() else { panic!("no port") };
+        ping.add_dynamic_host(&Address::IpAddress { ip, scope_id: 0, port });
+        let start = tokio::time::Instant::now();
+        assert!(answered_within(&a, &b, Duration::from_secs(30)).await);
+        assert!(start.elapsed() < Duration::from_secs(20), "waited the whole window out");
+        b.close().await;
+        a.close().await;
+    }
+
+    // `TCPPING.findMembers`: a request names the members it is for only up to `max_members_in_discovery_request`
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn over_max_members_in_discovery_request_a_request_names_nobody() {
+        for (max, answered) in [(1, false), (0, true)] {
+            let a = peer(None, "").await;
+            let b = peer(Some(&a), &format!("max_members_in_discovery_request=\"{max}\"")).await;
+            view_of(&b, 2).await;
+            let ping = b.stack().find::<TcpPing>().unwrap();
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            ping.response_txs.lock().await.push(tx);
+            let (hosts, _) = ping.config.resolve_initial_hosts();
+            // `a` is not the member asked for: it keeps quiet when it is named
+            ping.address_finder("cluster", hosts)(vec![Address::random_uuid()]).await;
+            let answer = tokio::time::timeout(Duration::from_millis(1000), rx.recv()).await;
+            assert_eq!(answer.is_ok(), answered, "max_members_in_discovery_request={max}");
+            b.close().await;
+            a.close().await;
+        }
     }
 }

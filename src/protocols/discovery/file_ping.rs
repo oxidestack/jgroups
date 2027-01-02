@@ -24,7 +24,7 @@ use super::jdbc_ping2::TableStore;
 use super::ping_data::{marshal, PingData};
 use super::ping_table::{PingConnection, TableError};
 use super::ping_text::{address_as_string, ip_from_string, ip_to_string, uuid_from_string};
-use super::{handle_ping, Answers, Discovery, DiscoveryEvent, Responses};
+use super::{handle_ping, millis, Answers, Discovery, DiscoveryEvent, Responses};
 use crate::conf::ProtocolConfig;
 use crate::protocols::MemberAddress;
 use crate::stack::{BoxFuture, BuildError, Event, Protocol, ProtocolClass, ProtocolContext};
@@ -58,6 +58,8 @@ pub struct FilePingConfig {
     pub register_shutdown_hook: bool,
     /// `update_store_on_view_change`: the coordinator writes on every view change, not only when a member left.
     pub update_store_on_view_change: bool,
+    /// `Discovery.stagger_timeout`: the answers to a `GET_MBRS_REQ` are spread over this time, as `TCPPING`'s are.
+    pub stagger_timeout: Duration,
     /// `break_on_coord_rsp`: a coordinator's entry completes the first discovery.
     pub break_on_coord_rsp: bool,
 }
@@ -74,6 +76,7 @@ impl Default for FilePingConfig {
             register_shutdown_hook: true,
             update_store_on_view_change: true,
             break_on_coord_rsp: true,
+            stagger_timeout: Duration::ZERO,
         }
     }
 }
@@ -100,6 +103,9 @@ impl FilePingConfig {
         attribute(config, "write_data_on_find", &mut self.write_data_on_find)?;
         attribute(config, "register_shutdown_hook", &mut self.register_shutdown_hook)?;
         attribute(config, "update_store_on_view_change", &mut self.update_store_on_view_change)?;
+        if let Some(v) = millis(config, "stagger_timeout").map_err(|e| BuildError(format!("{}: {e}", config.name)))? {
+            self.stagger_timeout = v;
+        }
         attribute(config, "break_on_coord_rsp", &mut self.break_on_coord_rsp)
     }
 
@@ -770,7 +776,10 @@ impl Protocol for FilePing {
         Box::pin(async move {
             let (cluster, leaving, answers) = {
                 let state = self.state();
-                (state.cluster.clone(), state.leaving, state.answers(&self.local.logical()))
+                let mut answers = state.answers(&self.local.logical());
+                let window = self.config.stagger_timeout;
+                answers.stagger = (!window.is_zero()).then(|| (self.context.transport().clone(), window));
+                (state.cluster.clone(), state.leaving, answers)
             };
             // a leaving member answers nobody, or it could be merged back
             if leaving || !matches!(header.kind, PING_GET_MBRS_REQ | PING_GET_MBRS_RSP) {

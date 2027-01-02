@@ -50,6 +50,7 @@ use crate::wire::message::{Message, Payload};
 
 use super::resolver::{DnsRecordType, DnsResolver, ServerDnsResolver, SystemDnsResolver};
 use crate::protocols::MemberAddress;
+use super::{millis, DISCOVERY_RSP_EXPIRY_TIME, MAX_MEMBERS_IN_DISCOVERY_REQUEST};
 use super::{handle_ping, remember_members, send_discovery_requests, wanted, Answers, Discovery, DiscoveryEvent, PingData, Responses};
 
 // ==================================================================================
@@ -75,6 +76,15 @@ pub struct DnsPingConfig {
     pub num_discovery_runs: i32,
     /// `Discovery.return_entire_cache`: answer with every known member of the view, not with this one alone.
     pub return_entire_cache: bool,
+    /// `Discovery.stagger_timeout`: the members of the view answer a request one after the other over this time, and
+    /// one outside it at a random time within it; zero, the default, answers at once.
+    pub stagger_timeout: Duration,
+    /// `Discovery.discovery_rsp_expiry_time`: a discovery older than this ends with the next answer it gets (default
+    /// 60 s).
+    pub discovery_rsp_expiry_time: Duration,
+    /// `Discovery.max_members_in_discovery_request`: a request for particular members names them only up to this many
+    /// (default 500); with more, every member answers.
+    pub max_members_in_discovery_request: i32,
     /// `Discovery.max_rank_to_reply`: at a node's first discovery only the members up to this place in the view
     /// answer; 0, the default, lets all of them.
     pub max_rank_to_reply: usize,
@@ -90,6 +100,9 @@ impl Default for DnsPingConfig {
             num_discovery_runs: 1,
             return_entire_cache: false,
             max_rank_to_reply: 0,
+            stagger_timeout: Duration::ZERO,
+            discovery_rsp_expiry_time: DISCOVERY_RSP_EXPIRY_TIME,
+            max_members_in_discovery_request: MAX_MEMBERS_IN_DISCOVERY_REQUEST,
         }
     }
 }
@@ -129,6 +142,16 @@ impl DnsPingConfig {
         }
         if let Some(v) = cfg.get("return_entire_cache") {
             out.return_entire_cache = crate::conf::convert::parse_bool(v);
+        }
+        if let Some(v) = millis(cfg, "stagger_timeout").map_err(DnsPingConfigError)? {
+            out.stagger_timeout = v;
+        }
+        if let Some(v) = millis(cfg, "discovery_rsp_expiry_time").map_err(DnsPingConfigError)? {
+            out.discovery_rsp_expiry_time = v;
+        }
+        if let Some(v) = cfg.get("max_members_in_discovery_request") {
+            out.max_members_in_discovery_request =
+                v.parse().map_err(|_| DnsPingConfigError(format!("invalid max_members_in_discovery_request: {v:?}")))?;
         }
         if let Some(v) = cfg.get("max_rank_to_reply") {
             out.max_rank_to_reply = v.parse().map_err(|_| DnsPingConfigError(format!("invalid max_rank_to_reply: {v:?}")))?;
@@ -307,7 +330,7 @@ impl DnsPing {
             send_discovery_requests(&*self.tcp, &targets, &self.local.logical(), &local_physical, cluster_name, break_on_coord_rsp, None, PROT_ID_DNS_PING).await;
             let run_end = if run + 1 == runs { deadline } else { start + timeout * (run + 1) / runs };
             while let Ok(Some((pd, overwrite))) = tokio::time::timeout_at(run_end, rx.recv()).await {
-                if responses.add_response(pd, overwrite) {
+                if responses.add_response(pd, overwrite) || start.elapsed() > self.config.discovery_rsp_expiry_time {
                     break 'runs;
                 }
             }
@@ -330,10 +353,11 @@ impl DnsPing {
                 if members.is_empty() {
                     return;
                 }
+                let max_members = config.max_members_in_discovery_request;
                 let mut targets = resolve(config, resolver, bind_port, port_range).await;
                 let Some(tcp) = tcp.upgrade() else { return };
                 retain_family(&mut targets, tcp.bind_ip());
-                let wanted = wanted(&members);
+                let wanted = wanted(&members, max_members);
                 send_discovery_requests(&*tcp, &targets, &local, &physical, &cluster, false, wanted, PROT_ID_DNS_PING).await;
             })
         })
@@ -351,6 +375,7 @@ impl DnsPing {
             is_coord,
             return_entire_cache: self.config.return_entire_cache,
             max_rank_to_reply: self.config.max_rank_to_reply,
+            stagger: (!self.config.stagger_timeout.is_zero()).then(|| (self.tcp.clone(), self.config.stagger_timeout)),
         };
         let event = handle_ping(
             &*self.tcp,

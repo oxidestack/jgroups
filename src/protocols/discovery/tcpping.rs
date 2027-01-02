@@ -13,7 +13,9 @@
 
 use std::collections::HashSet;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::time::Duration;
 
+use super::{millis, DISCOVERY_RSP_EXPIRY_TIME, MAX_MEMBERS_IN_DISCOVERY_REQUEST};
 use crate::conf::ProtocolConfig;
 
 /// The `@Property` attributes of `TCPPING` this port reads.
@@ -30,6 +32,15 @@ pub struct TcpPingConfig {
     pub max_dynamic_hosts: i32,
     /// `Discovery.return_entire_cache`: answer with every known member of the view, not with this one alone.
     pub return_entire_cache: bool,
+    /// `Discovery.stagger_timeout`: the members of the view answer a request one after the other over this time, and
+    /// one outside it at a random time within it; zero, the default, answers at once.
+    pub stagger_timeout: Duration,
+    /// `Discovery.discovery_rsp_expiry_time`: a discovery older than this ends with the next answer it gets (default
+    /// 60 s).
+    pub discovery_rsp_expiry_time: Duration,
+    /// `Discovery.max_members_in_discovery_request`: a request for particular members names them only up to this many
+    /// (default 500); with more, every member answers.
+    pub max_members_in_discovery_request: i32,
     /// `Discovery.max_rank_to_reply`: at a node's first discovery only the members up to this place in the view
     /// answer; 0, the default, lets all of them.
     pub max_rank_to_reply: usize,
@@ -46,6 +57,9 @@ impl Default for TcpPingConfig {
             max_dynamic_hosts: 2000,
             return_entire_cache: false,
             max_rank_to_reply: 0,
+            stagger_timeout: Duration::ZERO,
+            discovery_rsp_expiry_time: DISCOVERY_RSP_EXPIRY_TIME,
+            max_members_in_discovery_request: MAX_MEMBERS_IN_DISCOVERY_REQUEST,
             send_cache_on_join: true,
         }
     }
@@ -85,6 +99,16 @@ impl TcpPingConfig {
         }
         if let Some(v) = cfg.get("return_entire_cache") {
             out.return_entire_cache = crate::conf::convert::parse_bool(v);
+        }
+        if let Some(v) = millis(cfg, "stagger_timeout").map_err(TcpPingConfigError)? {
+            out.stagger_timeout = v;
+        }
+        if let Some(v) = millis(cfg, "discovery_rsp_expiry_time").map_err(TcpPingConfigError)? {
+            out.discovery_rsp_expiry_time = v;
+        }
+        if let Some(v) = cfg.get("max_members_in_discovery_request") {
+            out.max_members_in_discovery_request =
+                v.parse().map_err(|_| TcpPingConfigError(format!("invalid max_members_in_discovery_request: {v:?}")))?;
         }
         if let Some(v) = cfg.get("max_rank_to_reply") {
             out.max_rank_to_reply = v.parse().map_err(|_| TcpPingConfigError(format!("invalid max_rank_to_reply: {v:?}")))?;

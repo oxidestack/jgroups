@@ -1472,3 +1472,6 @@ lib::protocols::discovery::resolver::server::tests::a_dns_address_without_a_port
 dns_ping_srv_test::a_long_answer_comes_over_tcp_and_is_bounded	own	-	-
 tcp_attributes_test::a_frame_longer_than_max_length_closes_its_connection	own	-	-
 tcp_attributes_test::log_accept_error_false_silences_a_refused_connection	own	-	-
+lib::protocols::discovery::protocol::tests::stagger_timeout_delays_the_answer_of_a_member_by_its_rank	own	-	-
+lib::protocols::discovery::protocol::tests::discovery_rsp_expiry_time_ends_a_discovery_with_the_next_answer	own	-	-
+lib::protocols::discovery::protocol::tests::over_max_members_in_discovery_request_a_request_names_nobody	own	-	-
