@@ -149,6 +149,8 @@ struct SendConn {
     /// or new data was sent/received on it — what `close_idle_connections`/
     /// `remove_expired_connections` measure against.
     last_update: Instant,
+    /// Sent over since [`idle_for`](Self::idle_for) last looked: the clock is read there, once, and not for each message.
+    used: bool,
     /// `SenderEntry.watermark`, `UNICAST3.java`: `(highest_acked, highest_sent)` as of the previous
     /// retransmit tick; the highest sent message is resent once neither has moved for a full tick.
     watermark: (i64, i64),
@@ -158,7 +160,7 @@ struct SendConn {
 
 impl SendConn {
     fn new(conn_id: i16) -> SendConn {
-        SendConn { conn_id, seqno: 0, sent: Table::new(0), state: ConnState::Open, last_update: Instant::now(), watermark: (0, 0), non_member_until: None }
+        SendConn { conn_id, seqno: 0, sent: Table::new(0), state: ConnState::Open, last_update: Instant::now(), used: false, watermark: (0, 0), non_member_until: None }
     }
     /// `UNICAST3.expired`: closes the connection, as of the moment its time ran out. Returns that moment.
     fn close_non_member(&mut self) -> Option<Instant> {
@@ -168,9 +170,17 @@ impl SendConn {
         self.last_update = until;
         Some(until)
     }
-    /// `Entry.update()`: resets the idle clock. Called on every send and on every state change.
+    /// `Entry.update()`: resets the idle clock.
     fn touch(&mut self) {
         self.last_update = Instant::now();
+        self.used = false;
+    }
+    /// How long nothing was sent, as far as the runs of the retransmit task can tell.
+    fn idle_for(&mut self) -> Duration {
+        if self.used {
+            self.touch();
+        }
+        self.last_update.elapsed()
     }
 }
 
@@ -350,9 +360,7 @@ impl Unicast3 {
         let first = seqno == 1;
         msg.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_data_header(seqno, conn_id, first)));
         entry.sent.add(seqno, msg.clone());
-        if !self.config.conn_expiry_timeout.is_zero() {
-            entry.touch();
-        }
+        entry.used = !self.config.conn_expiry_timeout.is_zero();
         Some(msg)
     }
 
@@ -382,7 +390,7 @@ impl Unicast3 {
                         None => guard.insert(self.state.lock().await),
                     };
                     let (seqno, conn_id, first) = (header.seqno, header.conn_id, header.first);
-                    add_data(st, &self.config, &mut touched, from, seqno, conn_id, first, msg);
+                    add_data(st, &mut touched, from, seqno, conn_id, first, msg);
                 }
                 UNICAST_ACK => {
                     let st = match &mut guard {
@@ -421,6 +429,11 @@ impl Unicast3 {
         let mut acks = Vec::new();
         for (peer, from) in touched.peers.drain(..) {
             let Some(conn) = st.recv_conns.get_mut(&peer) else { continue };
+            // `update(entry, num_received)`: receiving data reopens a `Closing` connection and resets its idle clock
+            if conn.state == ConnState::Closing || !self.config.conn_expiry_timeout.is_zero() {
+                conn.state = ConnState::Open;
+                conn.touch();
+            }
             let pass = std::mem::take(&mut conn.pass);
             let (conn_id, threshold) = (conn.conn_id, i64::from(self.config.ack_threshold));
             for (size, deliverable) in [(pass.oob, pass.after_oob), (pass.regular, None)] {
@@ -747,7 +760,7 @@ impl Unicast3 {
         let mut st = self.state.lock().await;
         let timeout = self.config.conn_expiry_timeout;
         for entry in st.send_conns.values_mut() {
-            if entry.state == ConnState::Open && entry.last_update.elapsed() >= timeout {
+            if entry.state == ConnState::Open && entry.idle_for() >= timeout {
                 entry.state = ConnState::Closing;
                 entry.touch();
             }
@@ -803,7 +816,7 @@ impl Unicast3 {
 /// `getReceiverEntry` and `addMessage`: puts one `DATA` into its connection's window.
 #[allow(clippy::too_many_arguments)]
 fn add_data(
-    st: &mut State, config: &Unicast3Config, touched: &mut Touched, from: Address, seqno: i64, conn_id: i16, first: bool, msg: Message,
+    st: &mut State, touched: &mut Touched, from: Address, seqno: i64, conn_id: i16, first: bool, msg: Message,
 ) {
     let Some(sender) = &msg.src else { return };
     let known = st.recv_conns.get(sender).map(|c| c.conn_id);
@@ -822,11 +835,6 @@ fn add_data(
         st.recv_conns.insert(sender.clone(), RecvConn::new(conn_id, Table::new(seqno.wrapping_sub(1))));
     }
     let Some(conn) = st.recv_conns.get_mut(sender) else { return };
-    // `update(entry, num_received)`: receiving data reopens a `Closing` connection and resets its idle clock
-    if conn.state == ConnState::Closing || !config.conn_expiry_timeout.is_zero() {
-        conn.state = ConnState::Open;
-        conn.touch();
-    }
     if touched.peers.last().is_none_or(|(peer, physical)| peer != sender || *physical != from) {
         touched.peers.push((sender.clone(), from.clone()));
     }
