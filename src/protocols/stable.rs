@@ -337,6 +337,23 @@ impl Protocol for Stable {
         Box::pin(std::future::ready(Some(msg)))
     }
 
+    /// `STABLE.up(MessageBatch)`, `STABLE.java:272-293`: the gossips first, then the bytes of all the rest at once.
+    fn up_all<'a>(&'a self, mut messages: Vec<(Address, Message)>) -> BoxFuture<'a, Vec<(Address, Message)>> {
+        Box::pin(async move {
+            for gossip in messages.extract_if(.., |(_, msg)| msg.get_header(PROT_ID_STABLE).is_some()).collect::<Vec<_>>() {
+                let _ = self.up_message(gossip.0, gossip.1).await;
+            }
+            if self.config.max_bytes > 0 {
+                let multicasts = messages.iter().filter(|(_, msg)| msg.dest.is_none());
+                let bytes: usize = multicasts.map(|(_, msg)| msg.length()).sum();
+                if bytes > 0 && self.max_bytes_exceeded(bytes) {
+                    self.gossip_tick().await;
+                }
+            }
+            messages
+        })
+    }
+
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             let Some(HeaderValue::Stable(hdr)) = msg.get_header(PROT_ID_STABLE) else {
