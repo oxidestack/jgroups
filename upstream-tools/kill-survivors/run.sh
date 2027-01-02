@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Three members of jgroups-rs and jgroups-5.3.16.Final in a view, all sending to all; the third is killed, KILLS times,
-# and started again in between. For each kill: the longest time either survivor went without a new message of the
-# other, and the smallest view one of them installed. Fails when a survivor dropped the other (a view of one) for a
-# reason other than a stalled sender of JGroups (gaps.py), or, with MAX_GAP set, when a gap is longer than that many
-# milliseconds. The case of JGroups alone shows how often JGroups drops its own.
+# and started again in between. For each kill: the longest time either survivor went without a new message of the other,
+# and the smallest view one of them installed. Fails when a survivor dropped the other (a view of one), unless both are
+# JGroups or the one dropped is, and its own log shows that its sender was stalled (gaps.py), or, with MAX_GAP set, when
+# a gap is longer than that many milliseconds. The case of JGroups alone shows how often JGroups drops its own.
 #
 # Requires Docker and python3. CASES is the kinds of the three, the first the coordinator. Logs go under WORK (a
 # directory Docker can mount); containers and the network are named PREFIX-* and removed at the end.

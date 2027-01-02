@@ -39,6 +39,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             log(&format!("got {}", String::from_utf8_lossy(&payload)));
         }
     });
+    if let Address::IpAddress { ip, .. } = channel.physical_address() {
+        log(&format!("address {ip}"));
+    }
     channel.connect(cluster).await?;
     sender(channel.clone(), None, format!("multicast from {name}"));
     let mut unicasts: HashMap<Address, JoinHandle<()>> = HashMap::new();
