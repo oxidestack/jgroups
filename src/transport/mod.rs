@@ -71,6 +71,14 @@ pub trait Transport: Send + Sync {
     }
     /// Sends `msg` to `physical_dest`, or to every member of the view when `None` (`TP.sendToAll`).
     fn send_wire<'a>(&'a self, physical_dest: Option<&'a Address>, msg: &'a Message) -> BoxFuture<'a, std::io::Result<()>>;
+    /// Sends `msg` where it is for, its `dest`, without waiting: [`physical_for`](Self::physical_for) and
+    /// [`send_wire`](Self::send_wire) in one. True: it is on its way to all but the physical addresses added to
+    /// `waiting`, to which it goes with `send_wire`, which waits for room. False: nothing has happened, and the
+    /// caller takes the other two.
+    #[doc(hidden)]
+    fn send_now(&self, _msg: &Message, _waiting: &mut Vec<Address>) -> bool {
+        false
+    }
     /// Decodes a single-message frame received from `sender`; `None` for the member's own message, an incompatible version or bytes it cannot read.
     fn decode_received(&self, sender: Address, bytes: &[u8]) -> Option<(Address, Message)>;
     /// Like [`decode_received`](Self::decode_received) but also unpacks message batches (`LIST`

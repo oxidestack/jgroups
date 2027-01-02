@@ -102,8 +102,8 @@ fn unicast3_header() {
 #[test]
 fn stable_header() {
     let view_id = Some(ViewId { creator: Some(addr(1)), id: 1 });
-    header(HeaderValue::Stable(StableHeader { kind: STABLE_GOSSIP, view_id }));
-    header(HeaderValue::Stable(StableHeader { kind: STABILITY, view_id: None }));
+    header(HeaderValue::Stable(Box::new(StableHeader { kind: STABLE_GOSSIP, view_id })));
+    header(HeaderValue::Stable(Box::new(StableHeader { kind: STABILITY, view_id: None })));
 }
 
 #[test]
@@ -251,7 +251,7 @@ fn merge_header() {
         MergeHeader::create_view_request(),
         MergeHeader::create_view_response(),
     ] {
-        header(HeaderValue::Merge(hdr));
+        header(HeaderValue::Merge(Box::new(hdr)));
     }
 }
 
@@ -280,10 +280,10 @@ fn large_join_rsp() {
 
 #[test]
 fn gms_header() {
-    header(HeaderValue::Gms(GmsHeader::with_member(GMS_JOIN_REQ, addr(1), true)));
-    header(HeaderValue::Gms(GmsHeader::new(GMS_JOIN_RSP)));
-    header(HeaderValue::Gms(GmsHeader::new(GMS_MERGE_REQ)));
-    header(HeaderValue::Gms(GmsHeader::new(GMS_MERGE_RSP)));
+    header(HeaderValue::Gms(Box::new(GmsHeader::with_member(GMS_JOIN_REQ, addr(1), true))));
+    header(HeaderValue::Gms(Box::new(GmsHeader::new(GMS_JOIN_RSP))));
+    header(HeaderValue::Gms(Box::new(GmsHeader::new(GMS_MERGE_REQ))));
+    header(HeaderValue::Gms(Box::new(GmsHeader::new(GMS_MERGE_RSP))));
 }
 
 #[test]

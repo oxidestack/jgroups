@@ -65,11 +65,12 @@ publish-dry-run: ## cargo publish --dry-run of what a tag publishes; nothing is 
 tally: ## cargo test, tallied per upstream test class; fails on a test tests/upstream_map.tsv does not name
 	$(PY) tools/tally/tally.py
 
-tools-test: ## the tests of tools/
+tools-test: ## the tests of tools/ and of what judges a run
 	$(PY) -m unittest discover -s tools/public
 	$(PY) -m unittest discover -s tools/lint
 	$(PY) -m unittest discover -s tools/release
 	$(PY) -m unittest discover -s tools/tally
+	$(PY) -m unittest discover -s upstream-tools/kill-survivors
 
 hooks: ## install the pre-push hook: make public-check and make commits-check before every push
 	@mkdir -p '$(HOOKS_DIR)'

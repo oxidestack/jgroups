@@ -7,7 +7,7 @@
 //! gathers in the next frame. A queue that was quiet is written by the sender itself, as far as the socket takes it
 //! without waiting: a task would only run once the sender's own lets go of its thread.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
@@ -17,6 +17,7 @@ use tokio::task::AbortHandle;
 
 use super::SocketSettings;
 use super::server::{Attempt, SendError, TcpServer, Write};
+use crate::util::fast_map::HashMap;
 use crate::transport::bundler::{self, Bundle, BundlerConfig, TransportHeader};
 use crate::wire::address::Address;
 use crate::wire::message::{Message, TRANSIENT_FLAG_DONT_BLOCK};
@@ -200,6 +201,34 @@ impl Outgoing {
         for peer in peers {
             self.queue(peer, msg, header, size, shared.as_ref()).await;
         }
+    }
+
+    /// [`send`](Self::send) without a wait: false when the message has to wait for room.
+    pub(super) fn send_now(self: &Arc<Self>, peer: &Address, msg: &Message, header: Option<&TransportHeader>) -> bool {
+        self.queue_now(peer, msg, header, bundler::size(msg, header))
+    }
+
+    /// [`send_to_all`](Self::send_to_all) without a wait, for a message not worth sharing a frame; the peers it has to
+    /// wait for are added to `waiting`. False, with nothing done, for a larger one.
+    pub(super) fn send_to_all_now(
+        self: &Arc<Self>, peers: &[Address], msg: &Message, header: Option<&TransportHeader>, waiting: &mut Vec<Address>,
+    ) -> bool {
+        let size = bundler::size(msg, header);
+        if size >= SHARED && peers.len() > 1 {
+            return false;
+        }
+        waiting.extend(peers.iter().filter(|peer| !self.queue_now(peer, msg, header, size)).cloned());
+        true
+    }
+
+    fn queue_now(self: &Arc<Self>, peer: &Address, msg: &Message, header: Option<&TransportHeader>, size: usize) -> bool {
+        if self.stopped.load(Ordering::SeqCst) {
+            return true;
+        }
+        let dont_block = msg.is_transient_flag_set(TRANSIENT_FLAG_DONT_BLOCK);
+        let most = if dont_block { QUEUE_BYTES + RESERVE } else { QUEUE_BYTES };
+        // what is not queued here is offered again, or dropped, by `queue`
+        matches!(self.offer(&self.lane(peer), msg, header, size, None, self.room(size), most), Offer::Queued)
     }
 
     async fn queue(
@@ -401,10 +430,13 @@ impl Outgoing {
         }
     }
 
-    /// Closes the connection to a peer that left once its queue is empty.
+    /// Closes the connection to a peer that left once its queue is empty. One that the peer has made since stays: it is
+    /// back at its address, and will be in a view.
     async fn part(&self, lane: &Arc<Lane>) {
-        let mut connection = self.server.connection_id(&lane.peer).await;
+        let left_with = self.server.connection_id(&lane.peer).await;
         let emptied = tokio::time::timeout(FLUSH, lane.emptied()).await.is_ok();
+        // held while the lane closes: no frame is cut off on this one
+        let whole = if emptied { None } else { self.server.quiet_connection(&lane.peer).await };
         {
             let mut lanes = self.lanes.write().unwrap_or_else(PoisonError::into_inner);
             if !lane.state().departed {
@@ -415,11 +447,12 @@ impl Outgoing {
             }
             lane.close();
         }
-        if !emptied {
-            // a frame may have been cut off: whatever connection it was on is of no more use
-            connection = self.server.connection_id(&lane.peer).await;
-        }
-        if let Some(id) = connection {
+        let whole = whole.map(|(id, _)| id);
+        // a frame may have been cut off: the connection it was on is of no more use
+        let cut_off = if emptied { None } else { self.server.connection_id(&lane.peer).await.filter(|id| whole != Some(*id)) };
+        // the member may still have been dialled when it left
+        let dialled = self.server.dialled_connection(&lane.peer).await;
+        for id in [left_with, cut_off, dialled].into_iter().flatten() {
             self.server.remove_connection(&lane.peer, id).await;
         }
     }

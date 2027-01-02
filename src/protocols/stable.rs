@@ -190,6 +190,19 @@ impl Stable {
         false
     }
 
+    /// Counts a multicast going down that will not come up here, and has the gossip follow it.
+    fn count_down(&self, msg: &Message) {
+        if !self.passes_down(msg)
+            && self.max_bytes_exceeded(msg.length())
+            && let Some(this) = self.me.get().and_then(|w| w.upgrade())
+        {
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                this.gossip_tick().await;
+            });
+        }
+    }
+
     /// `STABLE.resetNumBytes`, `STABLE.java:516-523`.
     fn reset_num_bytes(&self) {
         *self.num_bytes_received.lock().unwrap() = 0;
@@ -214,7 +227,7 @@ impl Stable {
         // JGroups does not mark it, and drops it all the same: its queue does unless told otherwise. So with the other
         // messages that the receive task sends: it does not wait for a peer.
         msg.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
-        msg.put_header(PROT_ID_STABLE, HeaderValue::Stable(StableHeader { kind: STABLE_GOSSIP, view_id: Some(view.view_id.clone()) }));
+        msg.put_header(PROT_ID_STABLE, HeaderValue::Stable(Box::new(StableHeader { kind: STABLE_GOSSIP, view_id: Some(view.view_id.clone()) })));
         let _ = self.tcp.send_wire(Some(&physical), &msg).await;
     }
 
@@ -280,7 +293,7 @@ impl Stable {
         msg.set_flag(message::FLAG_NO_RELAY);
         msg.set_flag(message::FLAG_NO_FC);
         msg.transient_flags |= message::TRANSIENT_FLAG_DONT_LOOPBACK | message::TRANSIENT_FLAG_DONT_BLOCK;
-        msg.put_header(PROT_ID_STABLE, HeaderValue::Stable(StableHeader { kind: STABILITY, view_id: Some(view_id) }));
+        msg.put_header(PROT_ID_STABLE, HeaderValue::Stable(Box::new(StableHeader { kind: STABILITY, view_id: Some(view_id) })));
         // The header carries the full `ViewId` (creator included): `STABLE.handleStabilityMessage` on a
         // JGroups peer calls `ViewId.equals`, which dereferences the creator (`ViewId.java:87`).
         let _ = self.tcp.send_wire(None, &msg).await;
@@ -307,7 +320,12 @@ impl Protocol for Stable {
     }
 
     fn passes_down(&self, msg: &Message) -> bool {
-        msg.dest.is_some()
+        msg.dest.is_some() || self.config.max_bytes == 0 || !msg.is_transient_flag_set(message::TRANSIENT_FLAG_DONT_LOOPBACK)
+    }
+
+    fn down_now(&self, msg: &mut Arc<Message>) -> bool {
+        self.count_down(msg);
+        true
     }
 
     /// `STABLE.down(Message)`, `STABLE.java:249-254`: a multicast sent with `DONT_LOOPBACK` is not
@@ -315,19 +333,24 @@ impl Protocol for Stable {
     /// after the message has been passed on, which here means a deferred task (this protocol only
     /// returns the message, the chain below sends it).
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {
+        self.count_down(&msg);
+        Box::pin(std::future::ready(Some(msg)))
+    }
+
+    /// `STABLE.up(MessageBatch)`, `STABLE.java:272-293`: the gossips first, then the bytes of all the rest at once.
+    fn up_all<'a>(&'a self, mut messages: Vec<(Address, Message)>) -> BoxFuture<'a, Vec<(Address, Message)>> {
         Box::pin(async move {
-            if self.config.max_bytes > 0
-                && msg.dest.is_none()
-                && msg.is_transient_flag_set(message::TRANSIENT_FLAG_DONT_LOOPBACK)
-                && self.max_bytes_exceeded(msg.length())
-                && let Some(this) = self.me.get().and_then(|w| w.upgrade())
-            {
-                tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                    this.gossip_tick().await;
-                });
+            for gossip in messages.extract_if(.., |(_, msg)| msg.get_header(PROT_ID_STABLE).is_some()).collect::<Vec<_>>() {
+                let _ = self.up_message(gossip.0, gossip.1).await;
             }
-            Some(msg)
+            if self.config.max_bytes > 0 {
+                let multicasts = messages.iter().filter(|(_, msg)| msg.dest.is_none());
+                let bytes: usize = multicasts.map(|(_, msg)| msg.length()).sum();
+                if bytes > 0 && self.max_bytes_exceeded(bytes) {
+                    self.gossip_tick().await;
+                }
+            }
+            messages
         })
     }
 
@@ -422,6 +445,26 @@ mod tests {
         // purge-visible `hd` — see `Nakack2::digest`'s doc comment) and the round state was reset.
         let st = stable.state.lock().await;
         assert!(st.round.is_none());
+    }
+
+    // `STABLE.up(MessageBatch)`: the multicasts of a batch count as they do one by one, and a unicast does not.
+    #[tokio::test]
+    async fn multicasts_that_come_together_count_towards_max_bytes() {
+        let (tcp, _rx, gms, nakack2) = new_node().await;
+        let physical = tcp.local_address().clone();
+        let config = StableConfig { max_bytes: 1000, ..StableConfig::default() };
+        let stable = Stable::new(gms.local_address().clone(), tcp, gms.clone(), nakack2, config);
+        let batch = |dest: Option<Address>, count: usize| vec![(physical.clone(), Message::bytes(dest, vec![0; 300])); count];
+        for (messages, counted) in [
+            (batch(None, 2), 600),
+            (batch(Some(Address::random_uuid()), 5), 600),
+            (batch(None, 1), 900),
+            (batch(None, 2), 0), // the gossip is due, and the count starts again
+        ] {
+            let count = messages.len();
+            assert_eq!(stable.up_all(messages).await.len(), count);
+            assert_eq!(*stable.num_bytes_received.lock().unwrap(), counted);
+        }
     }
 
     #[tokio::test]

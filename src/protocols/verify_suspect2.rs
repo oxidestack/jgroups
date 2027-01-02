@@ -228,7 +228,7 @@ impl VerifySuspect2 {
         let mut msg = Message::empty(dest.cloned());
         msg.src = Some(self.local_logical.clone());
         msg.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
-        msg.put_header(PROT_ID_VERIFY_SUSPECT2, HeaderValue::Verify(VerifyHeader { kind, from: Some(self.local_logical.clone()) }));
+        msg.put_header(PROT_ID_VERIFY_SUSPECT2, HeaderValue::Verify(Box::new(VerifyHeader { kind, from: Some(self.local_logical.clone()) })));
         for _ in 0..self.config.num_msgs.max(1) {
             let _ = self.tcp.send_wire(physical.as_ref(), &msg).await;
         }
@@ -340,7 +340,7 @@ mod tests {
         assert!(ver.pending().await.contains(&a(2)));
 
         let mut msg = Message::empty(None);
-        msg.put_header(PROT_ID_VERIFY_SUSPECT2, HeaderValue::Verify(VerifyHeader { kind: VERIFY_I_AM_NOT_DEAD, from: Some(a(2)) }));
+        msg.put_header(PROT_ID_VERIFY_SUSPECT2, HeaderValue::Verify(Box::new(VerifyHeader { kind: VERIFY_I_AM_NOT_DEAD, from: Some(a(2)) })));
         let out = ver.up_message(a(2), msg).await;
         assert!(out.is_none());
         assert!(!ver.pending().await.contains(&a(2)));
@@ -353,7 +353,7 @@ mod tests {
     async fn are_you_dead_replies_i_am_not_dead() {
         let (ver, _, _) = harness(1000);
         let mut msg = Message::empty(None);
-        msg.put_header(PROT_ID_VERIFY_SUSPECT2, HeaderValue::Verify(VerifyHeader { kind: VERIFY_ARE_YOU_DEAD, from: Some(a(9)) }));
+        msg.put_header(PROT_ID_VERIFY_SUSPECT2, HeaderValue::Verify(Box::new(VerifyHeader { kind: VERIFY_ARE_YOU_DEAD, from: Some(a(9)) })));
         let out = ver.up_message(a(9), msg).await;
         assert!(out.is_none());
         // No transport connection exists to a(9) in this harness, so `send_verify` silently no-ops
@@ -403,7 +403,7 @@ mod tests {
             let expected = |step: &str| lines.iter().filter(|l| l[1] == step).map(|l| l[2]).collect::<Vec<_>>();
 
             let mut msg = Message::empty(Some(a(1)));
-            msg.put_header(PROT_ID_VERIFY_SUSPECT2, HeaderValue::Verify(VerifyHeader { kind: VERIFY_ARE_YOU_DEAD, from: Some(a(9)) }));
+            msg.put_header(PROT_ID_VERIFY_SUSPECT2, HeaderValue::Verify(Box::new(VerifyHeader { kind: VERIFY_ARE_YOU_DEAD, from: Some(a(9)) })));
             ver.up_message(a(9), msg).await;
             assert_eq!(sent(), expected("asked"), "{}", lines[0][0]);
 

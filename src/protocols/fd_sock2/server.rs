@@ -11,6 +11,12 @@
 //! it, so what is read from it is bounded: the opening must arrive in [`HANDSHAKE_TIMEOUT`], at most
 //! [`MAX_HANDSHAKES`] connections may be opening and [`MAX_CONNECTIONS`] open, and a frame is at most [`MAX_FRAME`],
 //! read as it arrives and not allocated from the length it claims. Java has none of these bounds.
+//!
+//! A connection that was opened and then used by neither end is closed after [`HANDSHAKE_TIMEOUT`]: a member dials to
+//! send, so its first frame follows its opening. Once used, a connection is silent for as long as both members live,
+//! and nothing tells one whose peer is well from one held open to fill [`MAX_CONNECTIONS`]: those stay. This member's
+//! own dials are made however many there are, so its watch over its neighbour does not depend on the strangers'
+//! connections.
 
 use std::collections::HashMap;
 use std::io;
@@ -33,11 +39,11 @@ use crate::wire::version;
 const COOKIE: [u8; 4] = *b"bela";
 /// The largest frame taken. The largest a member sends is a `CONNECT_RSP` with a cluster name of 64 KiB.
 const MAX_FRAME: usize = 128 * 1024;
-/// How long a new connection has to say who it is.
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a new connection has to say who it is, and then to carry its first frame.
+pub(super) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Connections that have not yet said who they are; one more is closed at once.
 const MAX_HANDSHAKES: usize = 64;
-/// Open connections; a member needs two.
+/// Open connections, past which none is accepted; a member needs two.
 const MAX_CONNECTIONS: usize = 1024;
 
 /// What the connections tell the protocol.
@@ -53,6 +59,16 @@ struct Connection {
     id: u64,
     write: Arc<tokio::sync::Mutex<OwnedWriteHalf>>,
     reader: AbortHandle,
+    /// A frame went over it, either way, or this end dialled it to send one.
+    used: bool,
+}
+
+impl Connection {
+    /// What a sender needs of it.
+    fn take_writer(&mut self) -> (u64, Arc<tokio::sync::Mutex<OwnedWriteHalf>>) {
+        self.used = true;
+        (self.id, self.write.clone())
+    }
 }
 
 impl Drop for Connection {
@@ -82,6 +98,8 @@ pub(super) struct Settings {
     pub(super) external: Option<(IpAddr, u16)>,
     /// `SO_LINGER` of every connection, dialled or accepted; `None` leaves it off.
     pub(super) linger: Option<Duration>,
+    /// How long an accepted connection may stay without a frame; [`HANDSHAKE_TIMEOUT`].
+    pub(super) first_frame_timeout: Duration,
 }
 
 struct Shared {
@@ -149,7 +167,7 @@ impl Server {
     /// take it is dropped.
     pub(super) async fn send(&self, peer: &Address, message: &[u8]) -> io::Result<u64> {
         let shared = &self.shared;
-        let existing = shared.lock().get(peer).map(|c| (c.id, c.write.clone()));
+        let existing = shared.lock().get_mut(peer).map(Connection::take_writer);
         let (id, write) = match existing {
             Some(found) => found,
             None => shared.dial(peer).await?,
@@ -190,6 +208,23 @@ impl Shared {
         self.connections.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Notes that the connection carried a frame.
+    fn mark_used(&self, peer: &Address, id: u64) {
+        if let Some(c) = self.lock().get_mut(peer).filter(|c| c.id == id) {
+            c.used = true;
+        }
+    }
+
+    /// Forgets the connection if neither end has used it. Whoever sends over it afterwards makes another.
+    fn remove_unused(&self, peer: &Address, id: u64) -> bool {
+        let mut connections = self.lock();
+        let unused = connections.get(peer).is_some_and(|c| c.id == id && !c.used);
+        if unused {
+            connections.remove(peer);
+        }
+        unused
+    }
+
     fn remove(&self, peer: &Address, id: u64) {
         let mut connections = self.lock();
         if connections.get(peer).is_some_and(|c| c.id == id) {
@@ -203,7 +238,7 @@ impl Shared {
         };
         let _adding = self.adding.lock().await;
         // the peer may have dialled while this waited
-        if let Some(found) = self.lock().get(peer).map(|c| (c.id, c.write.clone())) {
+        if let Some(found) = self.lock().get_mut(peer).map(Connection::take_writer) {
             return Ok(found);
         }
         let connect = async {
@@ -226,7 +261,7 @@ impl Shared {
         let stream = tokio::time::timeout(self.settings.connect_timeout, connect)
             .await
             .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))?;
-        self.add(peer.clone(), stream).ok_or_else(|| io::ErrorKind::ConnectionRefused.into())
+        self.add(peer.clone(), stream, true).ok_or_else(|| io::ErrorKind::ConnectionRefused.into())
     }
 
     /// `BaseServer.addConnection`: keeps `stream` as the connection to `peer` unless there is one and this end's
@@ -235,14 +270,16 @@ impl Shared {
         self: &Arc<Shared>,
         peer: Address,
         stream: TcpStream,
+        dialled: bool,
     ) -> Option<(u64, Arc<tokio::sync::Mutex<OwnedWriteHalf>>)> {
         let mut connections = self.lock();
-        match connections.get(&peer) {
+        let full = connections.len() >= MAX_CONNECTIONS;
+        match connections.get_mut(&peer) {
             Some(c) if self.local.compare_to(&peer).is_ge() => {
-                return Some((c.id, c.write.clone()));
+                return Some(if dialled { c.take_writer() } else { (c.id, c.write.clone()) });
             }
             Some(_) => {}
-            None if connections.len() >= MAX_CONNECTIONS => return None,
+            None if full && !dialled => return None,
             None => {}
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -250,7 +287,7 @@ impl Shared {
         let write = Arc::new(tokio::sync::Mutex::new(write));
         // the reader takes the lock held here to remove itself, so it finds the entry made
         let reader = tokio::spawn(receive(read, peer.clone(), id, self.clone())).abort_handle();
-        let replaced = connections.insert(peer, Connection { id, write: write.clone(), reader });
+        let replaced = connections.insert(peer, Connection { id, write: write.clone(), reader, used: dialled });
         drop(connections);
         drop(replaced);
         Some((id, write))
@@ -353,14 +390,30 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
                     io::Result::Ok(())
                 })();
                 let _adding = shared.adding.lock().await;
-                shared.add(peer, stream);
+                shared.add(peer, stream, false);
             }
         });
     }
 }
 
 async fn receive(mut read: OwnedReadHalf, peer: Address, id: u64, shared: Arc<Shared>) {
-    while let Ok(frame) = read_frame(&mut read).await {
+    let mut first = true;
+    loop {
+        let frame = {
+            let mut frame = std::pin::pin!(read_frame(&mut read));
+            let in_time =
+                if first { tokio::time::timeout(shared.settings.first_frame_timeout, &mut frame).await.ok() } else { None };
+            match in_time {
+                Some(frame) => frame,
+                // opened and left: nothing is watched over it, so nobody is told
+                None if first && shared.remove_unused(&peer, id) => return,
+                None => frame.await,
+            }
+        };
+        let Ok(frame) = frame else { break };
+        if std::mem::take(&mut first) {
+            shared.mark_used(&peer, id);
+        }
         if shared.incoming.send(Incoming::Frame(peer.clone(), frame)).await.is_err() {
             return;
         }
@@ -435,6 +488,7 @@ mod tests {
                 connect_timeout: Duration::from_secs(5),
                 client_bind_port: 0,
                 linger: None,
+                first_frame_timeout: HANDSHAKE_TIMEOUT,
                 external: Some((Ipv4Addr::new(10, 1, 2, 3).into(), external_port)),
             };
             let b = Server::bind(Ipv4Addr::LOCALHOST.into(), &[0], settings, incoming).await.unwrap();
@@ -462,7 +516,7 @@ mod tests {
         let linger = FdSock2Config::from_protocol_config(&cfg).unwrap().linger_option();
         let bind = || async {
             let (incoming, rx) = mpsc::channel(8);
-            let settings = Settings { connect_timeout: Duration::from_secs(5), client_bind_port: 0, external: None, linger };
+            let settings = Settings { connect_timeout: Duration::from_secs(5), client_bind_port: 0, external: None, linger, first_frame_timeout: HANDSHAKE_TIMEOUT };
             (Server::bind(Ipv4Addr::LOCALHOST.into(), &[0], settings, incoming).await.unwrap(), rx)
         };
         let ((a, _from_b), (b, mut from_a)) = (bind().await, bind().await);
@@ -477,8 +531,13 @@ mod tests {
     }
 
     async fn server() -> (Server, mpsc::Receiver<Incoming>) {
+        server_waiting(HANDSHAKE_TIMEOUT).await
+    }
+
+    async fn server_waiting(first_frame_timeout: Duration) -> (Server, mpsc::Receiver<Incoming>) {
         let (incoming, rx) = mpsc::channel(8);
-        let settings = Settings { connect_timeout: Duration::from_secs(5), client_bind_port: 0, external: None, linger: None };
+        let settings =
+            Settings { connect_timeout: Duration::from_secs(5), client_bind_port: 0, external: None, linger: None, first_frame_timeout };
         (Server::bind(Ipv4Addr::LOCALHOST.into(), &[0], settings, incoming).await.unwrap(), rx)
     }
 
@@ -503,6 +562,55 @@ mod tests {
         }
         a.stop().await;
         b.stop().await;
+    }
+
+    /// A connection that was opened and carries nothing is closed and nobody is told; one that carried a frame stays.
+    #[tokio::test]
+    async fn a_connection_no_one_uses_is_closed_and_a_silent_one_that_was_used_stays() {
+        let (a, mut from) = server_waiting(Duration::from_millis(300)).await;
+        let to = socket_address(a.local_address()).unwrap();
+        let connect = |port, frame: &'static [u8]| async move {
+            let mut stream = TcpStream::connect(to).await.unwrap();
+            stream.write_all(&[&opening(&Address::ip4(127, 0, 0, 1, port)), frame].concat()).await.unwrap();
+            stream
+        };
+        let mut used = connect(9, &[0, 0, 0, 1, 7]).await;
+        assert!(matches!(from.recv().await, Some(Incoming::Frame(..))));
+        let mut unused = connect(10, &[]).await;
+        assert_eq!(unused.read(&mut [0; 1]).await.unwrap_or(0), 0, "closed");
+        // opened before the one that was closed for its silence, and silent since
+        assert_eq!(a.shared.lock().keys().cloned().collect::<Vec<_>>(), [Address::ip4(127, 0, 0, 1, 9)]);
+        assert!(from.try_recv().is_err(), "the unused one is not reported");
+
+        used.write_all(&[0, 0, 0, 1, 8]).await.unwrap();
+        assert!(matches!(from.recv().await, Some(Incoming::Frame(..))));
+        a.stop().await;
+    }
+
+    /// With all the connections taken a stranger is refused, and this end still dials.
+    #[tokio::test]
+    async fn a_member_dials_however_many_connections_are_held_open() {
+        let (a, mut from_a) = server().await;
+        let (b, _from_b) = server().await;
+        // one real connection stands for all: what counts is how many entries there are
+        b.send(a.local_address(), b"1").await.unwrap();
+        assert!(matches!(from_a.recv().await, Some(Incoming::Frame(..))));
+        let write = a.shared.lock().get(b.local_address()).map(|c| c.write.clone()).unwrap();
+        for n in 1..MAX_CONNECTIONS {
+            let reader = tokio::spawn(std::future::pending::<()>()).abort_handle();
+            let held = Connection { id: u64::MAX, write: write.clone(), reader, used: true };
+            a.shared.lock().insert(Address::ip4(10, 0, (n >> 8) as u8, n as u8, 1), held);
+        }
+        let mut refused = TcpStream::connect(socket_address(a.local_address()).unwrap()).await.unwrap();
+        refused.write_all(&opening(&Address::ip4(127, 0, 0, 1, 9))).await.unwrap();
+        assert_eq!(refused.read(&mut [0; 1]).await.unwrap_or(0), 0, "refused");
+
+        let (c, mut from_c) = server().await;
+        a.send(c.local_address(), b"2").await.unwrap();
+        assert!(matches!(from_c.recv().await, Some(Incoming::Frame(..))));
+        for server in [&a, &b, &c] {
+            server.stop().await;
+        }
     }
 
     #[tokio::test]

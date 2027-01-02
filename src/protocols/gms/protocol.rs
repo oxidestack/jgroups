@@ -878,7 +878,7 @@ impl Gms {
         let mut msg = Message::empty(Some(coord.clone()));
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
-        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(GmsHeader::with_member(GMS_LEAVE_REQ, leaving_mbr.clone(), false)));
+        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(Box::new(GmsHeader::with_member(GMS_LEAVE_REQ, leaving_mbr.clone(), false))));
         self.send_reliable(&coord_physical, msg).await;
     }
 
@@ -1112,7 +1112,7 @@ impl Gms {
         let mut msg = Message::bytes(None, payload);
         msg.src = Some(self.local_logical.clone());
         msg.transient_flags |= message::TRANSIENT_FLAG_DONT_LOOPBACK;
-        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(GmsHeader::new(GMS_VIEW)));
+        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(Box::new(GmsHeader::new(GMS_VIEW))));
         // a view is for the members of the local cluster only, and no flow control counts it (`GMS.java`)
         msg.set_flag(message::FLAG_NO_RELAY);
         msg.set_flag(message::FLAG_NO_FC);
@@ -1127,7 +1127,7 @@ impl Gms {
         let mut msg = Message::bytes(Some(coord.clone()), Vec::new());
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
-        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(GmsHeader::with_member(kind, self.local_logical.clone(), false)));
+        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(Box::new(GmsHeader::with_member(kind, self.local_logical.clone(), false))));
         self.send_reliable(coord_physical, msg).await;
     }
 
@@ -1140,7 +1140,7 @@ impl Gms {
         if oob {
             msg.set_flag(message::FLAG_OOB);
         }
-        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(GmsHeader::new(GMS_JOIN_RSP)));
+        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(Box::new(GmsHeader::new(GMS_JOIN_RSP))));
         self.send_reliable(physical_dest, msg).await;
     }
 
@@ -1155,7 +1155,7 @@ impl Gms {
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
         msg.set_flag(message::FLAG_NO_RELIABILITY);
-        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(GmsHeader::new(GMS_LEAVE_RSP)));
+        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(Box::new(GmsHeader::new(GMS_LEAVE_RSP))));
         self.send_reliable(physical_dest, msg).await;
     }
 
@@ -1175,7 +1175,7 @@ impl Gms {
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
         msg.set_flag(message::FLAG_NO_FC);
-        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(GmsHeader::new(GMS_GET_CURRENT_VIEW)));
+        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(Box::new(GmsHeader::new(GMS_GET_CURRENT_VIEW))));
         self.send_reliable(physical_dest, msg).await;
     }
 
@@ -1184,7 +1184,7 @@ impl Gms {
         msg.src = Some(self.local_logical.clone());
         msg.set_flag(message::FLAG_OOB);
         msg.set_flag(message::FLAG_NO_FC);
-        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(GmsHeader::new(GMS_VIEW_ACK)));
+        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(Box::new(GmsHeader::new(GMS_VIEW_ACK))));
         self.send_reliable(physical_dest, msg).await;
     }
 }
@@ -1412,7 +1412,7 @@ impl Protocol for Gms {
                     reply.src = Some(self.local_logical.clone());
                     reply.set_flag(message::FLAG_OOB);
                     reply.set_flag(message::FLAG_NO_FC);
-                    reply.put_header(PROT_ID_GMS, HeaderValue::Gms(GmsHeader::new(GMS_VIEW)));
+                    reply.put_header(PROT_ID_GMS, HeaderValue::Gms(Box::new(GmsHeader::new(GMS_VIEW))));
                     self.send_reliable(&sender_physical, reply).await;
                     None
                 }
@@ -1547,7 +1547,7 @@ mod tests {
         JoinRsp::success(view, digest).write_to(&mut payload);
         let mut msg = Message::bytes(Some(local), payload);
         msg.src = Some(old);
-        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(GmsHeader::new(GMS_JOIN_RSP)));
+        msg.put_header(PROT_ID_GMS, HeaderValue::Gms(Box::new(GmsHeader::new(GMS_JOIN_RSP))));
         gms.up_message(tcp.local_address().clone(), msg).await;
 
         assert_eq!(gms.view().await, Some(alone));

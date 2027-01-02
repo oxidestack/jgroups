@@ -75,6 +75,8 @@
 - Сообщение обнаружения несёт список: вместо `PingData::write_streamable` и `read_streamable` — `discovery::marshal` и
   `discovery::unmarshal`, а варианты `DiscoveryEvent` содержат `Vec<PingData>`.
 - У `HeaderValue` два новых варианта: `Application` — для заголовков, которые регистрирует приложение, — и `FdSock2`.
+- `HeaderValue::Gms`, `Merge`, `Stable` и `Verify` содержат свой заголовок в `Box`, а `NakAckHeader2::sender` имеет тип
+  `Option<Box<Address>>`: оборачивайте создаваемое в `Box::new`. Чтение полей не изменилось.
 - У `Address` новый вариант `IpAddressNoHost` — `IpAddress` с портом и без хоста: исчерпывающему `match` по `Address`
   нужна ветка для него.
 - `JChannel::local_address` и `physical_address`, а также `ProtocolContext::local_address` возвращают `Address`, а не

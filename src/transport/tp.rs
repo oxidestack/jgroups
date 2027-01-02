@@ -125,7 +125,11 @@ pub fn decode_received_all(sender: Address, bytes: &[u8], local_physical_addr: O
     if !version::is_binary_compatible(peer_version, version::VERSION, true, false) {
         return Vec::new();
     }
-    oob.into_iter().chain(reg).flat_map(MessageBatch::into_messages).map(|m| (sender.clone(), m)).collect()
+    let mut messages = Vec::with_capacity(oob.iter().chain(&reg).map(MessageBatch::size).sum());
+    for batch in oob.into_iter().chain(reg) {
+        messages.extend(batch.into_messages().map(|m| (sender.clone(), m)));
+    }
+    messages
 }
 
 /// `TP.passMessageUp` with `rtt.enabled`: takes the messages of a round-trip-time measurement in `cluster` out of

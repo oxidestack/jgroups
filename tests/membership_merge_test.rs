@@ -56,7 +56,7 @@ async fn gms_receives(ch: &JChannel, from: &Address, kind: u8, id: MergeId, payl
     header.merge_id = Some(id);
     let mut msg = Message::bytes(Some(ch.local_address().clone()), payload);
     msg.src = Some(from.clone());
-    msg.put_header(PROT_ID_GMS, HeaderValue::Gms(header));
+    msg.put_header(PROT_ID_GMS, HeaderValue::Gms(Box::new(header)));
     let _ = ch.gms().up_message(from.clone(), msg).await;
 }
 

@@ -10,7 +10,7 @@
 //! (highest delivered/removed), `hr` (highest received, i.e. the highest seqno ever `add`ed).
 //!
 //! **Locking.** Upstream's `Table` owns a `ReentrantLock` internally. This port has none — every
-//! caller (`protocols::nakack2`, `protocols::unicast3`) already holds its own `tokio::sync::Mutex`
+//! caller (`protocols::nakack2`, `protocols::unicast3`) already holds its own mutex
 //! around the whole per-sender/per-peer state the `Table` lives in (the same external-locking
 //! pattern `protocols::gms::protocol::Gms` uses for its own state), so an internal lock here would
 //! just be a second, redundant one. An implementation-structure difference, not a behavioural one.
@@ -328,6 +328,25 @@ impl<T: Clone> Table<T> {
     /// `Table.add`: stores `element` at `seqno`; false if it was already delivered, already there or below the window.
     pub fn add(&mut self, seqno: i64, element: T) -> bool {
         self.add_one(seqno, element, true, None)
+    }
+
+    /// [`add`](Self::add) and [`remove_many`](Self::remove_many) in one, for an element that is delivered as it comes:
+    /// the next one, with nothing held. Nothing is stored; the watermarks move as if it had been added and removed.
+    /// False, with nothing changed, for any other.
+    pub(crate) fn pass(&mut self, seqno: i64) -> bool {
+        if self.size != 0 || self.low != self.hd || self.hr != self.hd || seqno != self.hd.wrapping_add(1) {
+            return false;
+        }
+        if self.compute_index(seqno) == self.elements_per_row as i64 - 1 {
+            // every cell is empty: the next row may as well be the first
+            let row = self.compute_row(seqno) as usize;
+            if let Some(row) = self.matrix.get_mut(row) {
+                *row = None;
+            }
+            self.offset = seqno.wrapping_add(1);
+        }
+        (self.low, self.hd, self.hr) = (seqno, seqno, seqno);
+        true
     }
 
     /// [`Self::add`], first dropping removed elements that `remove_filter` matches (`Table.add(seqno, element, filter)`).
@@ -735,6 +754,31 @@ mod tests {
 
     fn small_table() -> Table<&'static str> {
         Table::with_dimensions(2, 4, 0, 1.5)
+    }
+
+    // No counterpart upstream: what is delivered as it comes leaves the window as storing and removing it does.
+    #[test]
+    fn what_passes_leaves_the_window_as_adding_and_removing_it_does() {
+        let (mut passing, mut storing) = (Table::with_dimensions(3, 4, 7, 1.2), Table::with_dimensions(3, 4, 7, 1.2));
+        // in order, then a gap that is filled late, a duplicate, and one far ahead
+        let order = (8..40).chain([42, 41, 42, 40, 43, 44, 70, 45]).chain(46..70).chain(71..200);
+        for seqno in order {
+            let mut out = Vec::new();
+            if passing.pass(seqno) {
+                out.push(seqno);
+            } else {
+                passing.add(seqno, seqno);
+                out = passing.remove_many(true, 0, None);
+            }
+            storing.add(seqno, seqno);
+            assert_eq!(out, storing.remove_many(true, 0, None), "after {seqno}");
+            assert_eq!(
+                (passing.low(), passing.digest(), passing.size(), passing.num_missing(), passing.highest_deliverable()),
+                (storing.low(), storing.digest(), storing.size(), storing.num_missing(), storing.highest_deliverable()),
+                "after {seqno}"
+            );
+        }
+        assert_eq!(passing.highest_delivered(), 199);
     }
 
     // Representative of TableTest's testAddition

@@ -1,9 +1,9 @@
 //! Shared pieces of `FlowControl.java` — see `fc`'s module doc comment for what's ported/not.
 
-use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
+use crate::util::fast_map::HashMap;
 use crate::conf::convert::read_bytes_i64;
 use crate::conf::ProtocolConfig;
 use crate::wire::address::Address;
@@ -72,7 +72,7 @@ pub struct ReceivedCredits {
 impl ReceivedCredits {
     /// No sender tracked yet.
     pub fn new() -> ReceivedCredits {
-        ReceivedCredits { map: Mutex::new(HashMap::new()) }
+        ReceivedCredits { map: Mutex::new(HashMap::default()) }
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<Address, i64>> {

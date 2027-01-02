@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Three members of jgroups-rs and jgroups-5.3.16.Final in a view, all sending to all; the third is killed, KILLS times,
-# and started again in between. For each kill: the longest time either survivor went without a new message of the
-# other, and the smallest view one of them installed. Fails when a survivor dropped the other (a view of one), or, with
-# MAX_GAP set, when a gap is longer than that many milliseconds.
+# and started again in between. For each kill: the longest time either survivor went without a new message of the other,
+# and the smallest view one of them installed. Fails when a survivor dropped the other (a view of one), unless both are
+# JGroups or the one dropped is, and its own log shows that its sender was stalled (gaps.py), or, with MAX_GAP set, when
+# a gap is longer than that many milliseconds. The case of JGroups alone shows how often JGroups drops its own.
 #
 # Requires Docker and python3. CASES is the kinds of the three, the first the coordinator. Logs go under WORK (a
 # directory Docker can mount); containers and the network are named PREFIX-* and removed at the end.
@@ -39,6 +40,9 @@ docker run --rm --name "$P-build" -v "$repo:/repo:ro" -v "$WORK/target:/target" 
 cp "$here/stack.xml" "$WORK/stack.xml"
 if [ -n "${SOCK_CONN_TIMEOUT:-}" ]; then
     sed -i.bak "s|<TCP |<TCP sock_conn_timeout=\"$SOCK_CONN_TIMEOUT\" |" "$WORK/stack.xml"
+fi
+if [ -n "${CONN_CLOSE_TIMEOUT:-}" ]; then
+    sed -i.bak "s|<UNICAST3/>|<UNICAST3 conn_close_timeout=\"$CONN_CLOSE_TIMEOUT\"/>|" "$WORK/stack.xml"
 fi
 docker network create "$P" >/dev/null
 
@@ -83,6 +87,7 @@ for c in $CASES; do
     start n2 "$k2"
     wait_for 60 view_is n2 2 || fail "$c: n2 did not join"
     start n3 "$k3"
+    alone=0
     for kill in $(seq 1 "$KILLS"); do
         for n in n1 n2 n3; do
             wait_for 90 view_is "$n" 3 || fail "$c kill $kill: $n has no view of three"
@@ -98,14 +103,16 @@ for c in $CASES; do
         sleep 10
         for n in n1 n2; do docker logs "$P-$n" >"$WORK/logs/$c-$kill-$n.log" 2>&1; done
         docker logs "$P-n3" >"$WORK/logs/$c-$kill-n3.log" 2>&1
-        line=$(python3 -I "$here/gaps.py" "$at" n1 "$WORK/logs/$c-$kill-n1.log" n2 "$WORK/logs/$c-$kill-n2.log")
+        line=$(python3 -I "$here/gaps.py" "$at" n1 "$k1" "$WORK/logs/$c-$kill-n1.log" n2 "$k2" "$WORK/logs/$c-$kill-n2.log")
         echo "$c kill $kill at $at: $line" | tee -a "$WORK/logs/results.txt"
-        read -r _ gap _ smallest _ <<<"$line"
-        if [ "${smallest%;}" -lt 2 ] || { [ -n "$MAX_GAP" ] && [ "$gap" -gt "$MAX_GAP" ]; }; then
+        read -r _ gap _ smallest _ cause _ <<<"$line"
+        [ "$smallest" -ge 2 ] || alone=$((alone + 1))
+        if [ "${cause%;}" = unexplained ] || { [ -n "$MAX_GAP" ] && [ "$gap" -gt "$MAX_GAP" ]; }; then
             bad=$((bad + 1))
         fi
         start n3 "$k3"
     done
+    echo "$c: a survivor alone in its view after $alone of $KILLS kills" | tee -a "$WORK/logs/results.txt"
 done
 [ "$bad" = 0 ] || { echo "FAIL: $bad kills" >&2; exit 1; }
 echo PASS

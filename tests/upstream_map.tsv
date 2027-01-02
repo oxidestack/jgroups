@@ -336,6 +336,7 @@ lib::protocols::stable::tests::a_second_vote_from_the_same_member_in_one_round_i
 lib::protocols::stable::tests::an_unheard_from_members_zero_entry_correctly_constrains_the_group_minimum	own	-	-
 lib::protocols::stable::tests::coordinator_computes_the_per_member_minimum_and_purges_once_every_member_voted	own	-	-
 lib::protocols::stable::tests::fill_missing_view_members_adds_zero_for_an_unheard_from_member	own	-	-
+lib::protocols::stable::tests::multicasts_that_come_together_count_towards_max_bytes	own	-	-
 lib::protocols::unicast3::tests::a_connection_opened_at_the_smallest_seqno_does_not_panic	own	-	-
 lib::protocols::unicast3::tests::a_connection_to_a_non_member_closes_after_max_retransmit_time_as_in_the_jar	own	-	-
 lib::protocols::unicast3::tests::a_first_seqno_is_asked_for_once_in_sync_min_interval_as_the_jar_does	own	-	-
@@ -360,6 +361,7 @@ lib::protocols::unicast3::tests::the_highest_sent_message_is_resent_only_after_a
 lib::protocols::unicast3::tests::view_change_closes_non_member_connections_and_reopens_rejoining_members	own	-	-
 lib::protocols::unicast3::tests::without_xmits_nothing_is_retransmitted_as_in_the_jar	own	-	-
 lib::protocols::unicast3::tests::xmit_req_recovers_a_dropped_unicast_message	own	-	-
+lib::protocols::unicast3::tests::data_keeps_a_connection_open_and_opens_a_closing_one	own	-	-
 lib::protocols::verify_suspect2::tests::a_non_suspect_message_passes_through_unchanged	own	-	-
 lib::protocols::verify_suspect2::tests::a_suspicion_of_self_is_ignored	own	-	-
 lib::protocols::verify_suspect2::tests::a_suspicion_that_is_never_answered_escalates_after_timeout	own	-	-
@@ -478,6 +480,8 @@ lib::util::digest::tests::upstream_digest_merge_family	ported	DigestTest#testMer
 lib::util::digest::tests::upstream_digest_set_digest_ignores_non_members	ported	DigestTest#testSetDigest,DigestTest#testSetDigest2,DigestTest#testReplace,DigestTest#testMutableCopy	-
 lib::util::digest::tests::upstream_digest_set_get_and_independence	ported	DigestTest#testSet,DigestTest#testImmutablity,DigestTest#testGet,DigestTest#testHighSeqnoAt,DigestTest#testHighSeqnoSeenAt,DigestTest#testSetHighestDeliveredAndSeenSeqnoAt	-
 lib::util::digest::tests::upstream_digest_streamable_roundtrips	ported	DigestTest#testStreamable,DigestTest#testViewBasedMarshalling,DigestTest#testViewId,DigestTest#testSerializedSize,DigestTest#testViewBasedMarshallingLargeView	-
+lib::util::fast_map::tests::addresses_that_differ_in_one_number_spread_over_the_buckets	own	-	-
+lib::util::fast_map::tests::a_plain_and_an_extended_uuid_of_the_same_bits_are_one_key	own	-	-
 lib::util::fixed_size_bitset::tests::cardinality_exact_word_multiple	own	-	-
 lib::util::fixed_size_bitset::tests::clear_range_out_of_bounds_is_a_noop	own	-	-
 lib::util::fixed_size_bitset::tests::clear_range_spanning_words	own	-	-
@@ -491,6 +495,7 @@ lib::util::fixed_size_bitset::tests::set_range_spanning_words	own	-	-
 lib::util::fixed_size_bitset::tests::set_range_within_one_word	own	-	-
 lib::util::max_one_thread_per_sender::tests::a_blocked_regular_message_holds_back_only_its_own_senders_regular_queue	own	-	-
 lib::util::max_one_thread_per_sender::tests::view_change_drops_the_entries_of_departed_senders	own	-	-
+lib::util::max_one_thread_per_sender::tests::what_a_batch_owes_is_paid_as_the_application_is_done_with_the_last_of_it	own	-	-
 lib::util::membership::tests::add_all_after_add_dedupes	ported	MembershipTest#testAddVectorDupl	-
 lib::util::membership::tests::add_dedupes_across_calls	ported	MembershipTest#testAdd	-
 lib::util::membership::tests::compute_new_membership_appends_joiners_after_removing_leavers_and_suspects	own	-	-
@@ -968,6 +973,7 @@ unicast_test::reception_of_all_messages	adapted	UNICAST_MessagesToSelfTest#testR
 unicast_test::reception_of_all_messages_with_discard	adapted	UNICAST_MessagesToSelfTest#testReceptionOfAllMessagesWithDISCARD	SHARED_LOOPBACK; a member's message to itself passes no protocol, so DISCARD loses none of it
 up_handler_test::a_spliced_protocol_above_the_reliable_layer_sees_both_direct_and_drain_ready_redriven_messages	own	-	-
 up_handler_test::once_an_up_handler_is_installed_receive_never_sees_anything_more	own	-	-
+up_handler_test::an_up_handler_installed_in_the_middle_of_a_batch_gets_the_rest_of_it	own	-	-
 class_configurator_test::add_protocol_registers_the_id_and_the_class	adapted	ClassConfiguratorTest#testAddProtocol	a class is looked up by its name, and the id's class is answered as its name
 custom_protocol_test::a_channel_is_made_with_a_custom_protocol_in_its_stack	adapted	CustomProtocolTest#testMyProtocol	TCP, TCPPING and VERIFY_SUSPECT2 in place of UDP, PING and VERIFY_SUSPECT
 discovery_member_address_test::dns_ping_records_a_member_where_the_response_says	own	-	-
@@ -1050,6 +1056,7 @@ lib::stack::running::tests::a_message_passes_up_and_down_until_a_protocol_consum
 lib::stack::running::tests::fragments_pass_the_protocols_below_one_by_one	own	-	-
 lib::stack::running::tests::queued_regular_unicasts_of_one_sender_go_up_together_and_nothing_else_joins_them	own	-	-
 lib::stack::running::tests::what_a_protocol_releases_passes_the_protocols_above_it_only	own	-	-
+lib::stack::running::tests::a_multicast_waits_for_a_member_whose_queue_is_full	own	-	-
 lib::util::credit::tests::an_increment_right_after_the_check_is_not_missed	own	-	-
 lib::util::credit_map::tests::a_replenish_right_after_the_check_is_not_missed	own	-	-
 lib::wire::batch::tests::matches_upstream_list_vector	own	-	-
@@ -1234,6 +1241,9 @@ tcp_bundler_test::a_dead_peer_fails_no_send_and_the_stop_waits_for_none_that_han
 tcp_bundler_test::a_full_queue_drops_when_the_configuration_asks_for_it	own	-	-
 tcp_bundler_test::no_bundler_sends_each_message_in_a_frame_of_its_own	own	-	-
 tcp_bundler_test::the_capacity_and_the_send_queue_bound_what_waits	own	-	-
+tcp_bundler_test::a_member_back_at_its_address_keeps_the_connection_it_made	own	-	-
+tcp_bundler_test::a_connection_with_half_a_frame_on_it_closes_whoever_made_it	own	-	-
+tcp_bundler_test::a_connection_still_being_made_as_its_member_leaves_closes_after_the_last_message	own	-	-
 lib::protocols::frag4::tests::bytes_messages_are_cut_and_joined_as_java_does	own	-	-
 lib::protocols::frag4::tests::object_messages_are_cut_and_joined_as_java_does	own	-	-
 lib::protocols::frag4::tests::the_ids_are_javas	own	-	-
@@ -1275,6 +1285,7 @@ lib::protocols::fd_sock2::server::tests::two_ends_share_one_connection_and_only_
 lib::protocols::fd_sock2::server::tests::two_ends_that_dial_at_once_keep_the_same_connection	own	-	-
 lib::wire::header::tests::an_fd_sock2_header_that_claims_more_than_it_carries_is_an_error	own	-	-
 lib::wire::header::tests::fd_sock2_headers_match_the_jar	own	-	-
+lib::wire::header::tests::a_header_is_no_larger_than_those_every_message_carries	own	-	-
 fd_sock2_socket_closing_test::socket_closing	adapted	FD_SOCK2_Test#testSocketClosing	a disconnected channel cannot connect again, so each of the 1000 runs is a new channel; the port is asked for back after each
 fd_sock2_test::a_killed_coordinator_is_suspected_and_removed	own	-	-
 fd_sock2_test::a_killed_last_member_is_suspected_and_removed	own	-	-
@@ -1358,6 +1369,7 @@ reliable_delivery_test::multicast_fifo_ordering	adapted	OrderingTest#testMultica
 reliable_delivery_test::unicast_fifo_ordering	adapted	OrderingTest#testUnicastFIFOOrdering	SHUFFLE as an application protocol
 reliable_delivery_test::large_retransmission	adapted	NAKACK_RetransmitTest#testLargeRetransmission	SHARED_LOOPBACK; A's retransmit task is not stopped, its last-seqno announcement is off instead; that every message arrives is asserted too
 lib::protocols::fd_all3::tests::a_heartbeat_is_one_multicast	own	-	-
+lib::protocols::fd_all3::tests::every_sender_of_a_batch_is_alive	own	-	-
 lib::transport::tcp::connection::tests::a_frame_goes_to_the_socket_in_one_write	own	-	-
 lib::protocols::fc::mfc::tests::a_multicast_that_may_not_block_is_dropped_without_credits	own	-	-
 lib::util::membership::tests::next_coord_is_the_second_member	ported	MembershipTest#testNextCoord	-
@@ -1367,6 +1379,7 @@ lib::util::table::tests::a_purge_costs_what_it_removes_not_what_stays	own	-	-
 lib::util::table::tests::a_purge_counts_what_was_added_below_a_lowered_mark	own	-	-
 lib::util::table::tests::growing_compacting_and_delivering_clone_no_element	own	-	-
 lib::util::table::tests::the_count_is_the_recount_after_every_operation	own	-	-
+lib::util::table::tests::what_passes_leaves_the_window_as_adding_and_removing_it_does	own	-	-
 responses_test::add	ported	ResponsesTest#testAdd	-
 responses_test::clear	ported	ResponsesTest#testClear	-
 responses_test::wait_for_on_done	ported	ResponsesTest#testWaitForOnDone	-
@@ -1488,7 +1501,10 @@ lib::protocols::discovery::protocol::tests::stagger_timeout_delays_the_answer_of
 lib::protocols::discovery::protocol::tests::discovery_rsp_expiry_time_ends_a_discovery_with_the_next_answer	own	-	-
 lib::protocols::discovery::protocol::tests::over_max_members_in_discovery_request_a_request_names_nobody	own	-	-
 lib::protocols::fd_sock2::server::tests::linger_is_set_on_the_dialled_and_the_accepted_connection	own	-	-
+lib::protocols::fd_sock2::server::tests::a_connection_no_one_uses_is_closed_and_a_silent_one_that_was_used_stays	own	-	-
+lib::protocols::fd_sock2::server::tests::a_member_dials_however_many_connections_are_held_open	own	-	-
 lib::protocols::nakack2::tests::discard_delivered_msgs_and_xmit_from_random_member_are_as_the_jar_has_them	own	-	-
+lib::protocols::nakack2::tests::a_batch_that_is_dropped_is_gone_through_once	own	-	-
 no_effect_warning_test::an_attribute_without_effect_is_recorded_once	own	-	-
 dns_ping_srv_test::the_answers_are_read_as_jgroups_reads_them	own	-	-
 dns_ping_srv_test::jgroups_reads_them_so	own	-	-

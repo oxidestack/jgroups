@@ -35,20 +35,22 @@
 //! start — including a dropped first message) asks for a resend via `SEND_FIRST_SEQNO`
 //! (`getReceiverEntry`, `UNICAST3.java:944-976`) instead of accepting it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tokio::sync::{Mutex, MutexGuard, Notify};
+use tokio::sync::Notify;
 
 use tokio::time::Instant;
 
+use crate::util::fast_map::HashMap;
 use crate::conf::convert::read_duration;
 use crate::conf::ProtocolConfig;
 use crate::protocols::gms::ViewListener;
 use crate::stack::{BoxFuture, Protocol};
 use crate::transport::Transport;
+use crate::util::lock::Mutex;
 use crate::util::message_cache::MessageCache;
 use crate::util::seqno_list::SeqnoList;
 use crate::util::table::{Table, request_size};
@@ -143,12 +145,14 @@ enum ConnState {
 struct SendConn {
     conn_id: i16,
     seqno: i64,
-    sent: Table<Message>,
+    sent: Table<Arc<Message>>,
     state: ConnState,
     /// `Entry.timestamp`/`age()`, `UNICAST3.java:1391-1405`: last time this entry's `state` changed
     /// or new data was sent/received on it — what `close_idle_connections`/
     /// `remove_expired_connections` measure against.
     last_update: Instant,
+    /// Sent over since [`idle_for`](Self::idle_for) last looked: the clock is read there, once, and not for each message.
+    used: bool,
     /// `SenderEntry.watermark`, `UNICAST3.java`: `(highest_acked, highest_sent)` as of the previous
     /// retransmit tick; the highest sent message is resent once neither has moved for a full tick.
     watermark: (i64, i64),
@@ -158,7 +162,7 @@ struct SendConn {
 
 impl SendConn {
     fn new(conn_id: i16) -> SendConn {
-        SendConn { conn_id, seqno: 0, sent: Table::new(0), state: ConnState::Open, last_update: Instant::now(), watermark: (0, 0), non_member_until: None }
+        SendConn { conn_id, seqno: 0, sent: Table::new(0), state: ConnState::Open, last_update: Instant::now(), used: false, watermark: (0, 0), non_member_until: None }
     }
     /// `UNICAST3.expired`: closes the connection, as of the moment its time ran out. Returns that moment.
     fn close_non_member(&mut self) -> Option<Instant> {
@@ -168,9 +172,17 @@ impl SendConn {
         self.last_update = until;
         Some(until)
     }
-    /// `Entry.update()`: resets the idle clock. Called on every send and on every state change.
+    /// `Entry.update()`: resets the idle clock.
     fn touch(&mut self) {
         self.last_update = Instant::now();
+        self.used = false;
+    }
+    /// How long nothing was sent, as far as the runs of the retransmit task can tell.
+    fn idle_for(&mut self) -> Duration {
+        if self.used {
+            self.touch();
+        }
+        self.last_update.elapsed()
     }
 }
 
@@ -203,6 +215,32 @@ struct Touched {
     unknown: Vec<Address>,
 }
 
+/// What a pass sends once the state is free again.
+#[derive(Default)]
+struct Replies {
+    /// The peers to send an `ACK` to, each with the seqno and the connection's id.
+    acks: Vec<(Address, i64, i16)>,
+    /// `sendRequestForFirstSeqno`.
+    requests: Vec<Address>,
+}
+
+/// A message that ends a pass: it is answered, or ends a connection.
+struct Control {
+    from: Address,
+    sender: Address,
+    conn_id: i16,
+    kind: u8,
+    msg: Message,
+}
+
+/// The header of a message that is this protocol's.
+fn own_header(msg: &Message) -> Option<&UnicastHeader3> {
+    match msg.get_header(PROT_ID_UNICAST3) {
+        Some(HeaderValue::Unicast(h)) if msg.dest.is_some() && !msg.is_flag_set(message::FLAG_NO_RELIABILITY) => Some(h),
+        _ => None,
+    }
+}
+
 impl RecvConn {
     fn new(conn_id: i16, table: Table<Message>) -> RecvConn {
         RecvConn { conn_id, table, state: ConnState::Open, last_update: Instant::now(), ack_pending: false, pass: Pass::default() }
@@ -220,7 +258,7 @@ struct State {
     recv_conns: HashMap<Address, RecvConn>,
     /// `xmit_task_map`: same one-round debounce as `protocols::nakack2::State::xmit_task_map`.
     xmit_task_map: HashMap<Address, i64>,
-    ready: VecDeque<(Address, Message)>,
+    ready: Vec<(Address, Message)>,
     /// `UNICAST3.msg_cache`: `DATA` that came before the first message of its connection, per sender, in the order it
     /// came. It goes into the window when the connection is made.
     msg_cache: MessageCache,
@@ -260,10 +298,10 @@ impl Unicast3 {
             config,
             state: Mutex::new(State {
                 next_conn_id: 0,
-                send_conns: HashMap::new(),
-                recv_conns: HashMap::new(),
-                xmit_task_map: HashMap::new(),
-                ready: VecDeque::new(),
+                send_conns: HashMap::default(),
+                recv_conns: HashMap::default(),
+                xmit_task_map: HashMap::default(),
+                ready: Vec::new(),
                 msg_cache: MessageCache::new(),
                 last_sync_sent: ExpiryCache::new(sync_min_interval),
                 members: Vec::new(),
@@ -318,25 +356,28 @@ impl Unicast3 {
     /// branch (`crate::transport::tp::decide_send` already handles local loopback before this
     /// protocol ever sees the message — see `protocols::nakack2`'s module doc comment for the same
     /// point about multicast).
-    async fn handle_down(&self, mut msg: Message) -> Option<Message> {
-        let Some(dest) = msg.dest.clone() else { return Some(msg) };
+    ///
+    /// The message kept until it is acknowledged is the one that goes on, not a copy.
+    fn number(&self, msg: &mut Arc<Message>) {
+        let Some(dest) = msg.dest.clone() else { return };
         if msg.is_flag_set(message::FLAG_NO_RELIABILITY) {
-            return Some(msg);
+            return;
         }
-        if msg.src.is_none() {
-            msg.src = Some(self.local_logical.clone());
-        }
-        let mut st = self.state.lock().await;
-        if !st.send_conns.contains_key(&dest) {
-            let conn_id = st.next_conn_id;
-            st.next_conn_id = st.next_conn_id.wrapping_add(1);
-            let mut conn = SendConn::new(conn_id);
-            if !self.config.max_retransmit_time.is_zero() && !st.members.contains(&dest) {
-                conn.non_member_until = Some(conn.last_update + self.config.max_retransmit_time);
+        let numbered = Arc::make_mut(msg);
+        numbered.src.get_or_insert_with(|| self.local_logical.clone());
+        let mut st = self.state.lock();
+        let State { send_conns, next_conn_id, members, .. } = &mut *st;
+        let entry = match send_conns.entry(dest) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(slot) => {
+                let mut conn = SendConn::new(*next_conn_id);
+                *next_conn_id = next_conn_id.wrapping_add(1);
+                if !self.config.max_retransmit_time.is_zero() && !members.contains(slot.key()) {
+                    conn.non_member_until = Some(conn.last_update + self.config.max_retransmit_time);
+                }
+                slot.insert(conn)
             }
-            st.send_conns.insert(dest.clone(), conn);
-        }
-        let entry = st.send_conns.get_mut(&dest).unwrap();
+        };
         // `getSenderEntry`, `UNICAST3.java:978-990`: sending fresh data to a `Closing` connection
         // reopens it.
         entry.close_non_member();
@@ -345,82 +386,99 @@ impl Unicast3 {
             entry.touch();
         }
         entry.seqno += 1;
-        let seqno = entry.seqno;
-        let conn_id = entry.conn_id;
-        let first = seqno == 1;
-        msg.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_data_header(seqno, conn_id, first)));
+        let (seqno, first) = (entry.seqno, entry.seqno == 1);
+        numbered.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_data_header(seqno, entry.conn_id, first)));
         entry.sent.add(seqno, msg.clone());
-        if !self.config.conn_expiry_timeout.is_zero() {
-            entry.touch();
-        }
-        Some(msg)
+        entry.used = !self.config.conn_expiry_timeout.is_zero();
+    }
+
+    async fn handle_down(&self, msg: Message) -> Option<Message> {
+        let mut msg = Arc::new(msg);
+        self.number(&mut msg);
+        Some(Arc::unwrap_or_clone(msg))
     }
 
     /// `UNICAST3.up(MessageBatch)`, and `up(Message)` for a batch of one. Returns the messages that are not this
     /// protocol's; those that can be delivered wait for [`drain_ready`](Protocol::drain_ready).
-    async fn up_pass(&self, messages: impl IntoIterator<Item = (Address, Message), IntoIter: Send>) -> Vec<(Address, Message)> {
+    async fn up_pass<M>(&self, messages: M) -> Vec<(Address, Message)>
+    where
+        M: AsRef<[(Address, Message)]> + IntoIterator<Item = (Address, Message), IntoIter: Send> + Send,
+    {
+        self.remember_senders(messages.as_ref()).await;
         let mut passed = Vec::new();
+        let mut messages = messages.into_iter();
+        loop {
+            let (stop, replies) = self.take_in(&mut messages, &mut passed);
+            for (peer, seqno, conn_id) in replies.acks {
+                self.send_ack(&peer, seqno, conn_id).await;
+            }
+            for peer in replies.requests {
+                self.send_request_for_first_seqno(&peer).await;
+            }
+            let Some(Control { from, sender, conn_id, kind, msg }) = stop else { return passed };
+            match kind {
+                UNICAST_SEND_FIRST_SEQNO => self.handle_send_first_seqno(from, sender).await,
+                UNICAST_XMIT_REQ => self.handle_xmit_req(from, &msg).await,
+                UNICAST_CLOSE => self.handle_close(sender, conn_id).await,
+                _ => {}
+            }
+        }
+    }
+
+    /// Tells the transport where the senders of `DATA` are, each once for its messages in a row.
+    async fn remember_senders(&self, messages: &[(Address, Message)]) {
+        let mut last = None;
+        for (from, msg) in messages {
+            if let Some(header) = own_header(msg)
+                && header.kind == UNICAST_DATA
+                && let Some(sender) = &msg.src
+                && last != Some((sender, from))
+            {
+                self.tcp.remember_physical(sender.clone(), from.clone()).await;
+                last = Some((sender, from));
+            }
+        }
+    }
+
+    /// Takes `DATA` and `ACK` in up to the first message that needs more than the state, or to the end. What came is
+    /// delivered then: a `CLOSE` drops the window.
+    fn take_in(&self, messages: impl Iterator<Item = (Address, Message)>, passed: &mut Vec<(Address, Message)>) -> (Option<Control>, Replies) {
         let mut touched = Touched::default();
         let mut guard = None;
+        let mut stop = None;
         for (from, msg) in messages {
-            let header = match msg.get_header(PROT_ID_UNICAST3) {
-                Some(HeaderValue::Unicast(h)) if msg.dest.is_some() && !msg.is_flag_set(message::FLAG_NO_RELIABILITY) => h,
-                _ => {
-                    passed.push((from, msg)); // a multicast is `NAKACK2`'s concern
-                    continue;
-                }
+            let Some(header) = own_header(&msg) else {
+                passed.push((from, msg)); // a multicast is `NAKACK2`'s concern
+                continue;
             };
             let Some(sender) = &msg.src else { continue };
             match header.kind {
                 UNICAST_DATA => {
-                    if touched.peers.last().is_none_or(|(peer, physical)| peer != sender || *physical != from) {
-                        guard = None;
-                        self.tcp.remember_physical(sender.clone(), from.clone()).await;
-                    }
-                    let st = match &mut guard {
-                        Some(st) => st,
-                        None => guard.insert(self.state.lock().await),
-                    };
                     let (seqno, conn_id, first) = (header.seqno, header.conn_id, header.first);
-                    add_data(st, &self.config, &mut touched, from, seqno, conn_id, first, msg);
+                    add_data(guard.get_or_insert_with(|| self.state.lock()), &mut touched, from, seqno, conn_id, first, msg);
                 }
-                UNICAST_ACK => {
-                    let st = match &mut guard {
-                        Some(st) => st,
-                        None => guard.insert(self.state.lock().await),
-                    };
-                    handle_ack(st, sender, header.seqno, header.conn_id);
-                }
+                UNICAST_ACK => handle_ack(guard.get_or_insert_with(|| self.state.lock()), sender, header.seqno, header.conn_id),
                 kind => {
-                    // what came before it is delivered first: a `CLOSE` drops the window
-                    self.end_pass(guard.take(), &mut touched).await;
-                    let (sender, conn_id) = (sender.clone(), header.conn_id);
-                    match kind {
-                        UNICAST_SEND_FIRST_SEQNO => self.handle_send_first_seqno(from, sender).await,
-                        UNICAST_XMIT_REQ => self.handle_xmit_req(from, &msg).await,
-                        UNICAST_CLOSE => self.handle_close(sender, conn_id).await,
-                        _ => {}
-                    }
+                    stop = Some(Control { from, sender: sender.clone(), conn_id: header.conn_id, kind, msg });
+                    break;
                 }
             }
         }
-        self.end_pass(guard, &mut touched).await;
-        passed
+        let replies = guard.map_or_else(Replies::default, |mut st| self.end_pass(&mut st, touched));
+        (stop, replies)
     }
 
     /// The end of `handleBatchReceived` for each peer heard from: acknowledges or marks for the next tick, and makes
-    /// what is in order ready. Then `sendRequestForFirstSeqno` for the peers whose connection is not known.
-    async fn end_pass(&self, guard: Option<MutexGuard<'_, State>>, touched: &mut Touched) {
-        if touched.peers.is_empty() && touched.unknown.is_empty() {
-            return;
-        }
-        let mut st = match guard {
-            Some(st) => st,
-            None => self.state.lock().await,
-        };
-        let mut acks = Vec::new();
-        for (peer, from) in touched.peers.drain(..) {
+    /// what is in order ready. Then whom to ask for a first message: the peers whose connection is not known.
+    fn end_pass(&self, st: &mut State, touched: Touched) -> Replies {
+        let mut replies = Replies::default();
+        for (peer, from) in touched.peers {
             let Some(conn) = st.recv_conns.get_mut(&peer) else { continue };
+            // `update(entry, num_received)`: receiving data reopens a `Closing` connection and resets its idle clock
+            if conn.state == ConnState::Closing || !self.config.conn_expiry_timeout.is_zero() {
+                conn.state = ConnState::Open;
+                conn.touch();
+            }
             let pass = std::mem::take(&mut conn.pass);
             let (conn_id, threshold) = (conn.conn_id, i64::from(self.config.ack_threshold));
             for (size, deliverable) in [(pass.oob, pass.after_oob), (pass.regular, None)] {
@@ -428,31 +486,25 @@ impl Unicast3 {
                     continue;
                 }
                 if i64::from(size) >= threshold {
-                    acks.push((peer.clone(), deliverable.unwrap_or_else(|| conn.table.highest_deliverable()), conn_id));
+                    replies.acks.push((peer.clone(), deliverable.unwrap_or_else(|| conn.table.highest_deliverable()), conn_id));
                 } else {
                     conn.ack_pending = true;
                 }
             }
-            deliver(&mut st, &peer, &from);
+            deliver(st, &peer, &from);
         }
-        let mut requests = std::mem::take(&mut touched.unknown);
-        if !requests.is_empty() {
+        replies.requests = touched.unknown;
+        if !replies.requests.is_empty() {
             st.last_sync_sent.remove_expired_elements();
-            requests.retain(|peer| st.last_sync_sent.add_if_absent_or_expired(peer.clone()));
+            replies.requests.retain(|peer| st.last_sync_sent.add_if_absent_or_expired(peer.clone()));
         }
-        drop(st);
-        for (peer, seqno, conn_id) in acks {
-            self.send_ack(&peer, seqno, conn_id).await;
-        }
-        for peer in requests {
-            self.send_request_for_first_seqno(&peer).await;
-        }
+        replies
     }
 
     /// `UNICAST3.sendPendingAcks`.
     async fn send_pending_acks(&self) {
         let acks: Vec<(Address, i64, i16)> = {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             let pending = st.recv_conns.iter_mut().filter(|(_, conn)| conn.ack_pending);
             pending
                 .map(|(peer, conn)| {
@@ -469,7 +521,7 @@ impl Unicast3 {
     /// `UNICAST3.expired`, which JGroups calls from an `AgeOutCache`: closes the connections to addresses that have been
     /// outside the view for `max_retransmit_time`.
     async fn close_non_members(&self) {
-        let mut st = self.state.lock().await;
+        let mut st = self.state.lock();
         let State { send_conns, recv_conns, .. } = &mut *st;
         for (peer, conn) in send_conns {
             if let Some(until) = conn.close_non_member()
@@ -486,7 +538,7 @@ impl Unicast3 {
     /// if the `conn_id`s still agree (a `CLOSE` for a connection we've already replaced, e.g. via a
     /// fresh `first` `DATA`, is ignored).
     async fn handle_close(&self, sender: Address, conn_id: i16) {
-        let mut st = self.state.lock().await;
+        let mut st = self.state.lock();
         if let Some(entry) = st.recv_conns.get(&sender)
             && entry.conn_id == conn_id
         {
@@ -502,9 +554,9 @@ impl Unicast3 {
         let Payload::Object(Some(ObjectPayload::SeqnoList(missing))) = &msg.payload else { return };
         self.tcp.remember_physical(requester.clone(), sender_physical).await;
         let copies: Vec<Message> = {
-            let st = self.state.lock().await;
+            let st = self.state.lock();
             let Some(entry) = st.send_conns.get(&requester) else { return };
-            missing.to_vec().into_iter().filter_map(|sq| entry.sent.get(sq).cloned()).collect()
+            missing.to_vec().into_iter().filter_map(|sq| entry.sent.get(sq).map(|m| Message::clone(m))).collect()
         };
         let Some(physical) = self.tcp.physical_for(&requester).await else { return };
         for mut copy in copies {
@@ -518,11 +570,11 @@ impl Unicast3 {
     async fn handle_send_first_seqno(&self, sender_physical: Address, requester: Address) {
         self.tcp.remember_physical(requester.clone(), sender_physical).await;
         let candidate = {
-            let st = self.state.lock().await;
+            let st = self.state.lock();
             let Some(entry) = st.send_conns.get(&requester) else { return };
             entry.sent.get(entry.sent.low() + 1).cloned()
         };
-        let Some(mut msg) = candidate else { return };
+        let Some(mut msg) = candidate.map(Arc::unwrap_or_clone) else { return };
         if let Some(HeaderValue::Unicast(h)) = msg.get_header(PROT_ID_UNICAST3) {
             let mut nh = h.clone();
             nh.first = true;
@@ -569,7 +621,7 @@ impl Unicast3 {
     /// NAKACK2's since both are "per-Table missing-seqno scan with a one-round debounce").
     /// One round of the retransmit task on the receiving side: what to ask each sender for.
     async fn xmit_requests(&self) -> Vec<(Address, SeqnoList)> {
-        let mut st = self.state.lock().await;
+        let mut st = self.state.lock();
         let mut out = Vec::new();
         let peers: Vec<Address> = st.recv_conns.keys().cloned().collect();
         for peer in peers {
@@ -632,8 +684,8 @@ impl Unicast3 {
         // Sender side: only the *highest sent* message, and only if highest acked < highest sent
         // and neither moved since the previous run (the receiver acks the highest it has, so
         // resending that one is enough to make it ack, or to ask for a first seqno).
-        let resends: Vec<(Address, Message)> = {
-            let mut st = self.state.lock().await;
+        let resends: Vec<(Address, Arc<Message>)> = {
+            let mut st = self.state.lock();
             let mut out = Vec::new();
             for (dest, entry) in st.send_conns.iter_mut() {
                 let highest_acked = entry.sent.highest_delivered();
@@ -657,7 +709,7 @@ impl Unicast3 {
     /// `UNICAST3.closeReceiveConnection`, `UNICAST3.java:723-727`: marks the receive connection
     /// `Closing` (it is only removed once `conn_close_timeout` passes without activity).
     pub async fn close_receive_connection(&self, mbr: &Address) {
-        if let Some(e) = self.state.lock().await.recv_conns.get_mut(mbr) {
+        if let Some(e) = self.state.lock().recv_conns.get_mut(mbr) {
             e.state = ConnState::Closing;
             e.touch();
         }
@@ -665,7 +717,7 @@ impl Unicast3 {
 
     /// `UNICAST3.closeSendConnection`, `UNICAST3.java:717-721`.
     pub async fn close_send_connection(&self, mbr: &Address) {
-        if let Some(e) = self.state.lock().await.send_conns.get_mut(mbr) {
+        if let Some(e) = self.state.lock().send_conns.get_mut(mbr) {
             e.state = ConnState::Closing;
             e.touch();
         }
@@ -675,7 +727,7 @@ impl Unicast3 {
     /// member of the view with `CLOSE`.
     pub async fn remove_send_connection(&self, mbr: &Address) {
         let removed = {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             st.send_conns.remove(mbr).filter(|_| st.members.contains(mbr)).map(|e| e.conn_id)
         };
         if let Some(conn_id) = removed {
@@ -686,24 +738,24 @@ impl Unicast3 {
     /// `UNICAST3.removeReceiveConnection`: sends the pending acks, then forgets the receive connection.
     pub async fn remove_receive_connection(&self, mbr: &Address) {
         self.send_pending_acks().await;
-        self.state.lock().await.recv_conns.remove(mbr);
+        self.state.lock().recv_conns.remove(mbr);
     }
 
     /// `UNICAST3.removeAllConnections`: forgets every connection, telling nobody.
     pub async fn remove_all_connections(&self) {
-        let mut st = self.state.lock().await;
+        let mut st = self.state.lock();
         st.send_conns.clear();
         st.recv_conns.clear();
     }
 
     /// `UNICAST3.hasSendConnectionTo`: whether there is an open send connection to `dest`.
     pub async fn has_send_connection_to(&self, dest: &Address) -> bool {
-        self.state.lock().await.send_conns.get(dest).is_some_and(|e| e.state == ConnState::Open)
+        self.state.lock().send_conns.get(dest).is_some_and(|e| e.state == ConnState::Open)
     }
 
     /// `UNICAST3.getNumUnackedMessages`: the messages sent and not yet acknowledged, over all connections.
     pub async fn num_unacked_messages(&self) -> usize {
-        self.state.lock().await.send_conns.values().map(|e| e.sent.size()).sum()
+        self.state.lock().send_conns.values().map(|e| e.sent.size()).sum()
     }
 
     /// `UNICAST3.stopRetransmitTask`: nothing is acknowledged late, retransmitted or expired until
@@ -721,12 +773,12 @@ impl Unicast3 {
 
     /// `UNICAST3.getNumReceiveConnections`, `UNICAST3.java:187`.
     pub async fn num_receive_connections(&self) -> usize {
-        self.state.lock().await.recv_conns.len()
+        self.state.lock().recv_conns.len()
     }
 
     /// `UNICAST3.getNumSendConnections`.
     pub async fn num_send_connections(&self) -> usize {
-        self.state.lock().await.send_conns.len()
+        self.state.lock().send_conns.len()
     }
 
     async fn send_close(&self, dest: &Address, conn_id: i16) {
@@ -744,10 +796,10 @@ impl Unicast3 {
         if self.config.conn_expiry_timeout.is_zero() {
             return;
         }
-        let mut st = self.state.lock().await;
+        let mut st = self.state.lock();
         let timeout = self.config.conn_expiry_timeout;
         for entry in st.send_conns.values_mut() {
-            if entry.state == ConnState::Open && entry.last_update.elapsed() >= timeout {
+            if entry.state == ConnState::Open && entry.idle_for() >= timeout {
                 entry.state = ConnState::Closing;
                 entry.touch();
             }
@@ -769,7 +821,7 @@ impl Unicast3 {
         }
         let timeout = self.config.conn_close_timeout;
         let (expired_send, expired_recv, members): (Vec<(Address, i16)>, Vec<Address>, Vec<Address>) = {
-            let st = self.state.lock().await;
+            let st = self.state.lock();
             let expired_send = st
                 .send_conns
                 .iter()
@@ -784,7 +836,7 @@ impl Unicast3 {
             return;
         }
         {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             for (a, _) in &expired_send {
                 st.send_conns.remove(a);
             }
@@ -803,7 +855,7 @@ impl Unicast3 {
 /// `getReceiverEntry` and `addMessage`: puts one `DATA` into its connection's window.
 #[allow(clippy::too_many_arguments)]
 fn add_data(
-    st: &mut State, config: &Unicast3Config, touched: &mut Touched, from: Address, seqno: i64, conn_id: i16, first: bool, msg: Message,
+    st: &mut State, touched: &mut Touched, from: Address, seqno: i64, conn_id: i16, first: bool, msg: Message,
 ) {
     let Some(sender) = &msg.src else { return };
     let known = st.recv_conns.get(sender).map(|c| c.conn_id);
@@ -822,11 +874,6 @@ fn add_data(
         st.recv_conns.insert(sender.clone(), RecvConn::new(conn_id, Table::new(seqno.wrapping_sub(1))));
     }
     let Some(conn) = st.recv_conns.get_mut(sender) else { return };
-    // `update(entry, num_received)`: receiving data reopens a `Closing` connection and resets its idle clock
-    if conn.state == ConnState::Closing || !config.conn_expiry_timeout.is_zero() {
-        conn.state = ConnState::Open;
-        conn.touch();
-    }
     if touched.peers.last().is_none_or(|(peer, physical)| peer != sender || *physical != from) {
         touched.peers.push((sender.clone(), from.clone()));
     }
@@ -856,14 +903,18 @@ fn add_data(
 
 /// `UNICAST3.addMessage`. An OOB message is stored as `DUMMY_OOB_MSG` and, when added, passed up at once, ahead of any
 /// gap before it (JGRP-377); `removeAndDeliver`'s filter drops the dummy later.
-fn add_message(conn: &mut RecvConn, ready: &mut VecDeque<(Address, Message)>, from: Address, seqno: i64, msg: Message) {
+fn add_message(conn: &mut RecvConn, ready: &mut Vec<(Address, Message)>, from: Address, seqno: i64, msg: Message) {
     if !conn.table.admit(seqno) {
         return;
     }
     if !msg.is_flag_set(message::FLAG_OOB) {
-        conn.table.add(seqno, msg);
+        if conn.table.pass(seqno) {
+            ready.push((from, msg));
+        } else {
+            conn.table.add(seqno, msg);
+        }
     } else if conn.table.add(seqno, Message::dummy_oob()) {
-        ready.push_back((from, msg));
+        ready.push((from, msg));
     }
 }
 
@@ -891,7 +942,7 @@ impl ViewListener for Unicast3 {
     /// actually removed), and prune `xmit_task_map` to current members.
     fn on_view_change<'a>(&'a self, members: &'a [Address]) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             st.members = members.to_vec();
 
             let mut non_members: Vec<Address> = st.send_conns.keys().cloned().collect();
@@ -936,6 +987,15 @@ impl ViewListener for Unicast3 {
 }
 
 impl Protocol for Unicast3 {
+    fn passes_down(&self, msg: &Message) -> bool {
+        msg.dest.is_none()
+    }
+
+    fn down_now(&self, msg: &mut Arc<Message>) -> bool {
+        self.number(msg);
+        true
+    }
+
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {
         Box::pin(async move { self.handle_down(msg).await })
     }
@@ -952,15 +1012,12 @@ impl Protocol for Unicast3 {
     fn stop<'a>(&'a self) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             self.send_pending_acks().await;
-            self.state.lock().await.msg_cache.clear();
+            self.state.lock().msg_cache.clear();
         })
     }
 
     fn drain_ready<'a>(&'a self) -> BoxFuture<'a, Vec<(Address, Message)>> {
-        Box::pin(async move {
-            let mut st = self.state.lock().await;
-            std::mem::take(&mut st.ready).into_iter().collect()
-        })
+        Box::pin(std::future::ready(std::mem::take(&mut self.state.lock().ready)))
     }
 }
 
@@ -1138,7 +1195,7 @@ mod tests {
         b.unicast3.tick().await; // fewer than `ack_threshold`: the tick sends the ACK
 
         a.recv_one().await; // A processes the ACK
-        let st = a.unicast3.state.lock().await;
+        let st = a.unicast3.state.lock();
         let entry = st.send_conns.values().next().unwrap();
         assert_eq!(entry.sent.low(), 1);
     }
@@ -1180,21 +1237,21 @@ mod tests {
         let peer = Address::random_uuid();
         let _m = a.unicast3.handle_down(Message::bytes(Some(peer.clone()), b"x".to_vec())).await.unwrap();
         {
-            let st = a.unicast3.state.lock().await;
+            let st = a.unicast3.state.lock();
             assert_eq!(st.send_conns.get(&peer).unwrap().state, ConnState::Open);
         }
 
         // `peer` leaves the view: its send connection closes.
         a.unicast3.on_view_change(std::slice::from_ref(&a.unicast3.local_logical)).await;
         {
-            let st = a.unicast3.state.lock().await;
+            let st = a.unicast3.state.lock();
             assert_eq!(st.send_conns.get(&peer).unwrap().state, ConnState::Closing);
         }
 
         // `peer` rejoins: the Closing connection reopens rather than staying closed.
         a.unicast3.on_view_change(&[a.unicast3.local_logical.clone(), peer.clone()]).await;
         {
-            let st = a.unicast3.state.lock().await;
+            let st = a.unicast3.state.lock();
             assert_eq!(st.send_conns.get(&peer).unwrap().state, ConnState::Open);
         }
     }
@@ -1214,14 +1271,55 @@ mod tests {
 
         a.close_idle_connections().await; // not idle yet: freshly created
         {
-            let st = a.state.lock().await;
+            let st = a.state.lock();
             assert_eq!(st.send_conns.get(&peer).unwrap().state, ConnState::Open);
         }
 
         tokio::time::sleep(Duration::from_millis(40)).await;
         a.close_idle_connections().await;
-        let st = a.state.lock().await;
+        let st = a.state.lock();
         assert_eq!(st.send_conns.get(&peer).unwrap().state, ConnState::Closing);
+    }
+
+    // `Entry.update()` in `UNICAST3.down` and `handleDataReceived`: what goes over a connection keeps it open, and opens
+    // one that was closing.
+    #[tokio::test]
+    async fn data_keeps_a_connection_open_and_opens_a_closing_one() {
+        let expiry = Duration::from_millis(1200);
+        let config = Unicast3Config { conn_expiry_timeout: expiry, conn_close_timeout: expiry, ..Default::default() };
+        let (mut a, mut b) = new_pair().await;
+        for node in [&mut a, &mut b] {
+            node.unicast3 = Arc::new(Unicast3::new(node.unicast3.local_logical.clone(), node.tcp.clone(), config.clone()));
+        }
+        let (from, to) = (a.unicast3.local_logical.clone(), b.unicast3.local_logical.clone());
+        let states = |a: &Node, b: &Node| {
+            (a.unicast3.state.lock().send_conns[&to].state, b.unicast3.state.lock().recv_conns[&from].state)
+        };
+        let send = async |a: &Node, b: &Node| {
+            let msg = a.unicast3.handle_down(Message::bytes(Some(to.clone()), b"x".to_vec())).await.unwrap();
+            b.unicast3.up_message(a.tcp.local_address().clone(), msg).await;
+        };
+        let run = async |a: &Node, b: &Node| {
+            for node in [a, b] {
+                node.unicast3.close_idle_connections().await;
+                node.unicast3.remove_expired_connections().await;
+            }
+        };
+        send(&a, &b).await;
+        tokio::time::sleep(expiry / 3 * 2).await;
+        send(&a, &b).await;
+        tokio::time::sleep(expiry / 3 * 2).await;
+        run(&a, &b).await;
+        assert_eq!(states(&a, &b), (ConnState::Open, ConnState::Open));
+
+        tokio::time::sleep(expiry * 2).await;
+        run(&a, &b).await;
+        assert_eq!(states(&a, &b), (ConnState::Closing, ConnState::Closing));
+        send(&a, &b).await;
+        assert_eq!(states(&a, &b), (ConnState::Open, ConnState::Open));
+        run(&a, &b).await;
+        assert_eq!(states(&a, &b), (ConnState::Open, ConnState::Open));
+        assert_eq!(b.unicast3.drain_ready().await.len(), 3);
     }
 
     // UNICAST3.removeExpiredConnections: a Closing connection idle for at least conn_close_timeout
@@ -1246,7 +1344,7 @@ mod tests {
         // covered by `idle_open_connection_closes_after_conn_expiry_timeout`) and backdate its
         // clock so `remove_expired_connections` sees it as already past `conn_close_timeout`.
         {
-            let mut st = a.state.lock().await;
+            let mut st = a.state.lock();
             let entry = st.send_conns.get_mut(&addr_b).unwrap();
             entry.state = ConnState::Closing;
             entry.last_update = tokio::time::Instant::now() - Duration::from_millis(50);
@@ -1254,7 +1352,7 @@ mod tests {
 
         a.remove_expired_connections().await;
         {
-            let st = a.state.lock().await;
+            let st = a.state.lock();
             assert!(!st.send_conns.contains_key(&addr_b), "the expired connection should be removed");
         }
 
@@ -1265,12 +1363,12 @@ mod tests {
         // Establish B's receive connection for A first (as a real peer would already have one from
         // earlier DATA), then prove CLOSE tears it down.
         {
-            let mut st = b_unicast3.state.lock().await;
+            let mut st = b_unicast3.state.lock();
             st.recv_conns.insert(addr_a.clone(), RecvConn::new(0, Table::new(0)));
         }
         let up = b_unicast3.up_message(sender_physical, msg).await;
         assert!(up.is_none());
-        let st = b_unicast3.state.lock().await;
+        let st = b_unicast3.state.lock();
         assert!(!st.recv_conns.contains_key(&addr_a), "B's receive connection for A should be gone after CLOSE");
     }
 
@@ -1287,7 +1385,7 @@ mod tests {
         let up = b.unicast3.up_message(sender.clone(), msg).await;
         assert!(up.is_none());
         {
-            let st = b.unicast3.state.lock().await;
+            let st = b.unicast3.state.lock();
             assert!(st.recv_conns.contains_key(&a.unicast3.local_logical));
         }
 
@@ -1297,7 +1395,7 @@ mod tests {
         let up = b.unicast3.up_message(sender, close_msg).await;
         assert!(up.is_none());
 
-        let st = b.unicast3.state.lock().await;
+        let st = b.unicast3.state.lock();
         assert!(!st.recv_conns.contains_key(&a.unicast3.local_logical), "CLOSE should remove the matching receive connection");
     }
 
@@ -1316,7 +1414,7 @@ mod tests {
         close_msg.put_header(PROT_ID_UNICAST3, HeaderValue::Unicast(UnicastHeader3::create_close_header(999))); // wrong conn_id
         b.unicast3.up_message(sender, close_msg).await;
 
-        let st = b.unicast3.state.lock().await;
+        let st = b.unicast3.state.lock();
         assert!(st.recv_conns.contains_key(&a.unicast3.local_logical), "a CLOSE for a stale conn_id must not remove the current connection");
     }
 
@@ -1362,7 +1460,7 @@ mod tests {
             assert!(a.unicast3.up_message(sender_physical, msg).await.is_none());
         }
         {
-            let st = a.unicast3.state.lock().await;
+            let st = a.unicast3.state.lock();
             let sent = &st.send_conns.get(&addr_b).unwrap().sent;
             assert_eq!((sent.highest_delivered(), sent.highest_received()), (N - 1, N), "A never saw the ACK for {N}");
         }
@@ -1410,7 +1508,7 @@ mod tests {
         a.unicast3.up_message(from.clone(), data(1, true)).await;
         for seqno in [1 << 24, 1 << 60, i64::MAX] {
             a.unicast3.up_message(from.clone(), data(seqno, false)).await;
-            assert_eq!(a.unicast3.state.lock().await.recv_conns[&peer].table.highest_received(), 1, "seqno {seqno}");
+            assert_eq!(a.unicast3.state.lock().recv_conns[&peer].table.highest_received(), 1, "seqno {seqno}");
         }
     }
 
@@ -1429,7 +1527,7 @@ mod tests {
         for _ in 0..rounds {
             for (_, list) in b.unicast3.xmit_requests().await {
                 for seqno in list.to_vec() {
-                    let stored = a.unicast3.state.lock().await.send_conns[&b.unicast3.local_logical].sent.get(seqno).cloned();
+                    let stored = a.unicast3.state.lock().send_conns[&b.unicast3.local_logical].sent.get(seqno).cloned().map(Arc::unwrap_or_clone);
                     if let Some(msg) = stored {
                         b.unicast3.up_message(a.tcp.local_address().clone(), msg).await;
                     }
@@ -1454,7 +1552,7 @@ mod tests {
     async fn narrow_window(a: &Node, b: &Node, window: i64) {
         let first = send(a, b).await;
         b.unicast3.up_message(a.tcp.local_address().clone(), first).await;
-        b.unicast3.state.lock().await.recv_conns.get_mut(&a.unicast3.local_logical).unwrap().table.set_window(window);
+        b.unicast3.state.lock().recv_conns.get_mut(&a.unicast3.local_logical).unwrap().table.set_window(window);
     }
 
     async fn send(a: &Node, b: &Node) -> Message {

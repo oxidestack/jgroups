@@ -24,7 +24,7 @@ use crate::protocols::fc::receipt::{Owed, Tally};
 use crate::protocols::gms::Gms;
 use crate::stack::{self, ProtocolStack, RunningStack};
 use crate::transport::Transport;
-use crate::util::max_one_thread_per_sender::{DeliverOwed, MaxOneThreadPerSender};
+use crate::util::max_one_thread_per_sender::{unwound, DeliverAll, MaxOneThreadPerSender, Queued as Undelivered};
 use crate::wire::address::Address;
 use crate::wire::message::{self, Message, Payload};
 use crate::wire::view::View;
@@ -132,7 +132,9 @@ struct Application {
     app_tx: mpsc::UnboundedSender<Queued>,
     /// See [`UpHandler`]'s doc comment. `None` (the default) keeps every existing
     /// caller's behaviour byte-for-byte unchanged — delivery only ever goes to `app_tx`/`receive()`.
-    up_handler: tokio::sync::RwLock<Option<Arc<dyn UpHandler>>>,
+    up_handler: std::sync::RwLock<Option<Arc<dyn UpHandler>>>,
+    /// Counts the changes of `up_handler`.
+    up_handler_changes: std::sync::atomic::AtomicUsize,
     /// `JChannel.discard_own_messages`.
     discard_own_messages: std::sync::atomic::AtomicBool,
 }
@@ -148,24 +150,44 @@ impl Shared {
         self.policy.process_owed(msg, owed);
     }
 
-    /// Delivers one message that reached the top of the chain unconsumed — to the installed
+    /// Delivers messages of one sender that reached the top of the chain unconsumed, in order — to the installed
     /// [`UpHandler`] if there is one (headers and flags intact), otherwise (every
     /// caller that never installs one) to the plain
     /// byte-payload `app_tx`/`receive()` path, unchanged.
-    async fn deliver_application_message(&self, msg: Message, owed: &mut Option<Owed>) {
-        let Some(src) = msg.src.clone() else { return };
-        // `JChannel.up(Message)`, `JChannel.java:729-730`
-        if self.app.discard_own_messages.load(std::sync::atomic::Ordering::SeqCst) && src == self.local_addr {
-            return;
+    async fn deliver_application_messages(&self, messages: Vec<Undelivered>) {
+        let mut changes = self.app.up_handler_changes.load(std::sync::atomic::Ordering::SeqCst);
+        let mut handler = self.app.up_handler();
+        for (msg, owed) in messages {
+            let Some(src) = msg.src.clone() else { continue };
+            // `JChannel.up(Message)`, `JChannel.java:729-730`
+            if self.app.discard_own_messages.load(std::sync::atomic::Ordering::SeqCst) && src == self.local_addr {
+                continue;
+            }
+            // the handler of the moment, as for messages that come one by one
+            let now = self.app.up_handler_changes.load(std::sync::atomic::Ordering::SeqCst);
+            if now != changes {
+                (changes, handler) = (now, self.app.up_handler());
+            }
+            if let Some(handler) = &handler {
+                unwound(async { handler.up(src, msg).await }).await;
+                drop(owed);
+            } else if let Payload::Bytes { array: Some(mut b), offset, length } = msg.payload {
+                let payload = if offset == 0 {
+                    b.truncate(length);
+                    b
+                } else {
+                    b[offset..offset + length].to_vec()
+                };
+                // delivered when `receive` takes it: until then the sender's credits stay spent
+                let _ = self.app.app_tx.send((src, payload, owed));
+            }
         }
-        if let Some(handler) = self.app.up_handler.read().await.clone() {
-            handler.up(src, msg).await;
-            return;
-        }
-        if let Payload::Bytes { array: Some(b), offset, length } = &msg.payload {
-            // delivered when `receive` takes it: until then the sender's credits stay spent
-            let _ = self.app.app_tx.send((src, b[*offset..*offset + *length].to_vec(), owed.take()));
-        }
+    }
+}
+
+impl Application {
+    fn up_handler(&self) -> Option<Arc<dyn UpHandler>> {
+        self.up_handler.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -232,11 +254,11 @@ impl Incarnation {
         let local = built.gms.local_address().clone();
         let shared = Arc::new_cyclic(|weak: &std::sync::Weak<Shared>| {
             let weak = weak.clone();
-            let deliver: DeliverOwed = Arc::new(move |msg: Message, mut owed: Option<Owed>| {
+            let deliver: DeliverAll = Arc::new(move |messages: Vec<Undelivered>| {
                 let weak = weak.clone();
                 Box::pin(async move {
                     if let Some(shared) = weak.upgrade() {
-                        shared.deliver_application_message(msg, &mut owed).await;
+                        shared.deliver_application_messages(messages).await;
                     }
                 })
             });
@@ -246,7 +268,7 @@ impl Incarnation {
         let own_listeners = built.gms.membership_listener_count();
         let recv_task = tokio::spawn({
             let shared = shared.clone();
-            shared.stack.clone().run(incoming, move |msg, owed| shared.policy.process_owed(msg, owed))
+            shared.stack.clone().run(incoming, move |messages, tally| shared.policy.process_all(messages, tally))
         });
 
         Ok(Incarnation {
@@ -591,7 +613,8 @@ impl JChannel {
     /// to it instead of [`receive`](Self::receive)'s plain byte-payload queue; passing `None`
     /// reverts to the default (`app_tx`/`receive()`) path.
     pub async fn set_up_handler(&self, handler: Option<Arc<dyn UpHandler>>) {
-        *self.app.up_handler.write().await = handler;
+        *self.app.up_handler.write().unwrap_or_else(|e| e.into_inner()) = handler;
+        self.app.up_handler_changes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// `JChannel.setDiscardOwnMessages(boolean)`: this channel's own multicasts are not delivered back to it.
@@ -747,7 +770,8 @@ impl JChannelBuilder {
         let (app_tx, app_rx) = mpsc::unbounded_channel();
         let app = Arc::new(Application {
             app_tx,
-            up_handler: tokio::sync::RwLock::new(None),
+            up_handler: std::sync::RwLock::new(None),
+            up_handler_changes: std::sync::atomic::AtomicUsize::new(0),
             discard_own_messages: std::sync::atomic::AtomicBool::new(false),
         });
         let state = Arc::new(std::sync::atomic::AtomicU8::new(0));

@@ -177,6 +177,7 @@ jobs:
       - run: python3 -m unittest discover -s tools/lint
       - run: python3 -m unittest discover -s tools/release
       - run: python3 -m unittest discover -s tools/tally
+      - run: python3 -m unittest discover -s upstream-tools/kill-survivors
       - run: python3 tools/lint/commits.py
       - run: make public-check PUBLIC_DENYLIST=none
 

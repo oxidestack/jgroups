@@ -12,7 +12,7 @@ use std::time::Duration;
 use jgroups::channel::JChannel;
 use jgroups::stack::{BoxFuture, Position, Protocol, ProtocolContext};
 use jgroups::wire::address::Address;
-use jgroups::wire::header::HeaderValue;
+use jgroups::wire::header::{HeaderValue, NAKACK_XMIT_RSP};
 use jgroups::wire::ids::PROT_ID_NAKACK2;
 use jgroups::wire::message::Message;
 use nakack_support::*;
@@ -55,6 +55,18 @@ async fn fast_properties() {
 
 // ------------------------------- LastMessageDroppedTest -------------------------------
 
+/// Counts the retransmitted multicasts coming up.
+struct Resent(AtomicUsize);
+
+impl Protocol for Resent {
+    fn up_message<'a>(&'a self, sender: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
+        if matches!(msg.get_header(PROT_ID_NAKACK2), Some(HeaderValue::NakAck(h)) if h.kind == NAKACK_XMIT_RSP) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+        Box::pin(std::future::ready(Some((sender, msg))))
+    }
+}
+
 async fn last_message_dropped(cluster: &str, drop_last_seqno: bool) {
     let xml = "<config><SHARED_LOOPBACK/><SHARED_LOOPBACK_PING/>\
         <NAKACK2 resend_last_seqno=\"true\" resend_last_seqno_max_times=\"1\"/><UNICAST3/>\
@@ -78,11 +90,12 @@ async fn last_message_dropped(cluster: &str, drop_last_seqno: bool) {
         })
         .await;
     }
+    // 3 is lost on the way: it reaches `b` only if it is sent again, which the header says
+    let resent = splice(&b, "Resent", Position::Below, "NAKACK2", |_| Resent(AtomicUsize::new(0))).await;
     a.send_message(numbered(None, 3)).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(inbox.numbers(), [1, 2], "3 is lost on the way");
     wait_until(20, "the three messages", || inbox.len() == 3).await;
     assert_eq!(inbox.numbers(), [1, 2, 3]);
+    assert!(resent.0.load(Ordering::SeqCst) > 0, "3 did not come by a retransmission");
     assert_eq!(dropped.load(Ordering::SeqCst) > 0, drop_last_seqno);
     b.close().await;
     a.close().await;

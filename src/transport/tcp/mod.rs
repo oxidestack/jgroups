@@ -23,12 +23,13 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::conf::ProtocolConfig;
 use crate::util::expiry_cache::ExpiryCache;
 use crate::util::lazy_removal_cache::LazyRemovalCache;
+use crate::util::lock::Mutex;
 use crate::transport::bundler::TransportHeader;
 use crate::transport::tp;
 use crate::transport::{AddressFinder, BoxFuture, Transport};
@@ -283,7 +284,7 @@ fn spawn_reaper(cache: &AddressCache, interval: Duration) -> Option<tokio::task:
         loop {
             tokio::time::sleep(interval).await;
             let Some(cache) = cache.upgrade() else { return };
-            cache.lock().await.remove_marked_elements();
+            cache.lock().remove_marked_elements();
         }
     });
     Some(task.abort_handle())
@@ -415,30 +416,36 @@ impl Tcp {
 
     /// `TP.addPhysicalAddressToCache(Address, PhysicalAddress)`.
     pub async fn remember_physical(&self, logical: Address, physical: Address) {
-        self.logical_addr_cache.lock().await.add(logical, physical);
+        self.logical_addr_cache.lock().add(logical, physical);
     }
 
     /// `TP.getPhysicalAddressFromCache(Address)`.
     pub async fn physical_for(&self, logical: &Address) -> Option<Address> {
-        self.logical_addr_cache.lock().await.get(logical).cloned()
+        self.logical_addr_cache.lock().get(logical).cloned()
     }
 
     /// `TP.clearLogicalAddressCache()`: every address is forgotten, and asked for again when it is needed. JGroups
     /// names it for tests only.
     pub async fn clear_logical_address_cache(&self) {
-        self.logical_addr_cache.lock().await.clear();
+        self.logical_addr_cache.lock().clear();
     }
 
     /// `TP.sendToAll`: to each member of the view in turn (before the first view, to every address known), dialling
     /// those without a connection, and one lookup for those without an address. A dial holds back neither the caller
     /// nor the other members: what is for a peer being dialled waits for it in a queue of its own.
     async fn send_to_members(&self, msg: &Message, header: Option<&TransportHeader>) {
+        let targets = self.targets(msg);
+        self.outgoing.send_to_all(&targets, msg, header).await;
+    }
+
+    /// The physical addresses a multicast goes to. Those it has none for are asked for.
+    fn targets(&self, msg: &Message) -> Vec<Address> {
         let sender = msg.src.as_ref();
         let members = self.members.read().unwrap_or_else(|e| e.into_inner()).clone();
-        let mut targets = Vec::new();
+        let mut targets = Vec::with_capacity(members.as_ref().map_or(0, |m| m.len()));
         let mut missing = Vec::new();
         {
-            let cache = self.logical_addr_cache.lock().await;
+            let cache = self.logical_addr_cache.lock();
             match members {
                 None => targets.extend(cache.values().cloned()),
                 Some(members) => {
@@ -454,13 +461,13 @@ impl Tcp {
             }
         }
         targets.retain(|t| t != self.local_address());
-        self.outgoing.send_to_all(&targets, msg, header).await;
         if !missing.is_empty() {
             let finder = self.lookup.lock().unwrap_or_else(|e| e.into_inner()).ask_all();
             if let Some(finder) = finder {
                 tokio::spawn(finder(missing));
             }
         }
+        targets
     }
 
     /// `TP.down(VIEW_CHANGE)` and `BasicTCP.down(VIEW_CHANGE)`: takes the view's members, and closes the connections to
@@ -468,7 +475,7 @@ impl Tcp {
     async fn set_view_members(&self, members: &[Address]) {
         *self.members.write().unwrap_or_else(|e| e.into_inner()) = (!members.is_empty()).then(|| members.into());
         let peers: HashSet<Address> = {
-            let mut cache = self.logical_addr_cache.lock().await;
+            let mut cache = self.logical_addr_cache.lock();
             cache.retain_all(members);
             members.iter().filter_map(|m| cache.get(m).cloned()).collect()
         };
@@ -637,6 +644,21 @@ impl Transport for Tcp {
     }
     fn send_wire<'a>(&'a self, physical_dest: Option<&'a Address>, msg: &'a Message) -> BoxFuture<'a, std::io::Result<()>> {
         Box::pin(async move { Tcp::send_wire(self, physical_dest, msg).await })
+    }
+    fn send_now(&self, msg: &Message, waiting: &mut Vec<Address>) -> bool {
+        let header = self.header.read().unwrap_or_else(|e| e.into_inner());
+        let header = header.as_deref();
+        let Some(dest) = &msg.dest else {
+            return self.outgoing.send_to_all_now(&self.targets(msg), msg, header, waiting);
+        };
+        let Some(peer) = self.logical_addr_cache.lock().get(dest).cloned() else { return false };
+        if peer == *self.local_address() {
+            return false;
+        }
+        if !self.outgoing.send_now(&peer, msg, header) {
+            waiting.push(peer);
+        }
+        true
     }
     fn decode_received(&self, sender: Address, bytes: &[u8]) -> Option<UpMessage> {
         Tcp::decode_received(self, sender, bytes)

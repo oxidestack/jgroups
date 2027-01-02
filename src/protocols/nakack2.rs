@@ -23,18 +23,18 @@
 //! previous-round bookkeeping, ported verbatim below) — avoids firing an `XMIT_REQ` for a message
 //! that's merely still in flight one interval behind.
 
-use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::Mutex;
 
+use crate::util::fast_map::HashMap;
 use crate::conf::convert::read_duration;
 use crate::conf::ProtocolConfig;
 use crate::protocols::gms::ViewListener;
 use crate::stack::{BoxFuture, Protocol};
 use crate::transport::Transport;
+use crate::util::lock::Mutex;
 use crate::util::seqno_list::SeqnoList;
 use crate::util::table::{Table, request_size};
 use crate::wire::address::Address;
@@ -102,7 +102,7 @@ struct State {
     next_seqno: i64,
     /// `NAKACK2.local_xmit_table` / `xmit_table.get(local_addr)`: our own sent messages, so we can
     /// answer an `XMIT_REQ` about them.
-    sent: Table<Message>,
+    sent: Table<Arc<Message>>,
     /// `NAKACK2.xmit_table`, one receive window per remote sender (own entry excluded — see the
     /// module doc comment: local loopback never reaches this protocol).
     received: HashMap<Address, Table<Message>>,
@@ -111,7 +111,7 @@ struct State {
     xmit_task_map: HashMap<Address, i64>,
     /// Messages made deliverable by the most recent `up_message`/retransmit-task pass, drained by
     /// `Protocol::drain_ready` (see `stack::mod`'s doc comment on why this exists).
-    ready: VecDeque<(Address, Message)>,
+    ready: Vec<(Address, Message)>,
     /// `NAKACK2.stable_xmit_map`: per sender, the highest received seqno of the previous stability digest
     /// (`stable(Digest)`'s "last message dropped" check).
     stable_xmit_map: HashMap<Address, i64>,
@@ -136,6 +136,9 @@ pub struct Nakack2 {
     config: Nakack2Config,
     state: Mutex<State>,
     timer: std::sync::OnceLock<tokio::task::AbortHandle>,
+    /// How often [`up_all`](Protocol::up_all) looked at a message.
+    #[cfg(test)]
+    looked_at: std::sync::atomic::AtomicUsize,
 }
 
 impl Nakack2 {
@@ -148,10 +151,10 @@ impl Nakack2 {
             state: Mutex::new(State {
                 next_seqno: 0,
                 sent: Table::new(0),
-                received: HashMap::new(),
-                xmit_task_map: HashMap::new(),
-                ready: VecDeque::new(),
-                stable_xmit_map: HashMap::new(),
+                received: HashMap::default(),
+                xmit_task_map: HashMap::default(),
+                ready: Vec::new(),
+                stable_xmit_map: HashMap::default(),
                 num_resends: 0,
                 last_seqno_resent: 0,
                 skip_next_resend: false,
@@ -159,6 +162,8 @@ impl Nakack2 {
                 members: Vec::new(),
             }),
             timer: std::sync::OnceLock::new(),
+            #[cfg(test)]
+            looked_at: Default::default(),
         }
     }
 
@@ -196,21 +201,26 @@ impl Nakack2 {
         self.config.discard_delivered_msgs && !self.config.xmit_from_random_member
     }
 
-    /// `NAKACK2.send`, `NAKACK2.java`'s send path, this protocol's `down_message`.
-    async fn handle_down(&self, mut msg: Message) -> Option<Message> {
+    /// `NAKACK2.send`: gives a reliable multicast its seqno and keeps it for those that miss it. What is kept is the
+    /// message that goes on, not a copy.
+    fn number(&self, msg: &mut Arc<Message>) {
         if msg.dest.is_some() || msg.is_flag_set(message::FLAG_NO_RELIABILITY) {
-            return Some(msg); // not a reliable multicast — not our concern (UNICAST3's or nobody's)
+            return; // not a reliable multicast — not our concern (UNICAST3's or nobody's)
         }
-        if msg.src.is_none() {
-            msg.src = Some(self.local_logical.clone());
-        }
-        let mut st = self.state.lock().await;
+        let numbered = Arc::make_mut(msg);
+        numbered.src.get_or_insert_with(|| self.local_logical.clone());
+        let mut st = self.state.lock();
         st.next_seqno += 1;
         let seqno = st.next_seqno;
-        msg.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_message_header(seqno)));
+        numbered.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_message_header(seqno)));
         st.sent.add(seqno, msg.clone());
         st.skip_next_resend = self.config.resend_last_seqno; // LastSeqnoResender.skipNext, NAKACK2.java:868-869
-        Some(msg)
+    }
+
+    async fn handle_down(&self, msg: Message) -> Option<Message> {
+        let mut msg = Arc::new(msg);
+        self.number(&mut msg);
+        Some(Arc::unwrap_or_clone(msg))
     }
 
     /// `NAKACK2.handleMessage`, `NAKACK2.java:881-908`, minus the loopback branch (own multicasts never reach this
@@ -227,7 +237,7 @@ impl Nakack2 {
         let mut messages = messages.into_iter().peekable();
         let Some(sender) = messages.peek().and_then(|(_, msg)| msg.src.clone()) else { return };
         self.tcp.remember_physical(sender.clone(), sender_physical.clone()).await;
-        let mut guard = self.state.lock().await;
+        let mut guard = self.state.lock();
         let st = &mut *guard;
         // `xmit_table.get(sender) == null`: `unknownMember` (whose warning is not ported) and nothing else, so a member
         // the view dropped is never asked to retransmit its history
@@ -235,14 +245,19 @@ impl Nakack2 {
             return;
         }
         let table = st.received.entry(sender).or_insert_with(|| Table::new(0));
+        st.ready.reserve(messages.size_hint().0);
         for (seqno, msg) in messages {
             if !table.admit(seqno) {
                 continue;
             }
             if !msg.is_flag_set(message::FLAG_OOB) {
-                table.add(seqno, msg);
+                if self.discards() && table.pass(seqno) {
+                    st.ready.push((sender_physical.clone(), msg));
+                } else {
+                    table.add(seqno, msg);
+                }
             } else if table.add(seqno, Message::dummy_oob()) {
-                st.ready.push_back((sender_physical.clone(), msg));
+                st.ready.push((sender_physical.clone(), msg));
             }
         }
         // With the physical sender, as a message that comes straight off the wire: the protocols above take it for where
@@ -258,15 +273,25 @@ impl Nakack2 {
         self.tcp.remember_physical(requester.clone(), sender_physical).await;
         // whose messages are asked for: our own, or another member's that we still hold
         let original = match msg.get_header(PROT_ID_NAKACK2) {
-            Some(HeaderValue::NakAck(hdr)) => hdr.sender.as_ref().filter(|s| **s != self.local_logical),
+            Some(HeaderValue::NakAck(hdr)) => hdr.sender.as_deref().filter(|s| **s != self.local_logical),
             _ => None,
         };
         let copies: Vec<(i64, Message)> = {
-            let st = self.state.lock().await;
-            let Some(held) = original.map_or(Some(&st.sent), |sender| st.received.get(sender)) else { return };
+            let st = self.state.lock();
+            let received = match original {
+                Some(sender) => match st.received.get(sender) {
+                    Some(table) => Some(table),
+                    None => return,
+                },
+                None => None,
+            };
+            let held = |seqno| match received {
+                Some(table) => table.get(seqno),
+                None => st.sent.get(seqno).map(|m| &**m),
+            };
             // an OOB message of another member leaves a placeholder without a header, which is not resent
             let resendable = |m: &&Message| m.get_header(PROT_ID_NAKACK2).is_some();
-            missing.to_vec().into_iter().filter_map(|sq| held.get(sq).filter(resendable).cloned().map(|m| (sq, m))).collect()
+            missing.to_vec().into_iter().filter_map(|sq| held(sq).filter(resendable).cloned().map(|m| (sq, m))).collect()
         };
         let Some(physical) = self.tcp.physical_for(&requester).await else { return };
         for (seqno, mut copy) in copies {
@@ -298,7 +323,7 @@ impl Nakack2 {
     async fn handle_highest_seqno(&self, sender: Option<Address>, seqno: i64) {
         let Some(sender) = sender else { return };
         let wanted = {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             if st.is_server && !st.received.contains_key(&sender) {
                 return;
             }
@@ -318,7 +343,7 @@ impl Nakack2 {
         if !self.config.xmit_from_random_member || *sender == self.local_logical {
             return sender.clone();
         }
-        let st = self.state.lock().await;
+        let st = self.state.lock();
         // `Util.pickRandomElement`; drawing oneself leaves the sender
         let at = RandomState::new().hash_one(0u8) % (st.members.len() as u64).max(1);
         st.members.get(at as usize).filter(|m| **m != self.local_logical).unwrap_or(sender).clone()
@@ -340,7 +365,7 @@ impl Nakack2 {
     /// doc comment).
     /// One round of the retransmit task on the receiving side: what to ask each sender for.
     async fn xmit_requests(&self) -> Vec<(Address, SeqnoList)> {
-        let mut st = self.state.lock().await;
+        let mut st = self.state.lock();
         let mut out = Vec::new();
         let senders: Vec<Address> = st.received.keys().cloned().collect();
         for sender in senders {
@@ -404,7 +429,7 @@ impl Nakack2 {
     /// already announced `resend_last_seqno_max_times` times.
     async fn resend_last_seqno(&self) {
         let seqno = {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             let seqno = st.next_seqno;
             if seqno == 0 || std::mem::replace(&mut st.skip_next_resend, false) {
                 return;
@@ -439,7 +464,7 @@ impl Nakack2 {
     /// absent, rather than reported at `(0, 0)` or `(-1, -1)`; `Stable` only ever asks for GC
     /// purposes, for which an absent entry and a `(0, 0)` one purge identically (nothing to purge).
     pub async fn digest(&self) -> Digest {
-        let st = self.state.lock().await;
+        let st = self.state.lock();
         // Self entry: `(hr, hr)`, not `(hd, hr)`. Upstream's own `hd` for a member's own sent table
         // advances the same way as any other sender's — via real loopback receipt driving
         // `removeAndDeliver` (`handleMessage`'s `loopback` branch, `NAKACK2.java:891-908`). This
@@ -477,7 +502,7 @@ impl Nakack2 {
 
     /// `NAKACK2.getDigest(local_addr)` (`Event.GET_DIGEST` with this node's address): the entry for this node alone.
     pub async fn own_digest(&self) -> Digest {
-        let st = self.state.lock().await;
+        let st = self.state.lock();
         Digest::one(self.local_logical.clone(), st.sent.highest_received(), st.sent.highest_received())
     }
 
@@ -487,7 +512,7 @@ impl Nakack2 {
                 continue;
             }
             let physical = self.tcp.physical_for(member).await.unwrap_or_else(|| member.clone());
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             // a merge keeps a window that is already at or past the digest's seqno
             if merge && st.received.get(member).is_some_and(|t| t.highest_delivered() >= *hd) {
                 continue;
@@ -512,7 +537,7 @@ impl Nakack2 {
             st.received.insert(member.clone(), table);
             st.xmit_task_map.remove(member);
             for m in drained {
-                st.ready.push_back((physical.clone(), m));
+                st.ready.push((physical.clone(), m));
             }
         }
     }
@@ -521,9 +546,11 @@ impl Nakack2 {
     /// table for `sender`, or this node's own sent table for the local address (upstream keeps
     /// both in `xmit_table`). `None` when no table exists.
     pub async fn window(&self, sender: &Address) -> Option<(i64, i64, i64)> {
-        let st = self.state.lock().await;
-        let t = if *sender == self.local_logical { Some(&st.sent) } else { st.received.get(sender) };
-        t.map(|t| (t.low(), t.highest_delivered(), t.highest_received()))
+        let st = self.state.lock();
+        fn marks<T: Clone>(t: &Table<T>) -> (i64, i64, i64) {
+            (t.low(), t.highest_delivered(), t.highest_received())
+        }
+        if *sender == self.local_logical { Some(marks(&st.sent)) } else { st.received.get(sender).map(marks) }
     }
 
     /// `NAKACK2.up(Event.STABLE)` -> `stable(Digest)` (`NAKACK2.java`'s `Event.STABLE` case at the
@@ -538,7 +565,7 @@ impl Nakack2 {
     pub async fn purge_up_to(&self, stable: &Digest) {
         let mut requests = Vec::new();
         {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             let st = &mut *st;
             for (member, hd, hr) in &stable.entries {
                 if *member == self.local_logical {
@@ -585,7 +612,7 @@ impl ViewListener for Nakack2 {
     /// redundant.
     fn on_view_change<'a>(&'a self, members: &'a [Address]) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let mut st = self.state.lock().await;
+            let mut st = self.state.lock();
             let departed: Vec<Address> = st.received.keys().filter(|k| !members.contains(k)).cloned().collect();
             for addr in &departed {
                 st.received.remove(addr);
@@ -612,6 +639,11 @@ impl Protocol for Nakack2 {
 
     fn passes_down(&self, msg: &Message) -> bool {
         msg.dest.is_some()
+    }
+
+    fn down_now(&self, msg: &mut Arc<Message>) -> bool {
+        self.number(msg);
+        true
     }
 
     fn down_message<'a>(&'a self, msg: Message) -> BoxFuture<'a, Option<Message>> {
@@ -649,38 +681,35 @@ impl Protocol for Nakack2 {
     /// `NAKACK2.up(MessageBatch)`.
     fn up_all<'a>(&'a self, messages: Vec<(Address, Message)>) -> BoxFuture<'a, Vec<(Address, Message)>> {
         Box::pin(async move {
-            let mut passed = Vec::new();
-            let mut run: Vec<(i64, Message)> = Vec::new();
-            let mut from = None;
-            for (physical, msg) in messages {
-                let seqno = match msg.get_header(PROT_ID_NAKACK2) {
+            let seqno = |msg: &Message| {
+                #[cfg(test)]
+                self.looked_at.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                match msg.get_header(PROT_ID_NAKACK2) {
                     Some(HeaderValue::NakAck(hdr)) if hdr.kind == NAKACK_MSG => Some(hdr.seqno),
                     _ => None,
-                };
-                let goes_on = seqno.is_some() && from.as_ref() == Some(&physical) && run.last().is_none_or(|(_, last)| last.src == msg.src);
-                if !goes_on && let Some(from) = from.take() {
-                    self.handle_messages(from, run.drain(..)).await;
                 }
-                match seqno {
-                    Some(seqno) => {
-                        from.get_or_insert(physical);
-                        run.push((seqno, msg));
-                    }
-                    None => passed.extend(self.up_message(physical, msg).await),
+            };
+            let mut passed = Vec::new();
+            let mut messages = messages.into_iter();
+            while let Some((physical, first)) = messages.as_slice().first() {
+                let of_first = |(from, msg): &&(Address, Message)| from == physical && msg.src == first.src && seqno(msg).is_some();
+                let run = messages.as_slice().iter().take_while(of_first).count();
+                if run > 0 {
+                    let from = physical.clone();
+                    let mut run = messages.by_ref().take(run).filter_map(|(_, msg)| Some((seqno(&msg)?, msg)));
+                    self.handle_messages(from, &mut run).await;
+                    // what it did not take is dropped here, and not looked at again as a run of its own
+                    run.for_each(drop);
+                } else if let Some((physical, msg)) = messages.next() {
+                    passed.extend(self.up_message(physical, msg).await);
                 }
-            }
-            if let Some(from) = from {
-                self.handle_messages(from, run).await;
             }
             passed
         })
     }
 
     fn drain_ready<'a>(&'a self) -> BoxFuture<'a, Vec<(Address, Message)>> {
-        Box::pin(async move {
-            let mut st = self.state.lock().await;
-            std::mem::take(&mut st.ready).into_iter().collect()
-        })
+        Box::pin(std::future::ready(std::mem::take(&mut self.state.lock().ready)))
     }
 }
 
@@ -835,7 +864,7 @@ mod tests {
     async fn last_seqno_is_announced_once_per_new_seqno_after_a_quiet_round() {
         let (a, _b) = new_pair().await;
         async fn state(n: &Nakack2) -> (i64, i32) {
-            let st = n.state.lock().await;
+            let st = n.state.lock();
             (st.last_seqno_resent, st.num_resends)
         }
         a.nakack2.resend_last_seqno().await; // nothing sent yet
@@ -907,7 +936,7 @@ mod tests {
         let stable = Digest { entries: vec![(a_local.clone(), 4, 4)] };
         b.nakack2.purge_up_to(&stable).await;
         {
-            let st = b.nakack2.state.lock().await;
+            let st = b.nakack2.state.lock();
             let table = st.received.get(&a_local).unwrap();
             assert_eq!(table.low(), 4);
             assert_eq!(table.highest_delivered(), 4); // force=true jumped hd straight past the gap
@@ -919,8 +948,7 @@ mod tests {
         // `(hr, hr)` rather than a purge-visible `hd`).
         let self_stable = Digest { entries: vec![(a_local.clone(), 2, 4)] };
         a.nakack2.purge_up_to(&self_stable).await;
-        let st = a.nakack2.state.lock().await;
-        assert_eq!(st.sent.low(), 2);
+        assert_eq!(a.nakack2.state.lock().sent.low(), 2);
 
         // A digest naming a member this node has no table for at all (never sent to, never
         // received from) is silently skipped, not an error.
@@ -940,12 +968,12 @@ mod tests {
         msg.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_message_header(1)));
         a.nakack2.up_message(a.tcp.local_address().clone(), msg).await;
         {
-            let st = a.nakack2.state.lock().await;
+            let st = a.nakack2.state.lock();
             assert!(st.received.contains_key(&sender));
         }
 
         a.nakack2.on_view_change(std::slice::from_ref(&a.nakack2.local_logical)).await; // sender left the view
-        let st = a.nakack2.state.lock().await;
+        let st = a.nakack2.state.lock();
         assert!(!st.received.contains_key(&sender), "a departed member's table should be removed");
     }
 
@@ -958,10 +986,33 @@ mod tests {
         let new_member = Address::random_uuid();
         a.nakack2.on_view_change(&[a.nakack2.local_logical.clone(), new_member.clone()]).await;
 
-        let st = a.nakack2.state.lock().await;
+        let st = a.nakack2.state.lock();
         let table = st.received.get(&new_member).expect("a table should have been eagerly created");
         assert_eq!(table.highest_delivered(), 0);
         assert_eq!(table.highest_received(), 0);
+    }
+
+    // `NAKACK2.handleMessageBatch` drops the batch of a sender without a table as a whole. Work is counted, not time.
+    #[tokio::test]
+    async fn a_batch_that_is_dropped_is_gone_through_once() {
+        const COUNT: usize = 1000;
+        let (a, _b) = new_pair().await;
+        let member = Address::random_uuid();
+        a.nakack2.on_view_change(&[a.nakack2.local_logical.clone(), member.clone()]).await;
+        let physical = a.tcp.local_address().clone();
+        for (sender, delivered) in [(Some(Address::random_uuid()), 0), (None, 0), (Some(member), COUNT)] {
+            let batch = (1..=COUNT as i64).map(|seqno| {
+                let mut msg = Message::bytes(None, b"x".to_vec());
+                msg.src = sender.clone();
+                msg.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_message_header(seqno)));
+                (physical.clone(), msg)
+            });
+            a.nakack2.looked_at.store(0, std::sync::atomic::Ordering::Relaxed);
+            assert!(a.nakack2.up_all(batch.collect()).await.is_empty());
+            assert_eq!(a.nakack2.drain_ready().await.len(), delivered);
+            let looked_at = a.nakack2.looked_at.load(std::sync::atomic::Ordering::Relaxed);
+            assert!(looked_at <= 2 * COUNT, "{looked_at} looks at {COUNT} messages");
+        }
     }
 
     // Our own address is never added to `received` (self never receives its own sends through
@@ -971,7 +1022,7 @@ mod tests {
         let (a, _b) = new_pair().await;
         let local = a.nakack2.local_logical.clone();
         a.nakack2.on_view_change(std::slice::from_ref(&local)).await;
-        let st = a.nakack2.state.lock().await;
+        let st = a.nakack2.state.lock();
         assert!(!st.received.contains_key(&local));
     }
 
@@ -987,7 +1038,7 @@ mod tests {
         a.nakack2.up_message(a.tcp.local_address().clone(), msg).await;
 
         a.nakack2.on_view_change(&[a.nakack2.local_logical.clone(), sender.clone()]).await;
-        let st = a.nakack2.state.lock().await;
+        let st = a.nakack2.state.lock();
         let table = st.received.get(&sender).unwrap();
         assert_eq!(table.highest_received(), 1, "the real received state must survive a view change that keeps the member");
     }
@@ -1149,7 +1200,7 @@ mod tests {
         for _ in 0..rounds {
             for (_, list) in b.nakack2.xmit_requests().await {
                 for seqno in list.to_vec() {
-                    let stored = a.nakack2.state.lock().await.sent.get(seqno).cloned();
+                    let stored = a.nakack2.state.lock().sent.get(seqno).cloned().map(Arc::unwrap_or_clone);
                     if let Some(msg) = stored {
                         b.nakack2.up_message(a.tcp.local_address().clone(), msg).await;
                     }
@@ -1174,7 +1225,7 @@ mod tests {
     async fn narrow_window(a: &Node, b: &Node, window: i64) {
         let mut table = Table::new(0);
         table.set_window(window);
-        b.nakack2.state.lock().await.received.insert(a.nakack2.local_logical.clone(), table);
+        b.nakack2.state.lock().received.insert(a.nakack2.local_logical.clone(), table);
     }
 
     #[tokio::test]

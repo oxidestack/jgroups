@@ -24,7 +24,7 @@ use jgroups::stack::{BoxFuture, Position, Protocol, ProtocolClass};
 use jgroups::wire::address::Address;
 use jgroups::wire::header::{HeaderValue, RequestCorrelatorHeader, REQCORR_REQ};
 use jgroups::wire::ids::{PROT_ID_GMS, PROT_ID_REQUEST_CORRELATOR};
-use jgroups::wire::message::Message;
+use jgroups::wire::message::{Message, Payload};
 
 /// Spliced directly below `GMS` (i.e. above the reliable layer) on the receiving channel. Records
 /// which of the two message kinds this run cares about it has observed — proving both delivery
@@ -193,4 +193,57 @@ async fn once_an_up_handler_is_installed_receive_never_sees_anything_more() {
 
     a.disconnect().await;
     b.disconnect().await;
+}
+
+/// Writes down what it gets, and waits at each message until it is let go on.
+struct Halting {
+    name: &'static str,
+    got: Arc<std::sync::Mutex<Vec<(&'static str, u8)>>>,
+    go_on: tokio::sync::Semaphore,
+}
+
+impl UpHandler for Halting {
+    fn up<'a>(&'a self, _: Address, msg: Message) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let Payload::Bytes { array: Some(body), offset, .. } = &msg.payload else { return };
+            self.got.lock().unwrap().push((self.name, body[*offset]));
+            self.go_on.acquire().await.unwrap().forget();
+        })
+    }
+}
+
+// JGroups asks `JChannel.up_handler` for each message. What waited behind the first message is delivered as one batch.
+#[tokio::test]
+async fn an_up_handler_installed_in_the_middle_of_a_batch_gets_the_rest_of_it() {
+    let a = JChannel::new(&stack_xml(0, "")).await.unwrap();
+    a.connect("UpHandlerChangeTest").await.unwrap();
+    let b = JChannel::new(&stack_xml(0, &format!("127.0.0.1[{}]", physical_port(&a)))).await.unwrap();
+    b.connect("UpHandlerChangeTest").await.unwrap();
+
+    let got = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let handler = |name, permits| Arc::new(Halting { name, got: got.clone(), go_on: tokio::sync::Semaphore::new(permits) });
+    let wait_for = async |count: usize| {
+        let arrived = async {
+            while got.lock().unwrap().len() < count {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), arrived).await.expect("the messages arrive");
+    };
+    let first = handler("first", 0);
+    b.set_up_handler(Some(first.clone())).await;
+    for n in 0..10 {
+        a.send(b.address(), vec![n]).await.unwrap();
+    }
+    wait_for(1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await; // the other nine queue up behind it
+    first.go_on.add_permits(1);
+    wait_for(2).await;
+    b.set_up_handler(Some(handler("second", 100))).await;
+    first.go_on.add_permits(100);
+    wait_for(10).await;
+    let expected: Vec<_> = (0..10).map(|n| (if n < 2 { "first" } else { "second" }, n)).collect();
+    assert_eq!(*got.lock().unwrap(), expected);
+    a.close().await;
+    b.close().await;
 }

@@ -15,7 +15,7 @@ use super::protocol_stack::{cannot_insert_below_transport, not_found, Position};
 use super::registry::{self, ProtocolClass};
 use super::{BoxFuture, BuildError, Event, Protocol};
 use crate::conf::ProtocolConfig;
-use crate::protocols::fc::receipt::{is_flow_control, Owed, Receipt, Tally};
+use crate::protocols::fc::receipt::{is_flow_control, Receipt, Tally};
 use crate::protocols::discovery::Discovery;
 use crate::protocols::gms::MembershipListener;
 use crate::transport::tcp::server::Received;
@@ -336,8 +336,8 @@ impl RunningStack {
     // ------------------------------- messages -------------------------------
 
     /// The receive task: decodes each frame, takes its messages up the stack and hands `deliver` those that come out at
-    /// the top, each with what flow control is owed once it is done with. What a protocol consumed is paid for here.
-    pub(crate) async fn run(self: Arc<Self>, mut incoming: Incoming, deliver: impl Fn(Message, Option<Owed>)) {
+    /// the top, with what flow control is owed once it is done with them. What a protocol consumed is paid for here.
+    pub(crate) async fn run(self: Arc<Self>, mut incoming: Incoming, deliver: impl Fn(Vec<(Address, Message)>, Tally)) {
         let mut next: Option<Vec<(Address, Message)>> = None;
         loop {
             let (from, mut messages) = tokio::select! {
@@ -371,23 +371,10 @@ impl RunningStack {
                     }
                 }
             }
-            let (mut out, tally) = up(&self.chain(), from, messages).await;
+            let (out, tally) = up(&self.chain(), from, messages).await;
             // with nothing to deliver, the tally is paid as it drops
-            if tally.is_empty() {
-                for (_, msg) in out {
-                    deliver(msg, None);
-                }
-            } else if out.len() == 1 {
-                if let Some((_, msg)) = out.pop() {
-                    let owed = tally.take_for(&msg);
-                    deliver(msg, owed);
-                }
-            } else if !out.is_empty() {
-                let shares = tally.share();
-                for (_, msg) in out {
-                    let owed = shares.of(&msg);
-                    deliver(msg, owed);
-                }
+            if !out.is_empty() {
+                deliver(out, tally);
             }
         }
     }
@@ -411,10 +398,24 @@ impl RunningStack {
     }
 
     async fn send_below(&self, links: &Links, below: usize, msg: Message) -> std::io::Result<Tally> {
+        // A sender that never has to wait still lets the tasks of its thread run: the receive task may be one.
+        tokio::task::coop::consume_budget().await;
+        let mut tally = Tally::default();
+        let mut msg = Arc::new(msg);
+        let Some(at) = down_now(&links.chain[..below], &mut msg, &mut tally) else {
+            let mut waiting = Vec::new();
+            if !links.transport.send_now(&msg, &mut waiting) {
+                send_all(&*links.transport, msg.dest.clone(), std::slice::from_ref(&*msg)).await?;
+            }
+            for peer in waiting {
+                links.transport.send_wire(Some(&peer), &msg).await?;
+            }
+            return Ok(tally);
+        };
+        let msg = Arc::unwrap_or_clone(msg);
         // every fragment `FRAG2` makes keeps the destination
         let dest = msg.dest.clone();
-        let mut tally = Tally::default();
-        let below = &links.chain[..below];
+        let below = &links.chain[..=at];
         // With flow control under a protocol that fans out, each fragment goes to the wire before the next one asks
         // for credits: the receiver returns none for what it has not been sent.
         let split = below.iter().rposition(|e| e.fans_out).filter(|at| below[..*at].iter().any(|e| e.flow));
@@ -501,11 +502,7 @@ async fn up(chain: &Chain, from: usize, mut messages: Vec<(Address, Message)>) -
     let mut tally = Tally::default();
     for e in chain[from..].iter().filter(|e| !e.silent) {
         if e.flow {
-            for (_, msg) in &messages {
-                if let Some(receipt) = Receipt::for_message(&e.protocol, msg) {
-                    tally.add(receipt);
-                }
-            }
+            tally.count(&e.protocol, &messages);
         }
         if !e.application && messages.iter().all(|(_, msg)| e.protocol.passes_up(msg)) {
             // they stay where they are
@@ -524,7 +521,12 @@ async fn up(chain: &Chain, from: usize, mut messages: Vec<(Address, Message)>) -
                 messages = e.protocol.up_all(std::mem::take(&mut messages)).await;
             }
         }
-        messages.extend(e.protocol.drain_ready().await);
+        let ready = e.protocol.drain_ready().await;
+        if messages.is_empty() {
+            messages = ready;
+        } else {
+            messages.extend(ready);
+        }
     }
     (messages, tally)
 }
@@ -547,6 +549,27 @@ fn batches(messages: impl Iterator<Item = (Address, Message)>) -> Vec<(Address, 
         }
     }
     out.into_iter().map(|(s, b, _)| (s, b)).collect()
+}
+
+/// Takes a message down `chain` from its top as far as it goes without waiting. Returns the index of the protocol to
+/// wait for, which has not seen the message; `None` when it is through.
+fn down_now(chain: &[Arc<Entry>], msg: &mut Arc<Message>, tally: &mut Tally) -> Option<usize> {
+    for (at, e) in chain.iter().enumerate().rev().filter(|(_, e)| !e.silent) {
+        if e.application {
+            return Some(at);
+        }
+        if e.protocol.passes_down(msg) {
+            continue;
+        }
+        if !e.protocol.down_now(msg) {
+            return Some(at);
+        }
+        // a unicast comes this way only to another member: nothing of it is looped back
+        if msg.dest.is_none() {
+            count_down(e, msg, tally);
+        }
+    }
+    None
 }
 
 /// Takes a message down through `entries`, given top first; what comes out goes to the transport.
@@ -702,6 +725,9 @@ impl Transport for TransportBelow {
             None => self.send_through(&self.transport, physical_dest, msg),
         }
     }
+    fn send_now(&self, msg: &Message, waiting: &mut Vec<Address>) -> bool {
+        !self.follow && self.chain_below().is_none() && self.transport.send_now(msg, waiting)
+    }
     fn send_queue(&self) -> Option<(usize, usize)> {
         self.current().as_ref().unwrap_or(&self.transport).send_queue()
     }
@@ -781,8 +807,14 @@ impl ProtocolContext {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+    use std::time::Duration;
+
+    use tokio::io::AsyncReadExt;
+    use tokio::time::timeout;
 
     use super::*;
+    use crate::transport::tcp::{Tcp, TcpConfig};
+    use crate::wire::message::Payload;
 
     /// Notes the payload's first byte each time a message passes, and does to it what `then` says.
     struct Step {
@@ -942,5 +974,50 @@ mod tests {
         unicast.1.dest = Some(Address::uuid(2, 2));
         let sizes: Vec<_> = batches([from_peer(1), from_peer(2), oob, unicast].into_iter()).iter().map(|(_, b)| (b.size(), b.mode, b.multicast)).collect();
         assert_eq!(sizes, [(2, Some(Mode::Reg), true), (1, Some(Mode::Oob), true), (1, Some(Mode::Reg), false)]);
+    }
+
+    // No protocol here sends anything again: what is not queued is lost.
+    #[tokio::test]
+    async fn a_multicast_waits_for_a_member_whose_queue_is_full() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = TcpConfig {
+            bind_addr: std::net::Ipv4Addr::LOCALHOST.into(), bind_port: 0, port_range: 0, tcp_nodelay: true, use_acks: false,
+        };
+        let (tcp, frames) = Tcp::bind(&config).await.unwrap();
+        tcp.set_cluster_name("queues");
+        let tcp = Arc::new(tcp);
+        let port = silent.local_addr().unwrap().port();
+        tcp.remember_physical(Address::random_uuid(), Address::ip4(127, 0, 0, 1, port)).await;
+        let (stack, _incoming) = RunningStack::new("TCP", tcp.clone(), frames, Address::random_uuid(), Arc::default(), 0);
+        let message = |n: u32| {
+            let mut msg = Message::bytes(None, [&n.to_be_bytes()[..], &[0; 10_000]].concat());
+            msg.src = Some(Address::uuid(0, 1));
+            msg
+        };
+        // the first one makes the connection: no multicast waits for a member that is being dialled
+        stack.send(message(0)).await.unwrap();
+        let (mut socket, _) = silent.accept().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut sent = 1;
+        while timeout(Duration::from_millis(500), stack.send(message(sent))).await.is_ok() {
+            sent += 1;
+            assert!(sent < 5_000, "no send waits for a member that does not read");
+        }
+
+        let mut head = [0; 8];
+        socket.read_exact(&mut head).await.unwrap();
+        socket.read_exact(&mut vec![0; u16::from_be_bytes([head[6], head[7]]) as usize]).await.unwrap();
+        let mut numbers = Vec::new();
+        while numbers.len() < sent as usize {
+            let length = timeout(Duration::from_secs(5), socket.read_u32()).await.expect("all of them come").unwrap();
+            let mut frame = vec![0; length as usize];
+            socket.read_exact(&mut frame).await.unwrap();
+            for (_, msg) in tcp.decode_received_all(Address::ip4(127, 0, 0, 1, 1), &frame) {
+                let Payload::Bytes { array: Some(body), offset, .. } = msg.payload else { panic!("no payload") };
+                numbers.push(u32::from_be_bytes(body[offset..offset + 4].try_into().unwrap()));
+            }
+        }
+        assert!(numbers.iter().copied().eq(0..sent));
+        tcp.stop().await;
     }
 }
