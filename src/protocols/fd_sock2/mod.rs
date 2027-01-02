@@ -304,6 +304,7 @@ impl FdSock2 {
             client_bind_port: self.config.client_bind_port,
             external,
             linger: self.config.linger_option(),
+            first_frame_timeout: server::HANDSHAKE_TIMEOUT,
         };
         let (incoming, mut frames) = mpsc::channel(64);
         let server = Server::bind(listen, &ports, settings, incoming)

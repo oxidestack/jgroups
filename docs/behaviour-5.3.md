@@ -111,6 +111,12 @@ ported class needs.
 - A refused inbound connection is a `JGRP000006` warning through the `log` crate, one of a peer address in 60 s and 64
   addresses at most in that time, and a trace record when the peer only closed; Java warns of each. `TCP`'s
   `log_accept_error="false"` does not silence it; the application's logger can.
+- `FD_SOCK2` bounds what its server takes from strangers, where Java has no bound: a new connection has 10 s to say who
+  it is and 10 s more to carry its first frame, and with 1024 connections open no other is accepted. A member's own
+  dials are not counted against it, so it watches its neighbour all the same. A connection that was used once stays open
+  however long it is silent, as in JGroups: a peer that is well has nothing to say for hours. So someone who can reach
+  the port can hold 1024 connections by sending a frame over each, and then no new neighbour can connect to watch this
+  member. Keep the port (`offset`, by default 100 above the transport's) inside the cluster's network.
 - A message of another cluster is not dropped by the transport; Java's `TP` drops it.
 - The TCP transport's dial lock is per peer, where Java's is one for the server, and the handshake and the
   acknowledgement are waited for 10 s at most on the dialling side, where Java has no bound.

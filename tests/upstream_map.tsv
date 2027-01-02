@@ -1491,6 +1491,8 @@ lib::protocols::discovery::protocol::tests::stagger_timeout_delays_the_answer_of
 lib::protocols::discovery::protocol::tests::discovery_rsp_expiry_time_ends_a_discovery_with_the_next_answer	own	-	-
 lib::protocols::discovery::protocol::tests::over_max_members_in_discovery_request_a_request_names_nobody	own	-	-
 lib::protocols::fd_sock2::server::tests::linger_is_set_on_the_dialled_and_the_accepted_connection	own	-	-
+lib::protocols::fd_sock2::server::tests::a_connection_no_one_uses_is_closed_and_a_silent_one_that_was_used_stays	own	-	-
+lib::protocols::fd_sock2::server::tests::a_member_dials_however_many_connections_are_held_open	own	-	-
 lib::protocols::nakack2::tests::discard_delivered_msgs_and_xmit_from_random_member_are_as_the_jar_has_them	own	-	-
 no_effect_warning_test::an_attribute_without_effect_is_recorded_once	own	-	-
 dns_ping_srv_test::the_answers_are_read_as_jgroups_reads_them	own	-	-
