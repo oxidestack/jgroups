@@ -12,7 +12,7 @@ required, Features, Bug fixes, Performance and Other changes. The versions follo
 The changes since the last release are the release notes of the commits after its tag; a release gathers them into
 its section below.
 
-## [0.1.1] - 2027-01-01
+## [0.1.1] - 2027-01-02
 
 Fixes for lost messages, clusters that split on start or after a member died, and sends that blocked, and hardening
 against malformed network input. A member that sends far ahead of its receiver no longer slows down. No
