@@ -64,11 +64,24 @@ impl Drop for Connection {
     }
 }
 
+/// `NioConnection.setSocketOptions`' `SO_LINGER`, on a `TcpSocket` or a `TcpStream`.
+macro_rules! set_linger {
+    ($socket:expr, $linger:expr) => {
+        if $linger.is_some() {
+            // deprecated because closing may then block the thread, which is what the configuration asks for
+            #[allow(deprecated)]
+            $socket.set_linger($linger)?;
+        }
+    };
+}
+
 pub(super) struct Settings {
     pub(super) connect_timeout: Duration,
     pub(super) client_bind_port: u16,
     /// The address and port (`0`: the bound one) peers are told, `BaseServer.localAddress`.
     pub(super) external: Option<(IpAddr, u16)>,
+    /// `SO_LINGER` of every connection, dialled or accepted; `None` leaves it off.
+    pub(super) linger: Option<Duration>,
 }
 
 struct Shared {
@@ -201,6 +214,7 @@ impl Shared {
                     if to.is_ipv4() { Ipv4Addr::UNSPECIFIED.into() } else { Ipv6Addr::UNSPECIFIED.into() };
                 socket.bind(SocketAddr::new(any, self.settings.client_bind_port))?;
             }
+            set_linger!(socket, self.settings.linger);
             let mut stream = socket.connect(to).await?;
             if stream.local_addr()? == to {
                 return Err(io::Error::other("the socket's bind and connect address are the same"));
@@ -332,6 +346,12 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
             let _permit = permit;
             if let Ok(Ok(peer)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, read_opening(&mut stream)).await {
                 let _ = stream.set_nodelay(true);
+                let linger = shared.settings.linger;
+                // as `set_nodelay` above: a socket that does not take it is served all the same
+                let _ = (|| {
+                    set_linger!(stream, linger);
+                    io::Result::Ok(())
+                })();
                 let _adding = shared.adding.lock().await;
                 shared.add(peer, stream);
             }
@@ -353,6 +373,8 @@ async fn receive(mut read: OwnedReadHalf, peer: Address, id: u64, shared: Arc<Sh
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conf::ProtocolConfig;
+    use crate::protocols::fd_sock2::FdSock2Config;
     use crate::wire::vectors;
 
     /// `fd_sock2.wire.stream`: what a Java `NioServer` at 127.0.0.1:47801 wrote when it dialled and sent two messages.
@@ -412,6 +434,7 @@ mod tests {
             let settings = Settings {
                 connect_timeout: Duration::from_secs(5),
                 client_bind_port: 0,
+                linger: None,
                 external: Some((Ipv4Addr::new(10, 1, 2, 3).into(), external_port)),
             };
             let b = Server::bind(Ipv4Addr::LOCALHOST.into(), &[0], settings, incoming).await.unwrap();
@@ -431,9 +454,31 @@ mod tests {
         }
     }
 
+    // `NioConnection.setSocketOptions`: `linger >= 0` turns `SO_LINGER` on, at both ends
+    #[tokio::test]
+    async fn linger_is_set_on_the_dialled_and_the_accepted_connection() {
+        let mut cfg = ProtocolConfig::new("FD_SOCK2");
+        cfg.attrs.push(("linger".to_string(), "3".to_string()));
+        let linger = FdSock2Config::from_protocol_config(&cfg).unwrap().linger_option();
+        let bind = || async {
+            let (incoming, rx) = mpsc::channel(8);
+            let settings = Settings { connect_timeout: Duration::from_secs(5), client_bind_port: 0, external: None, linger };
+            (Server::bind(Ipv4Addr::LOCALHOST.into(), &[0], settings, incoming).await.unwrap(), rx)
+        };
+        let ((a, _from_b), (b, mut from_a)) = (bind().await, bind().await);
+        a.send(b.local_address(), b"hello").await.unwrap();
+        assert!(matches!(from_a.recv().await, Some(Incoming::Frame(..))));
+        for (server, peer) in [(&a, b.local_address()), (&b, a.local_address())] {
+            let write = server.shared.lock().get(peer).map(|c| c.write.clone()).unwrap();
+            assert_eq!(write.lock().await.as_ref().linger().unwrap(), Some(Duration::from_secs(3)));
+        }
+        a.stop().await;
+        b.stop().await;
+    }
+
     async fn server() -> (Server, mpsc::Receiver<Incoming>) {
         let (incoming, rx) = mpsc::channel(8);
-        let settings = Settings { connect_timeout: Duration::from_secs(5), client_bind_port: 0, external: None };
+        let settings = Settings { connect_timeout: Duration::from_secs(5), client_bind_port: 0, external: None, linger: None };
         (Server::bind(Ipv4Addr::LOCALHOST.into(), &[0], settings, incoming).await.unwrap(), rx)
     }
 
