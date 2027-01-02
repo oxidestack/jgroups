@@ -378,7 +378,11 @@ impl Gms {
     /// through the stack, is redriven through every protocol
     /// above `Unicast3` (including `Gms` itself) before being handed to the application, so
     /// `Gms::up_message`'s existing header-matching logic below runs unchanged either way.
-    pub(super) async fn send_reliable(&self, physical_dest: &Address, msg: Message) {
+    ///
+    /// Marked `DONT_BLOCK`, as JGroups marks most of these messages and its queue drops the others too when it is full:
+    /// the receive task sends them, and `UNICAST3` sends again what is not acknowledged.
+    pub(super) async fn send_reliable(&self, physical_dest: &Address, mut msg: Message) {
+        msg.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
         if let Some(msg) = self.unicast3.down_message(msg).await {
             let _ = self.tcp.send_wire(Some(physical_dest), &msg).await;
         }
@@ -396,6 +400,7 @@ impl Gms {
     /// `Gms` built on its own in a test) the message goes out without a seqno.
     pub(super) async fn send_multicast(&self, members: &[Address], mut msg: Message) {
         msg.dest = None;
+        msg.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
         if msg.src.is_none() {
             msg.src = Some(self.local_logical.clone());
         }

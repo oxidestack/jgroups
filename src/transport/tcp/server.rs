@@ -7,17 +7,20 @@
 //! The sockets come from a [`SocketFactory`] (`BaseServer`'s `socket_factory`), plain TCP unless another is given.
 //!
 //! Not ported: NIO/selector-based variants (`NioServer`/`NioConnection`, not used by the TCP
-//! transport), the `Reaper` (`conn_expire_time`/`reaperInterval`) and non-blocking bounded send queues
-//! (`TcpConnectionNonBlocking`).
+//! transport) and the `Reaper` (`conn_expire_time`/`reaperInterval`). The bounded send queue of
+//! `TcpConnectionNonBlocking` is `outgoing`'s.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use tokio::io::BufReader;
-use tokio::sync::{mpsc, Mutex};
+use tokio::io::{AsyncWriteExt, BufReader};
+use tokio::sync::{mpsc, Mutex, OwnedMutexGuard};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -112,31 +115,49 @@ const READ_BUFFER: usize = 64 * 1024;
 /// own thread).
 pub type Received = (Address, Vec<u8>);
 
-/// The frames waiting for one peer's connection, at most [`WAITING_FRAMES`] and [`WAITING_BYTES`]: what does not fit
-/// is dropped, as retransmission brings it again.
-#[derive(Default)]
-struct Waiting {
-    frames: VecDeque<Vec<u8>>,
-    bytes: usize,
+/// A frame on its way to the socket: the connection, locked until the frame is out, and how much of it is.
+pub(super) struct Write {
+    id: u64,
+    socket: OwnedMutexGuard<SocketWriter>,
+    written: usize,
 }
 
-const WAITING_FRAMES: usize = 2048;
-const WAITING_BYTES: usize = 4 * 1024 * 1024;
+/// How [`TcpServer::try_write`] ended.
+pub(super) enum Attempt {
+    Done,
+    /// The socket took a part; the rest has to follow before anything else.
+    Begun(Write),
+    /// Nothing was written: there is no connection, or it is in use.
+    NotNow,
+}
 
-impl Waiting {
-    fn push(&mut self, data: &[u8]) {
-        // one frame is always taken, whatever its size
-        if self.frames.len() < WAITING_FRAMES && (self.bytes == 0 || self.bytes + data.len() <= WAITING_BYTES) {
-            self.bytes += data.len();
-            self.frames.push_back(data.to_vec());
+impl Write {
+    /// Writes what is left of `frame`. Given up on, it can be called again.
+    async fn finish(&mut self, frame: &[u8]) -> std::io::Result<()> {
+        while self.written < frame.len() {
+            match self.socket.write(&frame[self.written..]).await? {
+                0 => return Err(std::io::ErrorKind::WriteZero.into()),
+                n => self.written += n,
+            }
         }
+        self.socket.flush().await
     }
+}
 
-    fn pop(&mut self) -> Option<Vec<u8>> {
-        let frame = self.frames.pop_front()?;
-        self.bytes -= frame.len();
-        Some(frame)
-    }
+/// What [`TcpServer::send_unicast`] writes.
+#[derive(Clone, Copy)]
+enum Data<'a> {
+    /// A frame without its length.
+    Plain(&'a [u8]),
+    /// One with its length in front.
+    Framed(&'a [u8]),
+}
+
+/// Why a frame was not sent.
+pub(super) struct SendError {
+    pub(super) error: std::io::Error,
+    /// There was no connection to be had, as opposed to one that broke.
+    pub(super) dialling: bool,
 }
 
 /// The turn to dial one peer, holding how the last dial ended if it failed.
@@ -157,8 +178,6 @@ pub struct TcpServer {
     sockets: Arc<dyn SocketFactory>,
     options: SocketOptions,
     stopped: AtomicBool,
-    /// What multicasts have for a peer whose connection is being made, one queue a peer, each drained by a task.
-    waiting: std::sync::Mutex<HashMap<Address, Waiting>>,
     /// `sock_conn_timeout` in milliseconds, `0` for none.
     sock_conn_timeout: AtomicU64,
     /// `peer_addr_read_timeout` in milliseconds, `0` for none.
@@ -227,7 +246,6 @@ impl TcpServer {
             sockets,
             options,
             stopped: AtomicBool::new(false),
-            waiting: std::sync::Mutex::default(),
             sock_conn_timeout: AtomicU64::new(SOCK_CONN_TIMEOUT.as_millis() as u64),
             peer_addr_read_timeout: AtomicU64::new(PEER_ADDR_READ_TIMEOUT.as_millis() as u64),
             max_length: AtomicUsize::new(0),
@@ -519,11 +537,11 @@ impl TcpServer {
                 let _ = self.up_tx.send((d.clone(), data.to_vec()));
                 Ok(())
             }
-            Some(d) => self.send_unicast(d, data).await,
+            Some(d) => self.send_unicast(d, Data::Plain(data)).await.map_err(|e| e.error),
         }
     }
 
-    async fn send_unicast(self: &Arc<Self>, dest: &Address, data: &[u8]) -> std::io::Result<()> {
+    async fn send_unicast(self: &Arc<Self>, dest: &Address, data: Data<'_>) -> Result<(), SendError> {
         let max_attempts = if self.use_acks { 20 } else { 1 };
         let mut last_err = None;
         for attempt in 0..max_attempts {
@@ -532,70 +550,62 @@ impl TcpServer {
             }
             let (id, write) = match self.connect_to(dest).await {
                 Ok(c) => c,
-                Err(e) if ends_the_send(e.kind()) => return Err(e),
-                Err(e) => {
-                    last_err = Some(e);
+                Err(error) if ends_the_send(error.kind()) => return Err(SendError { error, dialling: true }),
+                Err(error) => {
+                    last_err = Some(SendError { error, dialling: true });
                     continue;
                 }
             };
-            let mut w = write.lock().await;
-            match connection::write_frame(&mut *w, data).await {
+            let socket = write.lock_owned().await;
+            let mut write = Write { id, socket, written: 0 };
+            let sent = match data {
+                Data::Plain(data) => connection::write_frame(&mut *write.socket, data).await,
+                Data::Framed(frame) => write.finish(frame).await,
+            };
+            match sent {
                 Ok(()) => return Ok(()),
-                Err(e) => {
-                    drop(w);
+                Err(error) => {
+                    drop(write);
                     self.remove_connection(dest, id).await;
-                    last_err = Some(e);
+                    last_err = Some(SendError { error, dialling: false });
                 }
             }
         }
-        Err(last_err.unwrap_or_else(|| std::io::Error::other("send failed with no recorded error")))
+        Err(last_err.unwrap_or_else(|| SendError { error: std::io::Error::other("send failed with no recorded error"), dialling: false }))
     }
 
-    fn waiting(&self) -> std::sync::MutexGuard<'_, HashMap<Address, Waiting>> {
-        self.waiting.lock().unwrap_or_else(|e| e.into_inner())
+    /// Writes a frame, its length in front, as far as the open connection takes it at once. An error is left for
+    /// [`send_frame`](Self::send_frame) to meet again and deal with.
+    pub(super) fn try_write(&self, dest: &Address, frame: &[u8]) -> Attempt {
+        let Ok(conns) = self.conns.try_lock() else { return Attempt::NotNow };
+        let Some((id, socket)) = conns.get(dest).and_then(|c| Some((c.id, c.write.clone().try_lock_owned().ok()?))) else {
+            return Attempt::NotNow;
+        };
+        drop(conns);
+        let mut write = Write { id, socket, written: 0 };
+        let mut context = Context::from_waker(Waker::noop());
+        let done = matches!(pin!(write.finish(frame)).poll(&mut context), Poll::Ready(Ok(())));
+        if done { Attempt::Done } else { Attempt::Begun(write) }
     }
 
-    /// One peer's share of a multicast, without waiting for a dial: written to the open connection, or else queued for
-    /// a task that dials and sends. A dial that fails drops what waited for it.
-    pub(crate) async fn post(self: &Arc<Self>, dest: &Address, data: &[u8]) {
-        // behind what already waits for this peer
-        if let Some(waiting) = self.waiting().get_mut(dest) {
-            waiting.push(data);
-            return;
-        }
-        let open = self.conns.lock().await.get(dest).map(|c| (c.id, c.write.clone()));
-        if let Some((id, write)) = open {
-            let mut w = write.lock().await;
-            if connection::write_frame(&mut *w, data).await.is_ok() {
-                return;
-            }
-            drop(w);
+    /// Sends a frame, its length in front, or the rest of it when `begun`; on a new connection all of it. Dials and
+    /// tries again as [`send`](Self::send) does.
+    pub(super) async fn send_frame(self: &Arc<Self>, dest: &Address, frame: &[u8], begun: Option<Write>) -> Result<(), SendError> {
+        if let Some(mut write) = begun {
+            let Err(error) = write.finish(frame).await else { return Ok(()) };
+            let id = write.id;
+            drop(write);
             self.remove_connection(dest, id).await;
-        }
-        let mut waiting = self.waiting();
-        let first = !waiting.contains_key(dest);
-        waiting.entry(dest.clone()).or_default().push(data);
-        if first {
-            let (server, dest) = (self.clone(), dest.clone());
-            tokio::spawn(async move { server.drain(dest).await });
-        }
-    }
-
-    async fn drain(self: Arc<Self>, dest: Address) {
-        loop {
-            let frame = {
-                let mut waiting = self.waiting();
-                let Some(frame) = waiting.get_mut(&dest).and_then(Waiting::pop).filter(|_| !self.stopped.load(Ordering::SeqCst)) else {
-                    waiting.remove(&dest);
-                    return;
-                };
-                frame
-            };
-            if self.send_unicast(&dest, &frame).await.is_err() {
-                self.waiting().remove(&dest);
-                return;
+            if !self.use_acks {
+                return Err(SendError { error, dialling: false });
             }
         }
+        self.send_unicast(dest, Data::Framed(frame)).await
+    }
+
+    /// The connection to `dest`, if there is one.
+    pub(super) async fn connection_id(&self, dest: &Address) -> Option<u64> {
+        self.conns.lock().await.get(dest).map(|c| c.id)
     }
 
     /// `BaseServer.retainAll`: closes the connections to peers not in `peers`.
@@ -625,7 +635,7 @@ impl TcpServer {
         }
     }
 
-    async fn remove_connection(&self, addr: &Address, id: u64) {
+    pub(super) async fn remove_connection(&self, addr: &Address, id: u64) {
         if let Some(conn) = self.take_connection(addr, id).await {
             conn.read_task.abort();
         }

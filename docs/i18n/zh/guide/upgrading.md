@@ -90,6 +90,9 @@ JGroups 5.3 带来的行为变化（[清单](https://github.com/oxidestack/jgrou
   `stagger_timeout`、`discovery_rsp_expiry_time` 和 `max_members_in_discovery_request`，以及 `NAKACK2` 的
   `xmit_from_random_member` 和 `discard_delivered_msgs`。请检查协议栈配置中的取值。`FilePingConfig`、`FdSock2Config`
   和 `Nakack2Config` 新增字段；请用 `..Default::default()` 构造。
+- `TCP` 为每个对端使用单独的发送队列。消息入队后 `send` 即返回；对端队列已满时会等待；写入失败不再使 `send` 出错，消息会
+  重传。`bundler_type`、`bundler.capacity`、`bundler.max_size`、`bundler.drop_when_full`、`non_blocking_sends` 和
+  `max_send_queue` 过去被忽略，现在生效；JGroups 的默认值不会改变行为，但 `bundler.drop_when_full="true"` 会丢弃消息而不是等待。
 - 带单位后缀的时间属性（`2s`、`1m`）现在生效；此前它们被忽略并保留默认值。`STABLE` 带 `k`、`m`、`g` 的 `max_bytes`
   同样如此。请检查协议栈配置中的取值。
 - `NAKACK2.max_xmit_req_size` 默认为 1024。

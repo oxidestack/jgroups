@@ -162,6 +162,7 @@ fn credit_message(dest: Address, credits: i64, prot_id: i16, kind: u8) -> Messag
     msg.put_header(prot_id, HeaderValue::Fc(FcHeader { kind }));
     msg.set_flag(message::FLAG_OOB);
     msg.set_flag(message::FLAG_DONT_BUNDLE);
+    msg.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
     msg
 }
 

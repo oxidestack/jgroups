@@ -2,8 +2,8 @@
 //! waiting to be sent fills up, messages are dropped before they reach it, with a probability that grows from nothing
 //! at `min_threshold` to certainty at `max_threshold`. `NAKACK2` and `UNICAST3` retransmit what they had sent.
 //!
-//! The queue is [`Transport::send_queue`](crate::transport::Transport::send_queue): on `TCP`, the messages being
-//! written or waiting for their connection, against the capacity of JGroups's default bundler. A transport without a
+//! The queue is [`Transport::send_queue`](crate::transport::Transport::send_queue): on `TCP`, the
+//! fullest of the queues to the peers, as a share of `bundler.capacity`. A transport without a
 //! queue (`SHARED_LOOPBACK`) switches `RED` off, as a bundler without one does in JGroups.
 //!
 //! A message marked [`TRANSIENT_FLAG_DONT_BLOCK`] passes whatever the queue holds.

@@ -102,7 +102,7 @@ frag2_headers_test::an_announced_fragment_count_allocates_nothing_by_itself	own	
 frag2_headers_test::every_recorded_header_is_answered_as_the_jar_answers_it	own	-	-
 gms_multicast_test::a_merging_subgroup_coordinator_multicasts_get_digest_req	own	-	-
 gms_multicast_test::the_coordinator_multicasts_view_through_nakack2	own	-	-
-headers_resize_test::resizing	adapted	HeadersResizeTest#testResizing	no bundler to hold the five messages back: each leaves as it is sent
+headers_resize_test::resizing	adapted	HeadersResizeTest#testResizing	the bundler does not hold the five messages back: each leaves as it is sent
 headers_test::copy	adapted	HeadersTest#testCopy	the message's own headers instead of the static helpers over a Header[]
 headers_test::get_header	adapted	HeadersTest#testGetHeader	the message's own headers instead of the static helpers over a Header[]
 headers_test::get_headers	adapted	HeadersTest#testGetHeaders	the message's own headers instead of the static helpers over a Header[]
@@ -391,6 +391,9 @@ lib::stack::timer::tests::fixed_delay_runs_immediately_with_zero_initial_delay	o
 lib::stack::timer::tests::fixed_delay_waits_initial_delay_before_first_run	own	-	-
 lib::stack::timer::tests::stop_aborts_future_runs	own	-	-
 lib::transport::bundler::tests::defaults_match_upstream	own	-	-
+lib::transport::bundler::tests::one_message_is_a_plain_frame	own	-	-
+lib::transport::bundler::tests::several_messages_are_a_batch_frame	own	-	-
+lib::transport::bundler::tests::a_bundle_takes_messages_up_to_max_size_and_a_larger_one_alone	own	-	-
 lib::transport::discard::tests::discard_all_drops_up_messages_of_others	own	-	-
 lib::transport::discard::tests::discard_all_keeps_only_unicasts_to_self	own	-	-
 lib::transport::discard::tests::ignored_members_are_dropped_and_counted	own	-	-
@@ -1221,6 +1224,16 @@ tcp_multicast_test::a_multicast_dials_the_peers_it_has_no_connection_to	own	-	-
 tcp_multicast_test::a_multicast_goes_to_the_members_of_the_view_and_other_connections_close	own	-	-
 tcp_multicast_test::a_member_being_dialled_holds_back_neither_the_sender_nor_the_others	own	-	-
 tcp_multicast_test::two_members_that_multicast_at_once_keep_one_connection	own	-	-
+tcp_bundler_test::messages_that_wait_together_leave_in_batch_frames_and_in_order	own	-	-
+tcp_bundler_test::each_senders_messages_stay_in_order_whoever_sends_beside_it	own	-	-
+tcp_bundler_test::what_was_sent_leaves_before_the_transport_stops	own	-	-
+tcp_bundler_test::what_was_sent_to_a_member_reaches_it_before_the_view_without_it_closes_the_connection	own	-	-
+tcp_bundler_test::a_message_on_a_quiet_connection_leaves_before_send_returns	own	-	-
+tcp_bundler_test::a_peer_that_does_not_read_bounds_its_queue_and_holds_back_no_other	own	-	-
+tcp_bundler_test::a_dead_peer_fails_no_send_and_the_stop_waits_for_none_that_hangs	own	-	-
+tcp_bundler_test::a_full_queue_drops_when_the_configuration_asks_for_it	own	-	-
+tcp_bundler_test::no_bundler_sends_each_message_in_a_frame_of_its_own	own	-	-
+tcp_bundler_test::the_capacity_and_the_send_queue_bound_what_waits	own	-	-
 lib::protocols::frag4::tests::bytes_messages_are_cut_and_joined_as_java_does	own	-	-
 lib::protocols::frag4::tests::object_messages_are_cut_and_joined_as_java_does	own	-	-
 lib::protocols::frag4::tests::the_ids_are_javas	own	-	-
@@ -1248,7 +1261,6 @@ lib::protocols::red::tests::the_attributes_of_a_stack_override_the_settings	own	
 lib::protocols::red::tests::senders_faster_than_the_queue_lose_messages	adapted	RED_Test#testMessageDrops	RED alone, over a queue that is not drained, instead of a channel with a slow bundler
 red_test::a_few_messages_are_not_dropped	adapted	RED_Test#testNoMessageDrops	TCP with this member alone instead of a slow bundler and an absent destination; the messages are received
 red_test::red_is_off_on_a_transport_without_a_queue	own	-	-
-lib::transport::tcp::send_queue_tests::the_send_queue_counts_what_is_in_it_once_watched	own	-	-
 lib::protocols::fd_sock2::tests::a_frame_of_the_jars_is_read	own	-	-
 lib::protocols::fd_sock2::tests::a_frame_that_is_cut_or_carries_another_protocols_header_is_an_error	own	-	-
 lib::protocols::fd_sock2::tests::the_attributes_are_read_and_a_bad_one_is_refused	own	-	-

@@ -1,8 +1,8 @@
 //! Transport: `tp.rs` (shared TP-core logic every concrete transport uses), `tcp/` (handshake,
 //! framing, connection map), `shared_loopback/` (an in-process,
 //! no-socket transport for multi-node tests in one process — same wire framing as `tcp`, see
-//! `shared_loopback`'s own module doc comment) and `bundler.rs` (the bundler defaults
-//! `protocols::frag2::Frag2` validates `frag_size` against).
+//! `shared_loopback`'s own module doc comment) and `bundler.rs` (the frames
+//! that messages leave in, and the limits `protocols::frag2::Frag2` checks `frag_size` against).
 
 pub mod bundler;
 pub mod discard;

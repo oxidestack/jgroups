@@ -977,11 +977,16 @@ mod tests {
     }
 
     impl Node {
-        async fn recv_one(&mut self) {
+        /// Takes up what the next frame has, and returns how many messages that was.
+        async fn recv_one(&mut self) -> i64 {
             let (sender_physical, bytes) = self.up_rx.recv().await.expect("socket closed");
-            let Some((sender_physical, msg)) = self.tcp.decode_received(sender_physical, &bytes) else { return };
-            let up = self.unicast3.up_message(sender_physical, msg).await;
-            assert!(up.is_none(), "UNICAST3 always consumes its own frames");
+            let messages = self.tcp.decode_received_all(sender_physical, &bytes);
+            let count = messages.len() as i64;
+            for (sender_physical, msg) in messages {
+                let up = self.unicast3.up_message(sender_physical, msg).await;
+                assert!(up.is_none(), "UNICAST3 always consumes its own frames");
+            }
+            count
         }
     }
 
@@ -1334,8 +1339,9 @@ mod tests {
             let msg = a.unicast3.handle_down(Message::bytes(Some(addr_b.clone()), vec![(i % 251) as u8])).await.unwrap();
             a.tcp.send_wire(Some(&b_physical), &msg).await.unwrap();
         }
-        for _ in 0..N {
-            b.recv_one().await;
+        let mut received = 0;
+        while received < N {
+            received += b.recv_one().await;
         }
         let mut delivered = b.unicast3.drain_ready().await.len() as i64;
         assert_eq!(delivered, N, "B delivers all {N} messages from A");

@@ -261,6 +261,7 @@ async fn send_response_to(
     msg.src = Some(local_logical.clone());
     msg.set_flag(message::FLAG_OOB);
     msg.set_flag(message::FLAG_DONT_BUNDLE);
+    msg.transient_flags |= message::TRANSIENT_FLAG_DONT_BLOCK;
     msg.put_header(prot_id, crate::wire::header::HeaderValue::Ping(hdr));
     let _ = tcp.send_wire(Some(physical), &msg).await;
 }

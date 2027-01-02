@@ -29,8 +29,8 @@ with the protocol and the attribute, when a channel first connects; the others a
 | Protocol | Attributes that act |
 |---|---|
 | every protocol | `id` |
-| `TCP` | `bind_addr`, `bind_port`, `port_range`, `external_addr`, `external_port`, `sock_conn_timeout`, `tcp_nodelay`, `send_buf_size`, `recv_buf_size`, `linger`, `max_length`, `log_accept_error`, `use_acks`, `peer_addr_read_timeout`, `rtt.enabled`, `rtt.oob`, `logical_addr_cache_max_size`, `logical_addr_cache_expiration`, `logical_addr_cache_reaper_interval`, and `bundler.max_size`, which `frag_size` is checked against |
-| `SHARED_LOOPBACK` | `bundler.max_size`, as for `TCP` |
+| `TCP` | `bind_addr`, `bind_port`, `port_range`, `external_addr`, `external_port`, `sock_conn_timeout`, `tcp_nodelay`, `send_buf_size`, `recv_buf_size`, `linger`, `max_length`, `log_accept_error`, `use_acks`, `peer_addr_read_timeout`, `rtt.enabled`, `rtt.oob`, `logical_addr_cache_max_size`, `logical_addr_cache_expiration`, `logical_addr_cache_reaper_interval`, `bundler_type`, `bundler.max_size`, which `frag_size` is checked against too, `bundler.capacity`, `bundler.drop_when_full`, `non_blocking_sends`, `max_send_queue` |
+| `SHARED_LOOPBACK` | `bundler.max_size`, for the check of `frag_size` |
 | `TCPPING` | `initial_hosts`, `initial_hosts_file`, `port_range`, `max_dynamic_hosts`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join`, `stagger_timeout`, `discovery_rsp_expiry_time`, `max_members_in_discovery_request` |
 | `DNS_PING` | `dns_query`, `dns_record_type`, `dns_address`, `probe_transport_ports`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join`, `stagger_timeout`, `discovery_rsp_expiry_time`, `max_members_in_discovery_request` |
 | `FILE_PING` | `location`, `num_discovery_runs`, `break_on_coord_rsp`, `return_entire_cache`, `max_rank_to_reply`, `send_cache_on_join`, `remove_all_data_on_view_change`, `remove_old_coords_on_view_change`, `update_store_on_view_change`, `write_data_on_find`, `register_shutdown_hook`, `info_writer_max_writes_after_view`, `info_writer_sleep_time`, `stagger_timeout` |
@@ -59,6 +59,21 @@ On a host with several addresses of the kind a `bind_addr` asks for, or with non
 the system lists; JGroups takes one in the hash order of a Java set, which is not emulated. Name the address where it
 matters.
 
+### Sending over `TCP`
+
+JGroups's default bundler has one queue and one thread for all destinations. Here each peer has a queue of its own:
+what waits for a peer leaves together, in frames of `bundler.max_size` bytes of messages at most, and a message that
+finds nothing waiting leaves at once. A peer that reads slowly holds back only what is for it.
+
+| Attribute | What it does |
+|---|---|
+| `bundler_type` | With `no-bundler` or `async-no-bundler` each message leaves in a frame of its own. The other bundlers of JGroups are all this one; a class name is accepted and means this one too; another name is refused |
+| `bundler.capacity` | How many messages may wait for one peer, 16384 unless set. They never take more than about 1 MiB |
+| `bundler.drop_when_full` | `"true"` drops a message for a peer whose queue is full, for retransmission to bring. **JGroups does so by default; here sending waits unless this is set** |
+| `non_blocking_sends`, `max_send_queue` | With `non_blocking_sends="true"`, a message for a peer with `max_send_queue` frames waiting (128 unless set) is dropped |
+
+`SHARED_LOOPBACK` has no queue: there these attributes other than `bundler.max_size` are ignored.
+
 ### `UNICAST3.ack_threshold`
 
 As in JGroups, the default is 100: a batch of at least that many messages is acknowledged at once, and fewer, or a message
@@ -70,7 +85,6 @@ to that long. `ack_threshold="1"` acknowledges everything at once.
 | Attribute | Why it has no effect |
 |---|---|
 | `thread_pool.*`, `async_executor.*`, `use_virtual_threads`, `thread_naming_pattern`, `time_service_interval`, `loopback_separate_thread`, `loopback_copy` | Java threads and copies; the crate's tasks run on tokio |
-| `bundler_type`, `bundler.capacity`, `bundler.drop_when_full`, `non_blocking_sends`, `max_send_queue` | Java's sender queues; a message is written by the task that sends it, and none is dropped for a full queue. A bundler name JGroups does not know is refused, a class name is accepted |
 | `buffered_input_stream_size`, `buffered_output_stream_size` | the buffers of Java's streams |
 | `diag.*` | JGroups's diagnostics server is not ported: nothing listens. `diag.enabled="true"` is recorded at warn level |
 | `stats`, `msg_stats.enabled`, `rtt.num_reqs`, `rtt.size`, `rtt.timeout`, `num_prev_mbrs`, `num_prev_views` | what JMX shows and starts |

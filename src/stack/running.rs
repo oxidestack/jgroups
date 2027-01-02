@@ -22,7 +22,7 @@ use crate::transport::tcp::server::Received;
 use crate::transport::{AddressFinder, Transport};
 use crate::wire::address::Address;
 use crate::wire::batch::{MessageBatch, Mode};
-use crate::wire::message::{Message, FLAG_OOB};
+use crate::wire::message::{Message, FLAG_OOB, TRANSIENT_FLAG_DONT_BLOCK};
 use crate::wire::view::View;
 
 pub(super) struct Entry {
@@ -456,6 +456,7 @@ async fn decode(transport: &dyn Transport, local_address: &Address, (sender, byt
     let mut messages = transport.decode_received_all(sender, &bytes);
     for (to, mut answer) in transport.take_round_trips(&mut messages) {
         answer.src = Some(local_address.clone());
+        answer.transient_flags |= TRANSIENT_FLAG_DONT_BLOCK;
         // a lost answer is a lost sample, no more
         let _ = transport.send_wire(Some(&to), &answer).await;
     }
