@@ -136,6 +136,9 @@ pub struct Nakack2 {
     config: Nakack2Config,
     state: Mutex<State>,
     timer: std::sync::OnceLock<tokio::task::AbortHandle>,
+    /// How often [`up_all`](Protocol::up_all) looked at a message.
+    #[cfg(test)]
+    looked_at: std::sync::atomic::AtomicUsize,
 }
 
 impl Nakack2 {
@@ -159,6 +162,8 @@ impl Nakack2 {
                 members: Vec::new(),
             }),
             timer: std::sync::OnceLock::new(),
+            #[cfg(test)]
+            looked_at: Default::default(),
         }
     }
 
@@ -676,12 +681,14 @@ impl Protocol for Nakack2 {
     /// `NAKACK2.up(MessageBatch)`.
     fn up_all<'a>(&'a self, messages: Vec<(Address, Message)>) -> BoxFuture<'a, Vec<(Address, Message)>> {
         Box::pin(async move {
-            fn seqno(msg: &Message) -> Option<i64> {
+            let seqno = |msg: &Message| {
+                #[cfg(test)]
+                self.looked_at.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 match msg.get_header(PROT_ID_NAKACK2) {
                     Some(HeaderValue::NakAck(hdr)) if hdr.kind == NAKACK_MSG => Some(hdr.seqno),
                     _ => None,
                 }
-            }
+            };
             let mut passed = Vec::new();
             let mut messages = messages.into_iter();
             while let Some((physical, first)) = messages.as_slice().first() {
@@ -689,8 +696,10 @@ impl Protocol for Nakack2 {
                 let run = messages.as_slice().iter().take_while(of_first).count();
                 if run > 0 {
                     let from = physical.clone();
-                    let run = messages.by_ref().take(run).filter_map(|(_, msg)| Some((seqno(&msg)?, msg)));
-                    self.handle_messages(from, run).await;
+                    let mut run = messages.by_ref().take(run).filter_map(|(_, msg)| Some((seqno(&msg)?, msg)));
+                    self.handle_messages(from, &mut run).await;
+                    // what it did not take is dropped here, and not looked at again as a run of its own
+                    run.for_each(drop);
                 } else if let Some((physical, msg)) = messages.next() {
                     passed.extend(self.up_message(physical, msg).await);
                 }
@@ -981,6 +990,29 @@ mod tests {
         let table = st.received.get(&new_member).expect("a table should have been eagerly created");
         assert_eq!(table.highest_delivered(), 0);
         assert_eq!(table.highest_received(), 0);
+    }
+
+    // `NAKACK2.handleMessageBatch` drops the batch of a sender without a table as a whole. Work is counted, not time.
+    #[tokio::test]
+    async fn a_batch_that_is_dropped_is_gone_through_once() {
+        const COUNT: usize = 1000;
+        let (a, _b) = new_pair().await;
+        let member = Address::random_uuid();
+        a.nakack2.on_view_change(&[a.nakack2.local_logical.clone(), member.clone()]).await;
+        let physical = a.tcp.local_address().clone();
+        for (sender, delivered) in [(Some(Address::random_uuid()), 0), (None, 0), (Some(member), COUNT)] {
+            let batch = (1..=COUNT as i64).map(|seqno| {
+                let mut msg = Message::bytes(None, b"x".to_vec());
+                msg.src = sender.clone();
+                msg.put_header(PROT_ID_NAKACK2, HeaderValue::NakAck(NakAckHeader2::create_message_header(seqno)));
+                (physical.clone(), msg)
+            });
+            a.nakack2.looked_at.store(0, std::sync::atomic::Ordering::Relaxed);
+            assert!(a.nakack2.up_all(batch.collect()).await.is_empty());
+            assert_eq!(a.nakack2.drain_ready().await.len(), delivered);
+            let looked_at = a.nakack2.looked_at.load(std::sync::atomic::Ordering::Relaxed);
+            assert!(looked_at <= 2 * COUNT, "{looked_at} looks at {COUNT} messages");
+        }
     }
 
     // Our own address is never added to `received` (self never receives its own sends through

@@ -1495,6 +1495,7 @@ lib::protocols::fd_sock2::server::tests::linger_is_set_on_the_dialled_and_the_ac
 lib::protocols::fd_sock2::server::tests::a_connection_no_one_uses_is_closed_and_a_silent_one_that_was_used_stays	own	-	-
 lib::protocols::fd_sock2::server::tests::a_member_dials_however_many_connections_are_held_open	own	-	-
 lib::protocols::nakack2::tests::discard_delivered_msgs_and_xmit_from_random_member_are_as_the_jar_has_them	own	-	-
+lib::protocols::nakack2::tests::a_batch_that_is_dropped_is_gone_through_once	own	-	-
 no_effect_warning_test::an_attribute_without_effect_is_recorded_once	own	-	-
 dns_ping_srv_test::the_answers_are_read_as_jgroups_reads_them	own	-	-
 dns_ping_srv_test::jgroups_reads_them_so	own	-	-
