@@ -212,6 +212,9 @@ pub(crate) async fn unwound(delivery: impl Future<Output = ()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocols::fc::{FlowControlConfig, Ufc};
+    use crate::protocols::gms::ViewListener;
+    use crate::stack::Protocol;
     use std::time::Duration;
     use tokio::sync::Notify;
 
@@ -263,6 +266,50 @@ mod tests {
         gate.notify_one();
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(out.lock().unwrap()[3..], [1, 2]);
+    }
+
+    // `UFC.up(MessageBatch)` pays once the batch has been passed up. Here the application takes the messages from
+    // `receive()` one by one, which never gives it one without a payload.
+    #[tokio::test]
+    async fn what_a_batch_owes_is_paid_as_the_application_is_done_with_the_last_of_it() {
+        let tcp = crate::transport::tcp::TcpConfig {
+            bind_addr: std::net::Ipv4Addr::LOCALHOST.into(), bind_port: 0, port_range: 0, tcp_nodelay: true, use_acks: false,
+        };
+        let (tcp, _frames) = crate::transport::tcp::Tcp::bind(&tcp).await.unwrap();
+        let physical = tcp.local_address().clone();
+        let (local, sender) = (Address::random_uuid(), Address::random_uuid());
+        let config = FlowControlConfig { max_credits: 1000, max_block_time: Duration::from_secs(60), min_credits: 200 };
+        let ufc = Ufc::new(local.clone(), Arc::new(tcp), config);
+        ufc.on_view_change(&[local.clone(), sender.clone()]).await;
+        let flow: Arc<dyn Protocol> = ufc.clone();
+
+        let not_taken = Arc::new(Mutex::new(Vec::new()));
+        let receive = not_taken.clone();
+        let p = MaxOneThreadPerSender::owing(Arc::new(move |messages| {
+            let with_payload = |(msg, _): &Queued| matches!(msg.payload, Payload::Bytes { array: Some(_), .. });
+            receive.lock().unwrap().extend(messages.into_iter().filter(with_payload));
+            Box::pin(std::future::ready(()))
+        }));
+        let mut left = 1000;
+        for last_has_a_payload in [true, false] {
+            let mut batch: Vec<_> = (1..=3).map(|n| (physical.clone(), msg(&sender, Some(local.clone()), n, false))).collect();
+            if !last_has_a_payload {
+                batch[2].1.payload = Payload::Empty;
+            }
+            let mut tally = Tally::default();
+            tally.count(&flow, &batch);
+            p.process_all(batch, tally);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let taken = std::mem::take(&mut *not_taken.lock().unwrap());
+            let bytes = taken.len() as i64;
+            assert_eq!(bytes, if last_has_a_payload { 3 } else { 2 });
+            for message in taken {
+                assert_eq!(ufc.receiver_credits_for(&sender).await, left, "last has a payload: {last_has_a_payload}");
+                drop(message);
+            }
+            left -= bytes;
+            assert_eq!(ufc.receiver_credits_for(&sender).await, left, "last has a payload: {last_has_a_payload}");
+        }
     }
 
     #[tokio::test]
