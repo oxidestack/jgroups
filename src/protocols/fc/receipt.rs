@@ -19,6 +19,16 @@ enum Flow<'a> {
     Mfc(&'a Mfc),
 }
 
+impl Flow<'_> {
+    /// The bytes of `msg` that are counted.
+    fn counts(self, msg: &Message) -> Option<i64> {
+        match self {
+            Flow::Ufc(ufc) => ufc.counts(msg),
+            Flow::Mfc(mfc) => mfc.counts(msg),
+        }
+    }
+}
+
 /// The flow control `protocol` is, or extends.
 fn flow(protocol: &dyn Protocol) -> Option<Flow<'_>> {
     let any: &dyn Any = protocol;
@@ -47,10 +57,7 @@ pub(crate) struct Receipt {
 impl Receipt {
     /// What `protocol` counts for `msg`, if it counts it.
     pub(crate) fn for_message(protocol: &Arc<dyn Protocol>, msg: &Message) -> Option<Receipt> {
-        let bytes = match flow(&**protocol)? {
-            Flow::Ufc(ufc) => ufc.counts(msg),
-            Flow::Mfc(mfc) => mfc.counts(msg),
-        }?;
+        let bytes = flow(&**protocol)?.counts(msg)?;
         Some(Receipt {
             protocol: protocol.clone(),
             sender: msg.src.clone()?,
@@ -112,15 +119,18 @@ impl Tally {
         }
     }
 
-    /// A message coming up: what one queue is owed adds up, and is paid when the last of its messages is done, as for
-    /// a `MessageBatch`.
-    pub(crate) fn add(&mut self, mut receipt: Receipt) {
-        match self.find(&receipt) {
-            Some(held) => {
-                // moved, not paid twice: what is dropped here owes nothing
-                held.bytes += std::mem::take(&mut receipt.bytes);
+    /// Messages coming up through `protocol`: what one queue is owed adds up, and is paid when the last of its messages
+    /// is done, as for a `MessageBatch`.
+    pub(crate) fn count(&mut self, protocol: &Arc<dyn Protocol>, messages: &[(Address, Message)]) {
+        let Some(flow) = flow(&**protocol) else { return };
+        for (_, msg) in messages {
+            let (Some(bytes), Some(sender)) = (flow.counts(msg), &msg.src) else { continue };
+            let (multicast, oob) = (msg.dest.is_none(), msg.is_flag_set(crate::wire::message::FLAG_OOB));
+            let mut held = self.first.iter_mut().chain(&mut self.more);
+            match held.find(|r| Arc::ptr_eq(&r.protocol, protocol) && r.queue_of(sender, multicast, oob)) {
+                Some(held) => held.bytes += bytes,
+                None => self.push(Receipt { protocol: protocol.clone(), sender: sender.clone(), bytes, multicast, oob }),
             }
-            None => self.push(receipt),
         }
     }
 

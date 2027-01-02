@@ -502,11 +502,7 @@ async fn up(chain: &Chain, from: usize, mut messages: Vec<(Address, Message)>) -
     let mut tally = Tally::default();
     for e in chain[from..].iter().filter(|e| !e.silent) {
         if e.flow {
-            for (_, msg) in &messages {
-                if let Some(receipt) = Receipt::for_message(&e.protocol, msg) {
-                    tally.add(receipt);
-                }
-            }
+            tally.count(&e.protocol, &messages);
         }
         if !e.application && messages.iter().all(|(_, msg)| e.protocol.passes_up(msg)) {
             // they stay where they are
