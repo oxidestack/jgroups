@@ -7,8 +7,7 @@
 //! every other GMS message goes through `Unicast3` (`Gms::send_reliable`).
 //!
 //! **Narrowed out of the 1611-line original** (nothing this crate's clusters do needs
-//! it): `MessageBatch` bulk add/remove
-//! (this crate delivers one frame at a time — see `transport::tcp::server`), `become_server_queue`
+//! it): `become_server_queue`
 //! (buffering before `JOIN` completes — this crate's `Gms::join` already blocks the whole channel
 //! until a view is installed, so there's no message-before-server-ready window to queue for),
 //! rebroadcasting after a merge, JMX/stats. OOB delivery (deliver on add, dummy dropped on removal) and both
@@ -219,33 +218,37 @@ impl Nakack2 {
     /// (not a duplicate, not below the window), passed up at once, ahead of any gap before it (JGRP-379); the
     /// removal below drops the dummy instead of delivering it again.
     async fn handle_message(&self, sender_physical: Address, seqno: i64, msg: Message) {
-        let Some(sender) = msg.src.clone() else { return };
+        self.handle_messages(sender_physical, [(seqno, msg)]).await;
+    }
+
+    /// `NAKACK2.handleMessageBatch`: several messages of one sender, in the order they came; what is in order then is
+    /// removed from the window once, after them all.
+    async fn handle_messages(&self, sender_physical: Address, messages: impl IntoIterator<Item = (i64, Message), IntoIter: Send>) {
+        let mut messages = messages.into_iter().peekable();
+        let Some(sender) = messages.peek().and_then(|(_, msg)| msg.src.clone()) else { return };
         self.tcp.remember_physical(sender.clone(), sender_physical.clone()).await;
-        let mut st = self.state.lock().await;
+        let mut guard = self.state.lock().await;
+        let st = &mut *guard;
         // `xmit_table.get(sender) == null`: `unknownMember` (whose warning is not ported) and nothing else, so a member
         // the view dropped is never asked to retransmit its history
         if st.is_server && !st.received.contains_key(&sender) {
             return;
         }
-        let table = st.received.entry(sender.clone()).or_insert_with(|| Table::new(0));
-        let oob = msg.is_flag_set(message::FLAG_OOB);
-        let added = table.admit(seqno) && table.add(seqno, if oob { Message::dummy_oob() } else { msg.clone() });
+        let table = st.received.entry(sender).or_insert_with(|| Table::new(0));
+        for (seqno, msg) in messages {
+            if !table.admit(seqno) {
+                continue;
+            }
+            if !msg.is_flag_set(message::FLAG_OOB) {
+                table.add(seqno, msg);
+            } else if table.add(seqno, Message::dummy_oob()) {
+                st.ready.push_back((sender_physical.clone(), msg));
+            }
+        }
+        // With the physical sender, as a message that comes straight off the wire: the protocols above take it for where
+        // the sender is (`GMS` for a joiner).
         let drained = table.remove_many(self.discards(), 0, Some(&Message::is_deliverable_on_removal));
-        if added && oob {
-            st.ready.push_back((sender_physical.clone(), msg));
-        }
-        for m in drained {
-            // The physical sender, not the logical one — the stack
-            // redrives this tuple through `up_message` on every protocol above
-            // `Nakack2` (e.g. `Gms::up_message`'s `GMS_JOIN_REQ` handler, which calls
-            // `remember_physical(logical, sender_physical)` on whatever `Address` it's handed),
-            // exactly as it would for an in-order message arriving directly off the wire — so this
-            // needs to carry the same physical address `up_message`'s own `sender_physical`
-            // parameter always has, not the logical `msg.src` (which is what every caller of this
-            // queue needed before the redrive existed, since `deliver_application_message` only
-            // ever re-derives `src` from `msg.src` itself and ignored this tuple's address).
-            st.ready.push_back((sender_physical.clone(), m));
-        }
+        st.ready.extend(drained.into_iter().map(|m| (sender_physical.clone(), m)));
     }
 
     /// `NAKACK2.up(Message)`'s `XMIT_REQ` case + `handleXmitReq`, `NAKACK2.java:982-1003`.
@@ -640,6 +643,36 @@ impl Protocol for Nakack2 {
                 }
                 _ => None,
             }
+        })
+    }
+
+    /// `NAKACK2.up(MessageBatch)`.
+    fn up_all<'a>(&'a self, messages: Vec<(Address, Message)>) -> BoxFuture<'a, Vec<(Address, Message)>> {
+        Box::pin(async move {
+            let mut passed = Vec::new();
+            let mut run: Vec<(i64, Message)> = Vec::new();
+            let mut from = None;
+            for (physical, msg) in messages {
+                let seqno = match msg.get_header(PROT_ID_NAKACK2) {
+                    Some(HeaderValue::NakAck(hdr)) if hdr.kind == NAKACK_MSG => Some(hdr.seqno),
+                    _ => None,
+                };
+                let goes_on = seqno.is_some() && from.as_ref() == Some(&physical) && run.last().is_none_or(|(_, last)| last.src == msg.src);
+                if !goes_on && let Some(from) = from.take() {
+                    self.handle_messages(from, run.drain(..)).await;
+                }
+                match seqno {
+                    Some(seqno) => {
+                        from.get_or_insert(physical);
+                        run.push((seqno, msg));
+                    }
+                    None => passed.extend(self.up_message(physical, msg).await),
+                }
+            }
+            if let Some(from) = from {
+                self.handle_messages(from, run).await;
+            }
+            passed
         })
     }
 
