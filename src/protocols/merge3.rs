@@ -492,6 +492,14 @@ impl ViewListener for Merge3 {
 }
 
 impl Protocol for Merge3 {
+    fn passes_up(&self, msg: &Message) -> bool {
+        msg.get_header(PROT_ID_MERGE3).is_none()
+    }
+
+    fn passes_down(&self, _msg: &Message) -> bool {
+        true
+    }
+
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             let Some(HeaderValue::Merge(hdr)) = msg.get_header(PROT_ID_MERGE3) else {

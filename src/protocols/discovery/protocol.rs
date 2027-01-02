@@ -239,6 +239,14 @@ impl Protocol for TcpPing {
         self.members.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
+    fn passes_up(&self, msg: &Message) -> bool {
+        msg.get_header(PROT_ID_TCPPING).is_none()
+    }
+
+    fn passes_down(&self, _msg: &Message) -> bool {
+        true
+    }
+
     fn up_message<'a>(&'a self, sender_physical: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             if let Some(HeaderValue::Ping(hdr)) = msg.get_header(PROT_ID_TCPPING) {

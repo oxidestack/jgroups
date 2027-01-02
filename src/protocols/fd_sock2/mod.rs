@@ -664,6 +664,14 @@ impl ViewListener for FdSock2 {
 }
 
 impl Protocol for FdSock2 {
+    fn passes_up(&self, msg: &Message) -> bool {
+        msg.get_header(PROT_ID_FD_SOCK2).is_none()
+    }
+
+    fn passes_down(&self, _msg: &Message) -> bool {
+        true
+    }
+
     fn up_message<'a>(&'a self, sender: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         Box::pin(async move {
             let Some(HeaderValue::FdSock2(header)) = msg.get_header(PROT_ID_FD_SOCK2) else {

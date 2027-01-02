@@ -754,6 +754,14 @@ impl Protocol for FilePing {
         *self.state() = State::default();
     }
 
+    fn passes_up(&self, msg: &Message) -> bool {
+        msg.get_header(self.context.id()).is_none()
+    }
+
+    fn passes_down(&self, _msg: &Message) -> bool {
+        true
+    }
+
     fn up_message<'a>(&'a self, sender: Address, msg: Message) -> BoxFuture<'a, Option<(Address, Message)>> {
         let header = match msg.get_header(self.context.id()) {
             Some(HeaderValue::Ping(header)) => header.clone(),
